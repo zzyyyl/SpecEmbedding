@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-**训练中；暂无最终结果。** A16原入口结束后已按唯一队列完成数据导入、fresh A12基线评价
-并进入 `alignment42`；实际GPU1映射cuda:0、固定源码与输入均已核验。独立CPU完成审计
-等待器已绑定原入口/trainer；尚未完成最终选优、完成审计或晋升判断。
+**已完成训练、独立审计与最终决定，未晋升，保留A12。** 按预登记规则选中epoch27；
+相对本run重新编码的A12，Top-1/5提高，但Top-10/20退步超过容差，全部Pareto候选也
+未通过既定晋升标准。完整30轮达到训练上限，不能将结果单独归因于余弦周期。
 
 ## Parent与唯一主要假设
 
@@ -59,7 +59,7 @@ Parent为[A12](attempt_12.md)选中的epoch22，正式比较时在本轮完整�
 
 独立源码、配置、输出、可写缓存与临时目录均须冻结和隔离，数据/工件在外部项目根
 `/data1/${USER}/SpecEmbedding/`。本改动不增加单batch编码量或模型参数；总用时由实际
-早停决定，不将100→30解释为必然提速70%。每卡最多一个本项目GPU阶段，等待原任务
+实际停止轮数决定，本轮达到30轮上限；不将100→30解释为必然提速70%。每卡最多一个本项目GPU阶段，等待原任务
 成功释放槽位后再按显存准入；不取消A16/A17，不为抢GPU减少样本或回退CPU。
 
 固定独立源码为 `/data1/${USER}/repos/SpecEmbedding-opt-a18-20260911`、commit `807eb76`。
@@ -78,7 +78,22 @@ A12同架构完整资源记录支持沿用10,000 MiB空闲门槛；利用率仅�
 如其它分支已晋升，再补同协议当前incumbent比较。未晋升时索引加删除线；同协议SOTA
 与跨seed稳定性仍按阶段计划最终验收，不预填改善幅度。
 
-当前决定：**继续预登记配置的全量训练，完成后独立审计；尚无最终结果或晋升决定**。
+最终决定：**未晋升，保留A12**。本轮不继续扫描退火周期、放宽容差或组合其他未验证改动。
+选中checkpoint及全部Pareto候选均已完成审计和规则复核；不将部分Top-k收益推广为
+统一改善或同协议SOTA达标。A20仍按其预登记方案固定A12，不继承A18日程。
+
+最终结果仅对应MassSpecGym v1.5、Mass自然候选、二维身份、seed42、完整19,423条
+有效**验证集**；表内A18五项指标来自同一epoch27 checkpoint，parent在本run重新编码。
+
+| 指标 | A18 epoch27 | 本run fresh A12 epoch22 | 差值 |
+| --- | ---: | ---: | ---: |
+| Top-1 | 17.5720% | 17.3351% | +0.2368个百分点 |
+| Top-5 | 41.5435% | 40.7918% | +0.7517个百分点 |
+| Top-10 | 54.8937% | 55.7174% | −0.8238个百分点 |
+| Top-20 | 66.1793% | 67.6363% | −1.4570个百分点 |
+| MRR | 0.293389 | 0.292762 | +0.000627 |
+
+测试集未参与本轮选择或最终决定；完整轨迹及所有Pareto比较保留在原始审计和决定工件中。
 
 ## 工件位置
 
@@ -99,17 +114,19 @@ A12同架构完整资源记录支持沿用10,000 MiB空闲门槛；利用率仅�
 其私有缓存为 `runtime/a18_completion_20260911/`，只在原入口/trainer成功结束且全部阶段
 完成后执行一次CPU审计；保留锁和原始工件，不自动重试或晋升。
 
-以下相对实际运行根，标注“待生成”的路径不代表已有最终工件：
+以下工件均已生成；路径相对实际运行根，外部审计及决定目录另注明：
 
 | 工件 | 路径 |
 | --- | --- |
 | 输入、配置、命令、阶段 | `inputs_and_commands.json`、`runtime_params.yaml`、`status.json`、`runner.log` |
-| 最终选优及权重 | `alignment42_topk256/alignment_selection.json`（待生成）；`alignment42_topk256/best_model_stage2.pth` 已有中途最佳，尚非最终选优 |
+| 最终选优及权重 | `alignment42_topk256/alignment_selection.json`、`alignment42_topk256/best_model_stage2.pth`，同一选中epoch27 |
 | 本轮重新编码parent | `baseline_validation/metrics.json` |
 | 完整训练日志 | `alignment42_topk256/align_train.log` |
 | 原始分数、采样轨迹及资源 | `alignment42_topk256/validation_retrieval/`、`alignment42_topk256/candidate_training/`、`alignment42_topk256/resources/` |
-| 完成审计与最终决定 | 审计目标为外部项目根下 `audits/optimization_a18_20260911/receipt.json`、`verification.json`（待生成）；最终决定尚未生成，完成后回填 |
+| 完成审计与最终决定 | 外部项目根下`audits/optimization_a18_20260911/receipt.json`、`verification.json`；`audits/optimization_a18_decision_20260912/decision.json`、`decide.py` |
 
 依据工件相对外部项目根：`audits/lr_annealing_horizon_20260911/receipt.json`、同目录
 `verification.json`；parent最终决定为`audits/optimization_a12_a13_decisions_20260911/decision.json`。
 本卡不追加逐epoch流水账，完整轨迹保留在原始工件中。
+完成审计、严格CPU重载、全部绑定工件SHA及既定比较规则已复核；最终指纹集中于
+[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)第11节。

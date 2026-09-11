@@ -2,9 +2,11 @@
 
 ## 当前状态
 
-**等待A18结束后接续，正式预训练未启动；暂无最终结果。** 正式预训练入口、可追溯权重加载、下游衔接与
+**已接续正式入口，等待GPU1准入，正式预训练未启动；暂无最终结果。** 正式预训练入口、可追溯权重加载、下游衔接与
 完成审计已接通并通过CPU实现检查；新入口全量输入核验与D29的原始token指纹一致。
-固定源码下的整条运行预检已完成，唯一后台接续队列已部署并独立核验；没有正式预训练权重或模型成绩。
+固定源码下的整条运行预检已完成，原队列在A18正常结束后单次移交；RUN的状态和日志
+确认数据与验证索引导入完成，预训练阶段等待GPU。全部输入指纹及固定配置已回读核验，
+没有正式预训练权重或模型成绩。
 
 ## Parent、唯一假设与优先级
 
@@ -128,8 +130,8 @@ OOM或失败保留原工件，排查后显式处理，不自动减样本、回�
 | 实际实现检查 | `audits/clean_pretraining_checks_20260912/receipt.json`、源码与JUnit快照 |
 | 实际全量运行预检 | `audits/optimization_a20_a12_20260912_r2/`，包括`receipt.json`、`preflight.json`和`dataset_binding.json` |
 | 实际固定源码 | `/data1/${USER}/repos/SpecEmbedding-opt-a20-20260912/`，commit `0e41bbd` |
-| 实际接续队列 | `audits/optimization_a20_slot_queue_20260912/`，`manifest.json`、`launch.json`、`claim.json`与`verification.json`已生成 |
-| 正式运行根RUN | 计划`experiments/massspecgym_v15_opt_a20_20260912_topk256/`，尚未创建 |
+| 实际接续队列 | `audits/optimization_a20_slot_queue_20260912/`，`manifest.json`、`launch.json`、`claim.json`、`runner_exec.json`与`verification.json`已生成 |
+| 实际运行根RUN | `experiments/massspecgym_v15_opt_a20_20260912_topk256/`，`inputs_and_commands.json`、`runtime_params.yaml`、`status.json`与`runner.log`已生成 |
 | 预训练权重与来源 | 计划`RUN/spectrum_pretraining/`，尚未生成；完成回执与每轮计数一并绑定 |
 | alignment选优 | 计划`RUN/alignment42_topk256/alignment_selection.json` |
 | 本轮重新编码parent | 计划`RUN/baseline_validation/metrics.json` |
