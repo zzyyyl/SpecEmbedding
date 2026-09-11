@@ -2,8 +2,9 @@
 
 ## 当前状态
 
-**后台等待A16释放GPU1，模型未启动；暂无最终结果。** 固定以已审计并晋升的A12为对照，
-独立配置、全量CPU预检与唯一资源等待进程均已核验；最终选优和完成审计尚未开始。
+**训练中；暂无最终结果。** A16原入口结束后已按唯一队列完成数据导入、fresh A12基线评价
+并进入 `alignment42`；实际GPU1映射cuda:0、固定源码与输入均已核验。独立CPU完成审计
+等待器已绑定原入口/trainer；尚未完成最终选优、完成审计或晋升判断。
 
 ## Parent与唯一主要假设
 
@@ -77,31 +78,37 @@ A12同架构完整资源记录支持沿用10,000 MiB空闲门槛；利用率仅�
 如其它分支已晋升，再补同协议当前incumbent比较。未晋升时索引加删除线；同协议SOTA
 与跨seed稳定性仍按阶段计划最终验收，不预填改善幅度。
 
-当前决定：**保留已核验的唯一等待进程，满足资源条件后执行预登记配置；尚无模型结果或晋升决定**。
+当前决定：**继续预登记配置的全量训练，完成后独立审计；尚无最终结果或晋升决定**。
 
 ## 工件位置
 
-模型运行根尚未创建。已完成的全量预检位于外部项目根下
+实际模型运行根为 `/data1/${USER}/SpecEmbedding/experiments/massspecgym_v15_opt_a18_20260911_topk256/`。
+已完成的全量预检位于外部项目根下
 `audits/optimization_a18_a12_20260911/`；`receipt.json`、`preflight.json`、`dataset_binding.json`
 与 `schedule_check.json` 分别记录完整准备、实际入口配置、全量query绑定和CPU标量调度重放。
 这些是输入与实现检查，不是模型训练或检索结果。
 
-实际资源等待队列位于 `audits/optimization_a18_slot_queue_20260911/`；`manifest.json`、
-`launch.json`、`claim.json`、`status.json`、`runner.log` 与 `verification.json` 记录绑定及当前状态。
+单次资源衔接工件位于 `audits/optimization_a18_slot_queue_20260911/`；`manifest.json`、
+`launch.json`、`claim.json`、`runner_exec.json` 与 `verification.json` 记录绑定及移交。
+移交后以实际运行根的 `status.json`、阶段日志和子进程为准，旧队列字段不代表模型实时状态。
 独立socket为 `/tmp/specembedding-a18-slot-20260911-1010/tmux.sock`，session `slot`、pane `%0`。
-拟用模型运行根为 `experiments/massspecgym_v15_opt_a18_20260911_topk256/`，私有运行缓存为
-`runtime/a18_20260911/`；不得因尚无模型目录而重复派发。
+私有运行缓存为 `runtime/a18_20260911/`。
 
-以下相对拟用运行根，均待实际生成：
+独立完成审计队列位于 `audits/optimization_a18_completion_queue_20260911/`；
+`manifest.json`、`launch.json`、`status.json` 与 `runtime_verification.json` 记录实际等待器及来源。
+其私有缓存为 `runtime/a18_completion_20260911/`，只在原入口/trainer成功结束且全部阶段
+完成后执行一次CPU审计；保留锁和原始工件，不自动重试或晋升。
+
+以下相对实际运行根，标注“待生成”的路径不代表已有最终工件：
 
 | 工件 | 路径 |
 | --- | --- |
 | 输入、配置、命令、阶段 | `inputs_and_commands.json`、`runtime_params.yaml`、`status.json`、`runner.log` |
-| 最终选优及权重 | `alignment42_topk256/alignment_selection.json`、`alignment42_topk256/best_model_stage2.pth` |
+| 最终选优及权重 | `alignment42_topk256/alignment_selection.json`（待生成）；`alignment42_topk256/best_model_stage2.pth` 已有中途最佳，尚非最终选优 |
 | 本轮重新编码parent | `baseline_validation/metrics.json` |
 | 完整训练日志 | `alignment42_topk256/align_train.log` |
 | 原始分数、采样轨迹及资源 | `alignment42_topk256/validation_retrieval/`、`alignment42_topk256/candidate_training/`、`alignment42_topk256/resources/` |
-| 完成审计与最终决定 | 尚未生成，实际绑定后回填路径 |
+| 完成审计与最终决定 | 审计目标为外部项目根下 `audits/optimization_a18_20260911/receipt.json`、`verification.json`（待生成）；最终决定尚未生成，完成后回填 |
 
 依据工件相对外部项目根：`audits/lr_annealing_horizon_20260911/receipt.json`、同目录
 `verification.json`；parent最终决定为`audits/optimization_a12_a13_decisions_20260911/decision.json`。
