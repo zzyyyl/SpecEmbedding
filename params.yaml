@@ -154,6 +154,12 @@ alignment_training_budget: # inactive A18 preset; epochs_stage2 also sets the ex
   expected_parent_epochs: 100
   epochs_stage2: 30
 
+full_graph_candidate_gpu: # inactive A19 initial gate; complete graphs retain more nodes/edges than A12
+  min_free_mib: 12000
+  max_utilization: 100
+  poll_seconds: 30
+  hold_seconds: 120
+
 training_candidate_budget: # inactive A17 preset; requires a bound uniform parent and renewed resource/input preflight
   expected_parent_negative_count: 16
   negative_count: 32
