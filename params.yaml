@@ -154,6 +154,12 @@ training_candidate_budget: # inactive A17 preset; requires a bound uniform paren
   expected_parent_negative_count: 16
   negative_count: 32
 
+training_candidate_budget_gpu: # inactive A17 initial gate, estimated from A04 allocator peaks; see attempt_17.md
+  min_free_mib: 18000
+  max_utilization: 100
+  poll_seconds: 30
+  hold_seconds: 120
+
 training_candidate_sampling: # inactive A10 preset; copy explicitly into candidate_supervision.sampling with cache_directory
   type: tanimoto_mixed
   near_count: 8
