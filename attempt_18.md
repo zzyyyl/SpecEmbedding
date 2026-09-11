@@ -2,8 +2,8 @@
 
 ## 当前状态
 
-**准备中，未启动；暂无最终结果。** 固定以已审计并晋升的A12为对照，准备独立配置、
-完整输入预检与资源衔接；不修改运行中的A16/A17。
+**后台等待A16释放GPU1，模型未启动；暂无最终结果。** 固定以已审计并晋升的A12为对照，
+独立配置、全量CPU预检与唯一资源等待进程均已核验；最终选优和完成审计尚未开始。
 
 ## Parent与唯一主要假设
 
@@ -61,6 +61,11 @@ Parent为[A12](attempt_12.md)选中的epoch22，正式比较时在本轮完整�
 早停决定，不将100→30解释为必然提速70%。每卡最多一个本项目GPU阶段，等待原任务
 成功释放槽位后再按显存准入；不取消A16/A17，不为抢GPU减少样本或回退CPU。
 
+固定独立源码为 `/data1/${USER}/repos/SpecEmbedding-opt-a18-20260911`、commit `807eb76`。
+A12同架构完整资源记录支持沿用10,000 MiB空闲门槛；利用率仅记录，30秒轮询、连续120秒
+及派发前复查保持。这不是A18显存实测或OOM保证。队列绑定A16原入口/trainer的身份，
+要求二者结束且全部阶段成功；A16仅是资源依赖，不能改变本轮A12 parent或组合模型改动。
+
 ## 验收与最终决定
 
 准备阶段须检查：科学配置差异恰好为epochs_stage2、初始权重/RNG不变、现有PyTorch
@@ -72,13 +77,20 @@ Parent为[A12](attempt_12.md)选中的epoch22，正式比较时在本轮完整�
 如其它分支已晋升，再补同协议当前incumbent比较。未晋升时索引加删除线；同协议SOTA
 与跨seed稳定性仍按阶段计划最终验收，不预填改善幅度。
 
-当前决定：**完成准备后按资源条件衔接，尚无模型结果或晋升决定**。
+当前决定：**保留已核验的唯一等待进程，满足资源条件后执行预登记配置；尚无模型结果或晋升决定**。
 
 ## 工件位置
 
-尚无实际运行根或模型工件。准备目标为外部根下`audits/optimization_a18_a12_20260911/`；
-拟用运行根`experiments/massspecgym_v15_opt_a18_20260911_topk256/`、私有运行缓存
-`runtime/a18_20260911/`，实际全量预检及派发后回填真实状态。
+模型运行根尚未创建。已完成的全量预检位于外部项目根下
+`audits/optimization_a18_a12_20260911/`；`receipt.json`、`preflight.json`、`dataset_binding.json`
+与 `schedule_check.json` 分别记录完整准备、实际入口配置、全量query绑定和CPU标量调度重放。
+这些是输入与实现检查，不是模型训练或检索结果。
+
+实际资源等待队列位于 `audits/optimization_a18_slot_queue_20260911/`；`manifest.json`、
+`launch.json`、`claim.json`、`status.json`、`runner.log` 与 `verification.json` 记录绑定及当前状态。
+独立socket为 `/tmp/specembedding-a18-slot-20260911-1010/tmux.sock`，session `slot`、pane `%0`。
+拟用模型运行根为 `experiments/massspecgym_v15_opt_a18_20260911_topk256/`，私有运行缓存为
+`runtime/a18_20260911/`；不得因尚无模型目录而重复派发。
 
 以下相对拟用运行根，均待实际生成：
 

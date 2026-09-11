@@ -2418,8 +2418,8 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
 
 - 完成日期：尚未完成
 - 最终状态：`执行中`；单 baseline 配置与计划已完成，模型优化和 SOTA 达标未完成
-- 验证结果：A12/A13完整验证审计、工件指纹、选中checkpoint与本轮parent比较已独立复核，并生成最终决定；A16完成审计等待器已核验。此前实现检查保留第10节原始回执，本次文档整理未重跑全仓训练测试，不将静态或队列检查写成模型收益。
-- 当前状态：A12完成审计并晋升为incumbent，A13完成审计但未晋升；A16在GPU1训练，独立CPU完成审计等待器已核验，A17在GPU0等待准入。A16/A17固定A04对照不变，A11/A14/A15延后；各轮当前状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
+- 验证结果：A12/A13完整验证审计、工件指纹、选中checkpoint与本轮parent比较已独立复核，并生成最终决定；A16/A17完成审计等待器、A18全量CPU预检及资源等待进程已核验。此前实现检查保留第10节原始回执，本次文档整理未重跑全仓训练测试，不将静态或队列检查写成模型收益。
+- 当前状态：A12为已晋升incumbent，A13未晋升；A16/A17分别在GPU1/GPU0训练，固定A04对照不变；A18以A12为parent等待A16释放GPU1，模型未启动。A11/A14/A15延后；各轮状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
 - 论文修改 commit：尚未提交；本轮不修改论文
 - 计划归档 commit：无需在本文件中自我引用
 - 相对原计划的偏差：用户已授权从立即跑 12 组矩阵改为单方案持续优化，成熟后再做稳定性与矩阵；
@@ -2435,3 +2435,23 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
   `launch.json` SHA-256 `3b6be2f551bf91d7a048a6d1b08a439b19cee7ac17d6663db9b5cb9f2afadc90`，
   `runtime_verification.json` SHA-256 `3f9ebfe1e12844576fbd210067cf15466e8f243d71a03d427e73478aa18a84ec`。
   等待器只在原入口/trainer正常结束且全部阶段完成后审计一次，不自动重试或晋升。
+- A17：`audits/optimization_a17_completion_queue_20260911/`，`manifest.json` SHA-256
+  `a2d3bf0f1689821dbf08ca4a5f6316f74abb31a162862aaddd16a53fd588aa3d`，
+  `launch.json` SHA-256 `ee34e88ea7a2510e4d6b6516f8620f69a6e847fa6dc4606fbb05ce4ec7ae68e5`，
+  `runtime_verification.json` SHA-256 `aacc1e130216ecd7c4efa3c568afae265bfb655ce1d31373d62f7e16b3aae4b1`。
+  审计目标为 `audits/optimization_a17_20260911/receipt.json`（待生成），不自动晋升。
+- A18：预登记与未激活配置预设已提交 `807eb76`；仅将A12的 `epochs_stage2` 从100改为30，
+  同时改变既有余弦周期与训练上限。固定独立源码、全量输入/采样、初始权重/RNG与CPU调度
+  重放通过，预检 `audits/optimization_a18_a12_20260911/receipt.json` SHA-256
+  `67049f309c9605835b425da0ac151af7e45d9ca89fec678470f3667635001c67`，
+  `preflight.json` SHA-256 `830c8eea267af485fb6708bef8bea0b375bd5529426ac60f44e2c9c4b739ec09`。
+  单次资源队列 `audits/optimization_a18_slot_queue_20260911/manifest.json` SHA-256
+  `6ca2031f90fe573b384c507892cd80331d8c338019ea7b88872a4d4a91ee31e0`，
+  `launch.json` SHA-256 `2dd7941d1a9c550aee94a5dbd27bc4788e6e932e987b29e2d99ea1869ee18c6a`，
+  `verification.json` SHA-256 `96c2bba428c46ae4c415ac8d87b92029caa5f82c2acf8e0f991f960855dc4129`。
+  队列生命周期16项检查通过，实际等待A16原入口/trainer成功退出；之后仍须显存准入。
+  模型尚未启动，设计、风险与工件入口集中于[A18卡](../../attempt_18.md)，不改变晋升标准。
+- D28：`audits/lr_annealing_horizon_20260911/receipt.json` SHA-256
+  `0eac9938037e657f9453cd9302b2ec30382436833b9d22e02655c28a598344bd`，
+  `verification.json` SHA-256 `e8a2b9bf2990e19171fd76e3f755f5e3782430acf0d073d8d1ab6dc95a31301b`。
+  重建完整历史学习率日程并独立复核，不是历史优化器状态实测或新的模型实验。
