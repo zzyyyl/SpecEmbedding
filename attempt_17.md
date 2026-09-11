@@ -2,9 +2,21 @@
 
 ## 当前状态与结果
 
-状态：**训练中，暂无最终结果**。正式入口已完成数据、验证索引导入和本轮parent重编码，
-当前为 `alignment42: running`。独立CPU完成审计等待器已绑定原入口与trainer并核验，
-尚未完成最终选优、完成审计或晋升判断。
+状态：**已完成训练、独立审计与最终决定，未晋升；保留A12。** 完整验证集、seed42，
+按Top-1优先、MRR破同分选择第11轮同一checkpoint；共训练16轮。与本次重新编码的
+A04相比，选中checkpoint五项指标均退步，全部Pareto候选也未通过既定晋升标准。
+
+| 指标 | A17选中checkpoint | 本轮fresh A04 | 差值 |
+| --- | ---: | ---: | ---: |
+| Top-1 | 15.1882% | 17.1446% | -1.9564个百分点 |
+| Top-5 | 36.5443% | 39.7982% | -3.2539个百分点 |
+| Top-10 | 52.4378% | 53.1226% | -0.6848个百分点 |
+| Top-20 | 64.3207% | 66.7611% | -2.4404个百分点 |
+| MRR | 0.266084 | 0.286703 | -0.020619 |
+
+上述均为同一选中checkpoint的完整验证指标，不是测试结果。当前incumbent A12的
+同协议已审计五项指标也均高于本轮A17；该项是跨run描述性核对，未在A17重新编码A12，
+不替代本轮fresh A04比较。证据见决定目录的`incumbent_context.json`。
 
 ## Parent 与唯一主要假设
 
@@ -57,7 +69,7 @@ structure-disjoint划分、训练两塔，不能继承其成绩、增幅或训�
 负例出现数接近翻倍，不表示整轮耗时或显存恰好翻倍。A04全部25轮的最大allocated约
 3.67 GiB、reserved约8,432 MiB；A17初次空闲显存门槛取18,000 MiB，依据为后者的两倍
 加约1,136 MiB。这是初始估计，不是严格上界或OOM保证；本轮已产生GPU资源记录，
-完整耗时与显存轨迹见 `resources/`，当前仍保持18,000 MiB门槛。
+完整耗时与显存轨迹见 `resources/`，本次运行使用18,000 MiB门槛。
 利用率只记录、30秒轮询、连续120秒及最终复查保持；后续按完整轮实测校准，不因等待而
 缩减query/batch或转CPU。每卡最多一个本项目GPU阶段。
 
@@ -75,25 +87,26 @@ structure-disjoint划分、训练两塔，不能继承其成绩、增幅或训�
 Top-k超过改善容差、且任何指标均无超过容差的退步，才进入incumbent复核；这不是显著性检验。
 不因诊断概率或训练CE下降而晋升。若其它分支已晋升，还须报告相对当前incumbent的同协议比较。
 
-本轮优先于缺少本地性能证据的A11/A14/A15；独立占用GPU0，A16的GPU1流程保持。
-若资源或实际计算成本不合适，记录依据并延后，不自动缩减训练。
-当前决定：**继续既定训练，尚未完成最终选优、审计或晋升判断**。
+当前决定：**未晋升，保留A12，不继续扩大负例预算**。扩大为32个自然负例没有在本轮
+带来可接受的整体改善；这只否定当前完整配置下的尝试，不能据此断言增加负例普遍无效。
+完整训练、输入指纹、候选采样重放和选优权重已核验，未修改既定容差或训练协议。
 
 ## 统计文件与日志
 
 实际运行根：`/data1/${USER}/SpecEmbedding/experiments/massspecgym_v15_opt_a17_20260911_topk256/`。
-以下相对路径均以该根为基准；标注“待生成”的路径不代表已有工件。
+以下相对路径均以该根为基准；完成审计与决定路径相对外部项目根。
 
 | 内容 | 路径 |
 | --- | --- |
 | 配置、输入、阶段命令及实时状态 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log` |
-| 最佳epoch、完整轨迹与checkpoint指纹 | `alignment42_topk256/alignment_selection.json`（待生成） |
+| 最佳epoch、完整轨迹与checkpoint指纹 | `alignment42_topk256/alignment_selection.json` |
 | 本轮重新编码的parent指标 | `baseline_validation/metrics.json` |
 | 训练日志 | `alignment42_topk256/align_train.log` |
 | 耗时、显存与样本计数 | `alignment42_topk256/resources/` |
 | 验证分数与自然负例轨迹 | `alignment42_topk256/validation_retrieval/`、`alignment42_topk256/candidate_training/` |
-| 当前最佳权重，尚非最终选优 | `alignment42_topk256/best_model_stage2.pth` |
-| 独立完成审计及最终决定 | 审计目标为外部项目根下 `audits/optimization_a17_20260911/receipt.json`（待生成）；决定文件尚未生成，完成后回填 |
+| 最终选中权重 | `alignment42_topk256/best_model_stage2.pth` |
+| 独立完成审计及复核 | `audits/optimization_a17_20260911/receipt.json`、`verification.json`（同目录） |
+| 最终决定及incumbent背景 | `audits/optimization_a17_decision_20260912/decision.json`、`incumbent_context.json`（同目录） |
 
 外部项目根 `/data1/${USER}/SpecEmbedding/` 下的准备与诊断证据集中于：
 

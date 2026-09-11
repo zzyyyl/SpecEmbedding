@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-**准备中，未启动；暂无最终结果。** 正式预训练入口、可追溯权重加载、下游衔接与
+**等待A18结束后接续，正式预训练未启动；暂无最终结果。** 正式预训练入口、可追溯权重加载、下游衔接与
 完成审计已接通并通过CPU实现检查；新入口全量输入核验与D29的原始token指纹一致。
-固定源码下的整条运行预检及资源队列尚待部署，没有正式预训练权重或模型成绩。
+固定源码下的整条运行预检已完成，唯一后台接续队列已部署并独立核验；没有正式预训练权重或模型成绩。
 
 ## Parent、唯一假设与优先级
 
@@ -94,13 +94,16 @@ weight_decay1e-4、100轮上限/T_max100、patience5、原图/谱图增强及梯
 保留活跃运行引用的工件；两轮学习embedding不共享。
 
 全部可写数据/缓存/临时文件位于独立外部runtime根；下游固定验证图经SHA与只读检查后
-可复用。正式部署前固定独立worktree、commit、完整配置、两阶段命令、输入与权重SHA，
+可复用。已固定独立worktree `SpecEmbedding-opt-a20-20260912`、commit `0e41bbd`、
+完整配置、六个阶段命令及输入SHA；预训练权重SHA在正式训练完成后绑定。
 不得修改当前训练的源码/配置或共享Conda环境。缺少任何预训练完成回执或计数时拒绝下游。
 
 预训练多一次完整50轮优化、每batch保留两份谱图激活，不能根据没有分子图断言更省显存。
-初始空闲显存门槛12,000 MiB，仅为待测准入值；本轮尚无真实GPU峰值或耗时。
+预训练初始空闲显存门槛12,000 MiB，仅为待测准入值；下游保持A12阶段的10,000 MiB。
+本轮尚无真实GPU峰值或耗时。
 利用率仅记录，30秒轮询、连续120秒及最终复查；每卡最多一个项目GPU阶段，显式cuda:N。
-实际释放的GPU及前序PID/starttime在部署时绑定，不与A19争抢同一空位；不提前创建等待器。
+资源接续固定物理GPU1，绑定A18原runner/trainer身份；A18只提供资源释放条件，parent仍是A12。
+不与A19争抢GPU0；每阶段按UUID映射到显式cuda:0，并按其预登记门槛重新等待。
 OOM或失败保留原工件，排查后显式处理，不自动减样本、回退CPU、重试或加大等待范围。
 
 ## 验收、决定与工件入口
@@ -114,7 +117,7 @@ OOM或失败保留原工件，排查后显式处理，不自动减样本、回�
 完成后用同一个按规则选中的checkpoint列epoch、Top-1/5/10/20、MRR及fresh parent
 差值；至少一项Top-k改善超过0.2个百分点，所有Top-k不退步超过0.2个百分点且MRR
 不退步超过0.002，才进入晋升复核。这是既定工程阈值，非显著性结论；检查全部Pareto
-候选，不将单seed验证提升写成SOTA达标。当前决定为**继续固定源码全量预检与部署准备，尚无最终结果**。
+候选，不将单seed验证提升写成SOTA达标。当前决定为**保持已验证方案和单次资源接续，尚无最终结果**。
 
 外部项目根为`/data1/${USER}/SpecEmbedding`；下表明确区分实际准备工件与计划路径：
 
@@ -123,6 +126,9 @@ OOM或失败保留原工件，排查后显式处理，不自动减样本、回�
 | 实际配对组件审计 | `audits/pretraining_pairs_20260911/`；完整CPU输入诊断，非模型训练 |
 | 实际入口输入检查 | `audits/pretraining_entry_20260912/receipt.json`、`input_check/inputs.json`（同目录） |
 | 实际实现检查 | `audits/clean_pretraining_checks_20260912/receipt.json`、源码与JUnit快照 |
+| 实际全量运行预检 | `audits/optimization_a20_a12_20260912_r2/`，包括`receipt.json`、`preflight.json`和`dataset_binding.json` |
+| 实际固定源码 | `/data1/${USER}/repos/SpecEmbedding-opt-a20-20260912/`，commit `0e41bbd` |
+| 实际接续队列 | `audits/optimization_a20_slot_queue_20260912/`，`manifest.json`、`launch.json`、`claim.json`与`verification.json`已生成 |
 | 正式运行根RUN | 计划`experiments/massspecgym_v15_opt_a20_20260912_topk256/`，尚未创建 |
 | 预训练权重与来源 | 计划`RUN/spectrum_pretraining/`，尚未生成；完成回执与每轮计数一并绑定 |
 | alignment选优 | 计划`RUN/alignment42_topk256/alignment_selection.json` |
@@ -137,3 +143,8 @@ OOM或失败保留原工件，排查后显式处理，不自动减样本、回�
 测试发现过长临时目录导致多进程Unix socket创建失败；采用较短的外部runtime路径后
 真实多进程检查通过，原始失败与中断回执保留在实现检查引用的目录中。此修正不改变
 模型、采样或正式训练参数；部署时须核对临时路径长度及各任务的独立性。
+首次整条运行预检的JSON序列化缺少末尾换行，字节SHA比较因此拒绝；两份JSON内容
+完全一致。修正独立准备脚本后在新`_r2`目录通过，初始目录保留，不覆盖工件或放宽指纹检查。
+私有可写缓存为`runtime/a20_20260912/`；唯一socket为
+`/tmp/specembedding-a20-slot-20260912-1010/tmux.sock`，session `slot`、pane `%0`。
+等待器仅在A18原进程正常结束且所有阶段完成后移交一次；实际是否训练以RUN阶段与进程为准。

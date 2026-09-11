@@ -2418,8 +2418,8 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
 
 - 完成日期：尚未完成
 - 最终状态：`执行中`；单 baseline 配置与计划已完成，模型优化和 SOTA 达标未完成
-- 验证结果：A12/A13/A16完整验证审计、工件指纹、选中checkpoint与本轮parent比较已独立复核并生成最终决定；A17/A18完成审计等待器已核验，A18实际源码/设备/输入与首轮完整计数已核对。此前实现检查保留第10节原始回执，本次文档整理未重跑全仓训练测试，不将静态或队列检查写成模型收益。
-- 当前状态：A12为已晋升incumbent，A13/A16未晋升；A17/A18分别在GPU0/GPU1训练，前者固定A04、后者固定A12对照。A19固定A12，已完成预检并部署唯一接续队列，等待A17原任务成功结束后按GPU0显存准入派发；训练未启动。A20预登记同架构、仅train的谱图监督对比预训练，完成配对组件与CPU输入审计，正式接入待办、尚未排队。A11/A14/A15延后；各轮状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
+- 验证结果：A12/A13/A16/A17完整验证审计、工件指纹、选中checkpoint与本轮parent比较已独立复核并生成最终决定；A18继续既定训练和完成审计衔接。A20正式入口及来源绑定通过256项相关CPU用例、Ruff、内存语法与diff检查；新入口完整train指纹与D29一致。原始回执见下文，未重跑全仓pytest，不将实现或队列检查写成模型收益。
+- 当前状态：A12为已晋升incumbent，A13/A16/A17未晋升；A18固定A12在GPU1训练。A19固定A12，已由原单次队列在A17成功结束后接续正式入口，parent重编码完成，alignment阶段等待GPU0准入，模型训练未启动。A20同架构、仅train的谱图监督对比预训练已通过固定源码全量预检，唯一GPU1资源队列已部署并核验，等待A18原任务正常结束后接续，正式预训练未启动。A11/A14/A15延后；各轮状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
 - 论文修改 commit：尚未提交；本轮不修改论文
 - 计划归档 commit：无需在本文件中自我引用
 - 相对原计划的偏差：用户已授权从立即跑 12 组矩阵改为单方案持续优化，成熟后再做稳定性与矩阵；
@@ -2446,7 +2446,13 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
   `a2d3bf0f1689821dbf08ca4a5f6316f74abb31a162862aaddd16a53fd588aa3d`，
   `launch.json` SHA-256 `ee34e88ea7a2510e4d6b6516f8620f69a6e847fa6dc4606fbb05ce4ec7ae68e5`，
   `runtime_verification.json` SHA-256 `aacc1e130216ecd7c4efa3c568afae265bfb655ce1d31373d62f7e16b3aae4b1`。
-  审计目标为 `audits/optimization_a17_20260911/receipt.json`（待生成），不自动晋升。
+  已完成审计`audits/optimization_a17_20260911/receipt.json` SHA-256
+  `05a4fe608219dc92d0edce807a2505a8d20e6a6a9d2248ee42cf5f57b641b4c6`，同目录
+  `verification.json` SHA-256 `3ee8225b54321f23f74ed7b4d632f7951e4e0f3f46dc87eb9b54b834ff0f1f0f`。
+  最终决定`audits/optimization_a17_decision_20260912/decision.json` SHA-256
+  `2bcb2d97ad18774027046816e750ec71bcd247c012585aaea0dd0f2e4ddfc59a`：未晋升，保留A12。
+  同目录`incumbent_context.json`补充同协议跨run描述性核对，明确不替代本轮fresh A04；
+  最终同一checkpoint的指标与原因只维护于[A17卡](../../attempt_17.md)。
 - A18：预登记与未激活配置预设已提交 `807eb76`；仅将A12的 `epochs_stage2` 从100改为30，
   同时改变既有余弦周期与训练上限。固定独立源码、全量输入/采样、初始权重/RNG与CPU调度
   重放通过，预检 `audits/optimization_a18_a12_20260911/receipt.json` SHA-256
@@ -2482,8 +2488,9 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
   `7931416af4fb573dc4eac5b7585011b94848d7970ca8e5b419de5f89340709ed`，`verification.json` SHA-256
   `b7830ad14129b6407a50e809d65c241c241c733eb05a29117ebcdc4590dcae87`。
   16项生命周期检查通过；等待器原进程、独立环境、241项固定输入及专用tmux已回读核验。
-  等待A17原runner/trainer成功退出且全部阶段完成，再按GPU0空闲12,000 MiB准入；
-  A17仅为资源依赖，不自动重试或晋升，A19正式运行根尚未创建。
+  A17原runner/trainer已成功结束且全部阶段完成，原队列已单次移交给A19正式入口；
+  正式运行根已生成，数据与验证索引导入及parent重编码完成，alignment阶段等待GPU0空闲12,000 MiB准入。
+  A17仅为资源依赖，不自动重试或晋升，模型训练尚未启动。
   依据、A03反证、论文准确版本、资源估计边界与实际工件集中于[A19卡](../../attempt_19.md)。
 - A20：已预登记固定A12对照的同架构谱图预训练，保持完整train与原预训练模型结构，
   未使用现存来源不完整的旧权重；下游训练参数、排名与晋升标准保持。配对组件20项CPU
@@ -2491,7 +2498,26 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
   证据`audits/pretraining_pairs_20260911/receipt.json` SHA-256
   `7667c72a9d0a764285848e80502adac4c71ec2d29b3dfdd5f41557f8d0fd330e`；同目录
   `verification.json` SHA-256 `5ad445655c8a1aca59fdd6f00fd4937a916611486d162a693cfd943591d4f972`。
-  这只是输入组件准备，不是正式预训练epoch或模型结果；正式入口、来源权重加载、两阶段
-  衔接与完成审计仍待实现，无A20训练队列。原始配置快照保留，新增预设未激活。
+  正式入口、来源权重加载、阶段衔接与完成审计已由`0e41bbd`接通，原谱图模型结构不变。
+  256项相关CPU实现检查回执为`audits/clean_pretraining_checks_20260912/receipt.json`，SHA-256
+  `7128967bcd666832200ac73993ca0b2bf3602d8240ec55ec68fdce460cab9480`；含真实小模型训练、
+  多进程query绑定、原初始化/RNG和学习率继承、来源变化及失败拒绝。Ruff、内存语法和
+  diff检查通过；原测试环境故障回执和日志均保留，不称为全仓pytest通过。
+  新入口完整CPU输入检查`audits/pretraining_entry_20260912/receipt.json` SHA-256
+  `442b870233640354a1c04fbbfe952f74f702764ecdbca6f5c2a58498c3d8292c`，同目录
+  `input_check/inputs.json` SHA-256 `cd63b15e1e69b932b1daddd7d0011d85dc928af7d101589dbe99871c55489416`；
+  train原始顺序token与D29一致。固定独立worktree下全量预检
+  `audits/optimization_a20_a12_20260912_r2/receipt.json` SHA-256
+  `caa0df202d51355a0d43ef16aeed5c8e9014c8c9a45a72a1e2668890418d7f2c`，同目录
+  `preflight.json` SHA-256 `d226d8ad2eaf0f9b01ea624037c2ed68c0cec86a023d6ce506ab65427b143d45`。
+  六阶段命令、完整输入、A12参数继承、全query绑定及自然负例重放通过；首轮仅因准备
+  脚本的JSON末尾换行差异中断，原目录保留，未修改训练协议或放宽指纹检查。
+  唯一资源队列`audits/optimization_a20_slot_queue_20260912/manifest.json` SHA-256
+  `7fa376ebab9b5bf10cd7c0a593f380ec21f2b028321b1e49d99515d5f153f284`，同目录
+  `launch.json` SHA-256 `2f8d9264f9ab788f17414c9d2e5d20d45220f239f245be629b24f0632f31f3af`，
+  `verification.json` SHA-256 `3dc9bd4d00f2aba936bc1268ec8e15dfce6367f41dc0075903b9705e1a3e4169`。
+  16项生命周期检查与原进程/私有环境/固定文件复核通过；只在A18原runner/trainer正常
+  结束且全部阶段完成后按GPU1准入接续，A18不提供模型参数。不自动重试或晋升，
+  A20正式运行根尚未生成，无正式预训练权重或模型结果。
   设计、额外50轮预算风险与工件状态集中于[A20卡](../../attempt_20.md)，研究输入条件
   核对见优化索引R14；不改SOTA参考线，不更新论文结论。

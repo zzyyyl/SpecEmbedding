@@ -2,10 +2,9 @@
 
 ## 当前状态
 
-**等待A17正常释放GPU0，训练未启动；暂无最终结果。** 使用既有的
-`--no-alignment-mol-augmentation`，已完成固定源码、实际入口和全量输入预检。
-唯一独立接续等待器已部署并核验存活；正式训练运行根尚未创建，准备与队列核验不等于
-模型收益、训练完成或完成审计。
+**已接续正式入口，等待GPU0准入；模型训练未启动，暂无最终结果。** A17正常结束后，
+原单次队列已移交给固定源码的正式入口，数据与验证索引导入及parent重编码完成，
+当前alignment阶段等待GPU。继续使用已预检的`--no-alignment-mol-augmentation`；派发不等于模型训练完成或审计完成。
 
 ## Parent、假设与优先级
 
@@ -44,7 +43,7 @@ MolCLR的位置按实际PDF核对为Figure 2(a–b)，不沿用HTML转换页中�
 
 优先于A11/A14/A15的原因是干预直接作用于已有效的候选监督输入，复用已实现的开关，
 不增加模型参数或候选数；证据仍弱于A04本身的已确认收益，不预设提升幅度。
-两张GPU已有尝试继续运行；A19计划在A17正常释放GPU0后接续，A17仅为资源依赖。
+A19在A17正常结束后接续GPU0资源等待，A17仅为资源依赖，不提供模型参数。
 
 ## 固定参数与评价
 
@@ -85,21 +84,21 @@ MRR破同分选checkpoint，保留Top-k/MRR Pareto候选。test不参与调参�
 至少一项Top-k改善超过0.2个百分点，任一Top-k不退步超过0.2个百分点且MRR不退步
 超过0.002，才进入晋升复核；容差不是显著性标准。如其它分支已晋升，补当前incumbent
 同协议比较；不拼接不同epoch最高值，不将单seed验证结果作为同协议SOTA结论。
-当前决定为**保持已核验的单次接续队列，暂无最终结果**；未晋升则按规则保留删除线及失败原因。
+当前决定为**保持正式入口的GPU等待，暂无最终结果**；未晋升则按规则保留删除线及失败原因。
 
 ## 工件入口
 
-外部项目根为`/data1/${USER}/SpecEmbedding`。预检与队列为实际工件；RUN及其下表条目
-仍是预登记目标，尚非已有正式训练运行：
+外部项目根为`/data1/${USER}/SpecEmbedding`。预检、队列及RUN入口文件已生成；
+parent评价已生成，模型训练产物仍待实际GPU阶段执行：
 
 | 工件 | 路径 |
 | --- | --- |
 | 预检 | `audits/optimization_a19_a12_20260911/` |
 | 实际单次接续队列 | `audits/optimization_a19_slot_queue_20260911/` |
-| 计划运行根RUN | `experiments/massspecgym_v15_opt_a19_20260911_topk256/` |
-| 最终选优 | `RUN/alignment42_topk256/alignment_selection.json` |
+| 实际运行根RUN | `experiments/massspecgym_v15_opt_a19_20260911_topk256/`；`status.json`、`inputs_and_commands.json`、`runtime_params.yaml`已生成 |
+| 最终选优（待生成） | `RUN/alignment42_topk256/alignment_selection.json` |
 | 本轮重新编码parent | `RUN/baseline_validation/metrics.json` |
-| 训练日志 | `RUN/alignment42_topk256/align_train.log` |
+| 训练日志（待生成） | `RUN/alignment42_topk256/align_train.log` |
 | 完整分数、采样与资源 | `RUN/alignment42_topk256/validation_retrieval/`、`candidate_training/`、`resources/`（同目录） |
 | 完成审计与决定 | 尚未生成，正式部署及完成后回填实际路径 |
 
@@ -111,7 +110,7 @@ MRR破同分选checkpoint，保留Top-k/MRR Pareto候选。test不参与调参�
 全部随机轨迹重放；准确覆盖范围由回执注明。`resource_assessment.json`区分预估与实测。
 
 队列的`manifest.json`、`launch.json`、`claim.json`、`status.json`及`verification.json`
-记录单次部署与独立复核；训练尚未派发。独立socket为
+记录单次部署与独立复核；原队列已移交给正式入口。独立socket为
 `/tmp/specembedding-a19-slot-20260911-1010/tmux.sock`，session `slot`、pane `%0`。
 派发后的实际阶段以RUN的状态与进程为准，不根据旧等待器状态字段推断模型是否运行。
 完整预检与队列指纹集中于[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)第11节。
