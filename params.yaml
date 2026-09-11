@@ -150,6 +150,10 @@ training_candidate_weight: # inactive A12 preset; apply only after binding the a
   expected_parent_weight: 1.0
   loss_weight: 2.0
 
+alignment_training_budget: # inactive A18 preset; epochs_stage2 also sets the existing cosine T_max
+  expected_parent_epochs: 100
+  epochs_stage2: 30
+
 training_candidate_budget: # inactive A17 preset; requires a bound uniform parent and renewed resource/input preflight
   expected_parent_negative_count: 16
   negative_count: 32
