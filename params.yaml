@@ -146,6 +146,31 @@ train:
       pool_cache_size: 128
       graph_cache_size: 10000 # bounded CPU cache of unaugmented candidate graphs
 
+clean_spectrum_pretraining: # inactive A20 preset; formal training and audited initialization are not connected yet
+  seed: 42
+  source_split: train
+  batch_size: 128
+  n_views: 2
+  epochs: 50
+  lr: 0.000075
+  weight_decay: 0.1
+  gradient_clip_norm: 0.5
+  loss:
+    temperature: 0.05
+    base_temperature: 0.05
+  scheduler: cosine_with_warmup
+  warmup_fraction: 0.1
+  checkpoint_selection: fixed_last_epoch
+  shuffle: true
+  drop_last: false
+  num_workers: 4
+  persistent_workers: false
+  gpu:
+    min_free_mib: 12000 # estimate for two spectral views; not an A20 measurement
+    max_utilization: 100
+    poll_seconds: 30
+    hold_seconds: 120
+
 training_candidate_weight: # inactive A12 preset; apply only after binding the audited parent
   expected_parent_weight: 1.0
   loss_weight: 2.0
