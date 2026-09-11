@@ -2418,9 +2418,20 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
 
 - 完成日期：尚未完成
 - 最终状态：`执行中`；单 baseline 配置与计划已完成，模型优化和 SOTA 达标未完成
-- 验证结果：A17全量诊断/独立复算、实际32负例合成训练与相关回归、完整CPU预检及单次衔接核验通过，具体回执见第10节；Ruff/compileall/diff通过。本次未重跑全仓，既有路径失败和原始日志保留，不以这些检查代替实验收益。
-- 当前状态：A12/A13运行及完成审计回执已生成，最终决定待回填；A16/A17分别进入GPU1/GPU0准入，A17尚未开始模型训练。A11/A14/A15延后；各轮当前状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
+- 验证结果：A12/A13完整验证审计、工件指纹、选中checkpoint与本轮parent比较已独立复核，并生成最终决定；A16完成审计等待器已核验。此前实现检查保留第10节原始回执，本次文档整理未重跑全仓训练测试，不将静态或队列检查写成模型收益。
+- 当前状态：A12完成审计并晋升为incumbent，A13完成审计但未晋升；A16在GPU1训练，独立CPU完成审计等待器已核验，A17在GPU0等待准入。A16/A17固定A04对照不变，A11/A14/A15延后；各轮当前状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
 - 论文修改 commit：尚未提交；本轮不修改论文
 - 计划归档 commit：无需在本文件中自我引用
 - 相对原计划的偏差：用户已授权从立即跑 12 组矩阵改为单方案持续优化，成熟后再做稳定性与矩阵；
   目标升级为 Top-k/MRR 接近同协议现有 SOTA，预训练模型结构保持不变
+
+最终决定与当前审计衔接证据（路径相对 `/data1/${USER}/SpecEmbedding`）：
+
+- A12/A13：`audits/optimization_a12_a13_decisions_20260911/decision.json`，
+  SHA-256 `d1b0b1107dbb1dba9e2aaf766923f536b8e852addd2baca17f4439907add08dc`。
+  结果详情仅维护于两张实验卡，不在计划复制指标表；既定晋升标准、训练配置和test边界不变。
+- A16：`audits/optimization_a16_completion_queue_20260911/`，`manifest.json` SHA-256
+  `0b82d7fca8183848b260a9490718e38719791222b8fd818cfd4cdd21e8ea1be5`，
+  `launch.json` SHA-256 `3b6be2f551bf91d7a048a6d1b08a439b19cee7ac17d6663db9b5cb9f2afadc90`，
+  `runtime_verification.json` SHA-256 `3f9ebfe1e12844576fbd210067cf15466e8f243d71a03d427e73478aa18a84ec`。
+  等待器只在原入口/trainer正常结束且全部阶段完成后审计一次，不自动重试或晋升。
