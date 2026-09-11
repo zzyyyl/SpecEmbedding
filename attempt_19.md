@@ -2,9 +2,10 @@
 
 ## 当前状态
 
-**准备中，未启动；暂无最终结果。** 使用既有的
-`--no-alignment-mol-augmentation`，先完成固定源码、实际入口和全量输入预检。
-尚未创建正式训练运行根或派发队列，预检不等于模型收益或审计完成。
+**等待A17正常释放GPU0，训练未启动；暂无最终结果。** 使用既有的
+`--no-alignment-mol-augmentation`，已完成固定源码、实际入口和全量输入预检。
+唯一独立接续等待器已部署并核验存活；正式训练运行根尚未创建，准备与队列核验不等于
+模型收益、训练完成或完成审计。
 
 ## Parent、假设与优先级
 
@@ -31,9 +32,15 @@ Parent固定为已完成审计并晋升的[A12](attempt_12.md) epoch22。本轮�
 外部依据只用于限定假设：[JESTR v2 §2.2–2.3、Table 2B](https://arxiv.org/html/2411.14464v2)
 把谱图与分子视为配对视图，候选正则化具有检索消融依据，但它没有给出本轮删点/删边
 开关的直接消融；其Formula候选、数据集及损失也不同，不能套用成绩。
-[MolCLR预印本v2，Figure 2及Table 4](https://arxiv.org/html/2102.10056v2)
+[MolCLR预印本v2，Figure 2(a–b)](https://arxiv.org/pdf/2102.10056v2)
 报告增强组合具有任务差异，而其监督分子属性任务整体受益于增强；这同时支持谨慎选择
 扰动与保留反证，不能推出MassSpecGym应关闭增强。这里引用该预印本具体版本的结果。
+
+上述准确版本PDF已保存至`/data1/${USER}/papers/2411.14464v2_JESTR.pdf`与
+`2102.10056v2_MolCLR.pdf`（同目录），相邻`.source.json`保存来源及SHA-256。
+MolCLR的位置按实际PDF核对为Figure 2(a–b)，不沿用HTML转换页中的不同表编号。
+本地输入诊断与A03反证的原始来源分别为外部项目根下
+`audits/graph_augmentation_20260909/receipt.json`和`audits/optimization_a03_20260909/receipt.json`。
 
 优先于A11/A14/A15的原因是干预直接作用于已有效的候选监督输入，复用已实现的开关，
 不增加模型参数或候选数；证据仍弱于A04本身的已确认收益，不预设提升幅度。
@@ -78,15 +85,17 @@ MRR破同分选checkpoint，保留Top-k/MRR Pareto候选。test不参与调参�
 至少一项Top-k改善超过0.2个百分点，任一Top-k不退步超过0.2个百分点且MRR不退步
 超过0.002，才进入晋升复核；容差不是显著性标准。如其它分支已晋升，补当前incumbent
 同协议比较；不拼接不同epoch最高值，不将单seed验证结果作为同协议SOTA结论。
-当前决定为**执行准备，暂无最终结果**；未晋升则按规则保留删除线及失败原因。
+当前决定为**保持已核验的单次接续队列，暂无最终结果**；未晋升则按规则保留删除线及失败原因。
 
 ## 工件入口
 
-外部项目根为`/data1/${USER}/SpecEmbedding`。以下是预登记目标，尚非已有正式运行：
+外部项目根为`/data1/${USER}/SpecEmbedding`。预检与队列为实际工件；RUN及其下表条目
+仍是预登记目标，尚非已有正式训练运行：
 
 | 工件 | 路径 |
 | --- | --- |
 | 预检 | `audits/optimization_a19_a12_20260911/` |
+| 实际单次接续队列 | `audits/optimization_a19_slot_queue_20260911/` |
 | 计划运行根RUN | `experiments/massspecgym_v15_opt_a19_20260911_topk256/` |
 | 最终选优 | `RUN/alignment42_topk256/alignment_selection.json` |
 | 本轮重新编码parent | `RUN/baseline_validation/metrics.json` |
@@ -94,6 +103,16 @@ MRR破同分选checkpoint，保留Top-k/MRR Pareto候选。test不参与调参�
 | 完整分数、采样与资源 | `RUN/alignment42_topk256/validation_retrieval/`、`candidate_training/`、`resources/`（同目录） |
 | 完成审计与决定 | 尚未生成，正式部署及完成后回填实际路径 |
 
-计划私有缓存为`runtime/a19_20260911/`，源码为
-`/data1/${USER}/repos/SpecEmbedding-opt-a19-20260911/`；冻结后回填commit和准备回执。
+私有缓存为`runtime/a19_20260911/`，固定源码为
+`/data1/${USER}/repos/SpecEmbedding-opt-a19-20260911/`、commit `eed9426`。
+预检目录的`receipt.json`、`preflight.json`、`dataset_binding.json`和
+`augmentation_check.json`记录完整输入、实际配置、全query采样及图张量检查。
+图检查覆盖每个唯一训练目标的增强函数及分散实际Dataset正负图，不能称为训练worker
+全部随机轨迹重放；准确覆盖范围由回执注明。`resource_assessment.json`区分预估与实测。
+
+队列的`manifest.json`、`launch.json`、`claim.json`、`status.json`及`verification.json`
+记录单次部署与独立复核；训练尚未派发。独立socket为
+`/tmp/specembedding-a19-slot-20260911-1010/tmux.sock`，session `slot`、pane `%0`。
+派发后的实际阶段以RUN的状态与进程为准，不根据旧等待器状态字段推断模型是否运行。
+完整预检与队列指纹集中于[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)第11节。
 完整原始轨迹保留在上述工件中，本卡不记录逐epoch流水账。

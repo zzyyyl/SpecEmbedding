@@ -2419,7 +2419,7 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
 - 完成日期：尚未完成
 - 最终状态：`执行中`；单 baseline 配置与计划已完成，模型优化和 SOTA 达标未完成
 - 验证结果：A12/A13/A16完整验证审计、工件指纹、选中checkpoint与本轮parent比较已独立复核并生成最终决定；A17/A18完成审计等待器已核验，A18实际源码/设备/输入与首轮完整计数已核对。此前实现检查保留第10节原始回执，本次文档整理未重跑全仓训练测试，不将静态或队列检查写成模型收益。
-- 当前状态：A12为已晋升incumbent，A13/A16未晋升；A17/A18分别在GPU0/GPU1训练，前者固定A04、后者固定A12对照。A11/A14/A15延后；各轮状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
+- 当前状态：A12为已晋升incumbent，A13/A16未晋升；A17/A18分别在GPU0/GPU1训练，前者固定A04、后者固定A12对照。A19固定A12，已完成预检并部署唯一接续队列，等待A17原任务成功结束后按GPU0显存准入派发；训练未启动。A11/A14/A15延后；各轮状态集中于[attempts.md](../../attempts.md)，模型优化和SOTA达标未完成。
 - 论文修改 commit：尚未提交；本轮不修改论文
 - 计划归档 commit：无需在本文件中自我引用
 - 相对原计划的偏差：用户已授权从立即跑 12 组矩阵改为单方案持续优化，成熟后再做稳定性与矩阵；
@@ -2469,3 +2469,19 @@ legacy TokenSet写缓存，验证固定图以只读mmap打开并返回tensor副�
   `0eac9938037e657f9453cd9302b2ec30382436833b9d22e02655c28a598344bd`，
   `verification.json` SHA-256 `e8a2b9bf2990e19171fd76e3f755f5e3782430acf0d073d8d1ab6dc95a31301b`。
   重建完整历史学习率日程并独立复核，不是历史优化器状态实测或新的模型实验。
+- A19：预登记与未激活资源预设提交`eed9426`，固定同commit独立worktree；只关闭A12的
+  两项图扰动率，保留候选CE16/权重2与100轮日程。完整CPU预检
+  `audits/optimization_a19_a12_20260911/receipt.json` SHA-256
+  `87dd1c1eebd399ca202820f96634422ba3754b7c9fb798401ddf7eb7e1122deb`，同目录
+  `preflight.json` SHA-256 `07939d9c73d6fa22d66ddf1d82cb49c1a4fe3e28c643db38d23e2cb7eb4b8529`。
+  实际完整tokenization/query绑定、首轮原query顺序采样及训练目标图完整性检查通过，
+  不把CPU输入诊断称为模型实验或正式训练轮。102项既有候选/批次专项通过，其中多进程
+  用例受沙箱socket权限阻止后在主机CPU原样通过；新增预设不改变现有激活配置。
+  单次接续队列`audits/optimization_a19_slot_queue_20260911/manifest.json` SHA-256
+  `5ab4ef03d696f9ff8dd83777fc5b783d54cb6a55cdac0c973a9da05574022196`，`launch.json` SHA-256
+  `7931416af4fb573dc4eac5b7585011b94848d7970ca8e5b419de5f89340709ed`，`verification.json` SHA-256
+  `b7830ad14129b6407a50e809d65c241c241c733eb05a29117ebcdc4590dcae87`。
+  16项生命周期检查通过；等待器原进程、独立环境、241项固定输入及专用tmux已回读核验。
+  等待A17原runner/trainer成功退出且全部阶段完成，再按GPU0空闲12,000 MiB准入；
+  A17仅为资源依赖，不自动重试或晋升，A19正式运行根尚未创建。
+  依据、A03反证、论文准确版本、资源估计边界与实际工件集中于[A19卡](../../attempt_19.md)。
