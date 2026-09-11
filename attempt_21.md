@@ -2,9 +2,10 @@
 
 ## 当前状态
 
-**准备中，未启动；暂无最终结果。** 固定已审计A12为parent，抽样公式和保存分数诊断
+**等待A19结束后接续，模型训练未启动；暂无最终结果。** 固定已审计A12为parent，抽样公式和保存分数诊断
 及独立重算已完成，正式损失、原query计数绑定与完成审计已接通，306项相关CPU检查通过；
-固定源码全量预检仍待，没有A21模型、运行目录或派发队列。A18/A19/A20既有流程保持。
+固定源码全量预检通过，唯一GPU0接续队列已部署并核验，没有A21模型或正式运行目录。
+A18/A19/A20既有训练流程保持。
 
 ## 假设、依据与优先级
 
@@ -86,8 +87,8 @@ tokenizer、构图和候选采样分布均不变；来源仍有效的固定输�
 仍须记录，不预设提速。利用率只记录、30秒轮询、连续120秒及最后复查，每卡最多一个
 本项目GPU阶段。各阶段按UUID映射使用显式cuda:N，忙时等待，不转CPU或缩减数据。
 
-计划在A19之后使用GPU0；A19仅为资源依赖，实际原进程身份及完整退出条件在部署时
-绑定。先完成正式接入、原路径回归、全量预检和独立worktree冻结，再部署唯一接续队列。
+已绑定A19原runner/trainer，待两者结束且所有阶段完整完成后使用GPU0；A19仅为资源
+依赖。正式接入、原路径回归、全量预检和独立worktree冻结完成，唯一接续队列已核验。
 失败保留日志和工件，排查后显式处理，不自动重试；不改现有三个固定运行源码或共享环境。
 
 ## 验收与决定
@@ -104,19 +105,20 @@ logit与scale梯度、错误population拒绝、真实worker原query绑定和完�
 其它分支若已晋升，补当前incumbent的同协议比较，不静默换parent；阈值不是显著性标准。
 目标仍为各项指标达到或接近同协议SOTA，不把分区估计更准确或单seed验证改善当作达标。
 
-当前决定：**完成固定源码全量预检后再绑定唯一接续队列，尚无最终结果。** 未晋升的完成尝试按规则
+当前决定：**保持唯一接续队列，等待A19正常结束，尚无最终结果。** 未晋升的完成尝试按规则
 保留删除线；失败后不自动扫描校正强度、负例数或CE权重。
 
 ## 集中工件入口
 
-外部项目根为`/data1/${USER}/SpecEmbedding/`；目前完成诊断和CPU实现检查，以下训练路径未生成。
+外部项目根为`/data1/${USER}/SpecEmbedding/`；诊断、CPU实现检查、全量预检与接续队列已完成，训练路径尚未生成。
 
 | 内容 | 路径与状态 |
 | --- | --- |
 | 实际固定分数诊断 | `audits/candidate_partition_20260912/receipt.json`、`verification.json`、`inputs.json`、`query_partition.npy`、`formula.json`、`diagnose.py`、`verify.py`（同目录） |
 | CPU实现检查 | `audits/candidate_partition_checks_20260912/receipt.json`；JUnit与启动记录在`runtime/a21_checks_20260912/` |
-| 正式全量预检、固定源码与队列 | 尚未部署，实际绑定后回填 |
-| 正式运行根RUN | 尚未创建，部署时回填 |
+| 实际全量预检 | `audits/optimization_a21_a12_20260912/`：`receipt.json`、`preflight.json`、`params.yaml`、`commands.json`、`dataset_binding.json`、`partition_binding.json` |
+| 实际接续队列 | `audits/optimization_a21_slot_queue_20260912/`：`manifest.json`、`launch.json`、`claim.json`、`status.json`、`verification.json` |
+| 正式运行根RUN | 计划`experiments/massspecgym_v15_opt_a21_20260912_topk256/`，尚未创建 |
 | 选优与本轮parent | 计划`RUN/alignment42_topk256/alignment_selection.json`、`RUN/baseline_validation/metrics.json` |
 | 完整训练轨迹与资源 | 计划`RUN/alignment42_topk256/align_train.log`、`resources/`、`candidate_training/`、`validation_retrieval/`（同目录） |
 | 完成审计与决定 | 尚未生成，完成后回填实际路径 |
@@ -132,3 +134,12 @@ checkpoint重载和完成审计拒绝；旧候选、结构采样、指纹与辅�
 检查回执SHA-256：`088a500abd5704de54164f5c5113ca236532ef03a36fdcdb0204357b4793f412`。
 首次集成测试启动器引用了不存在的测试路径，未执行测试；已修正启动器后通过，原收集
 错误与r2结果均保留在上述检查目录。这不是正式训练中断或模型失败。
+
+固定源码为`/data1/${USER}/repos/SpecEmbedding-opt-a21-20260912/`、commit `12f05c9`，
+私有缓存为`runtime/a21_20260912/`。全量预检核验全部194,119条train、19,423条有效val，
+以及3,105,854个epoch1自然负例抽样；实际Dataset映射和完整mass batch输入计数一致。
+这属于CPU输入预检，不是已观察到的正式训练epoch。新输入回执显式绑定全部原query
+负例身份池计数；除校正字段及对应schema外，与A12训练候选回执内容一致。
+接续队列16项生命周期检查、实际进程/私有环境与全部固定来源复核通过；专用socket为
+`/tmp/specembedding-a21-slot-20260912-1010/tmux.sock`，session `slot`、pane `%0`。
+预检及队列指纹集中于[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)第11节。

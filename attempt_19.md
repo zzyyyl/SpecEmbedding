@@ -2,9 +2,10 @@
 
 ## 当前状态
 
-**已接续正式入口，等待GPU0准入；模型训练未启动，暂无最终结果。** A17正常结束后，
-原单次队列已移交给固定源码的正式入口，数据与验证索引导入及parent重编码完成，
-当前alignment阶段等待GPU。继续使用已预检的`--no-alignment-mol-augmentation`；派发不等于模型训练完成或审计完成。
+**训练中，暂无最终结果。** 原单次队列已接续固定源码的正式入口，数据与验证索引导入、
+parent重编码和GPU0准入已完成，实际alignment训练身份、设备与完整样本计数已核验。
+继续使用已预检的`--no-alignment-mol-augmentation`；唯一CPU完成审计队列已部署并核验，
+等待原训练正常结束。尚未完成最终选优、完成审计或晋升决定。
 
 ## Parent、假设与优先级
 
@@ -84,12 +85,12 @@ MRR破同分选checkpoint，保留Top-k/MRR Pareto候选。test不参与调参�
 至少一项Top-k改善超过0.2个百分点，任一Top-k不退步超过0.2个百分点且MRR不退步
 超过0.002，才进入晋升复核；容差不是显著性标准。如其它分支已晋升，补当前incumbent
 同协议比较；不拼接不同epoch最高值，不将单seed验证结果作为同协议SOTA结论。
-当前决定为**保持正式入口的GPU等待，暂无最终结果**；未晋升则按规则保留删除线及失败原因。
+当前决定为**继续既定训练，完成后审计与比较，暂无最终结果**；未晋升则按规则保留删除线及失败原因。
 
 ## 工件入口
 
 外部项目根为`/data1/${USER}/SpecEmbedding`。预检、队列及RUN入口文件已生成；
-parent评价已生成，模型训练产物仍待实际GPU阶段执行：
+parent评价和训练日志已生成，最终选优与完成审计仍待：
 
 | 工件 | 路径 |
 | --- | --- |
@@ -98,9 +99,10 @@ parent评价已生成，模型训练产物仍待实际GPU阶段执行：
 | 实际运行根RUN | `experiments/massspecgym_v15_opt_a19_20260911_topk256/`；`status.json`、`inputs_and_commands.json`、`runtime_params.yaml`已生成 |
 | 最终选优（待生成） | `RUN/alignment42_topk256/alignment_selection.json` |
 | 本轮重新编码parent | `RUN/baseline_validation/metrics.json` |
-| 训练日志（待生成） | `RUN/alignment42_topk256/align_train.log` |
+| 实际训练日志 | `RUN/alignment42_topk256/align_train.log` |
 | 完整分数、采样与资源 | `RUN/alignment42_topk256/validation_retrieval/`、`candidate_training/`、`resources/`（同目录） |
-| 完成审计与决定 | 尚未生成，正式部署及完成后回填实际路径 |
+| 实际CPU完成审计队列 | `audits/optimization_a19_completion_queue_20260911/` |
+| 完成审计与决定 | 计划审计`audits/optimization_a19_20260911/receipt.json`、`verification.json`；均尚未生成，决定待完成审计后记录 |
 
 私有缓存为`runtime/a19_20260911/`，固定源码为
 `/data1/${USER}/repos/SpecEmbedding-opt-a19-20260911/`、commit `eed9426`。
@@ -114,4 +116,9 @@ parent评价已生成，模型训练产物仍待实际GPU阶段执行：
 `/tmp/specembedding-a19-slot-20260911-1010/tmux.sock`，session `slot`、pane `%0`。
 派发后的实际阶段以RUN的状态与进程为准，不根据旧等待器状态字段推断模型是否运行。
 完整预检与队列指纹集中于[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)第11节。
+CPU完成审计队列的`manifest.json`、`launch.json`和`runtime_verification.json`记录原
+runner/trainer身份、私有外部环境与固定输入；独立socket为
+`/tmp/specembedding-a19-completion-20260911-1010/tmux.sock`，session `audit`、pane `%0`。
+准备模板中一处历史SHA常量替换错误已按原始工件修正，未修改训练；原脚本与修复回执
+保存在`audits/optimization_a19_completion_prepare_fix_20260912/`。
 完整原始轨迹保留在上述工件中，本卡不记录逐epoch流水账。
