@@ -61,7 +61,7 @@ def test_spawn_workers_receive_new_epoch_without_dropping_or_replacing_anchors()
     dataset = FullSpectrumPairDataset(**inputs())
     loader = DataLoader(dataset, batch_size=2, collate_fn=spectrum_pair_collate,
                         num_workers=2, multiprocessing_context='spawn', persistent_workers=False,
-                        shuffle=True, generator=torch.Generator().manual_seed(42))
+                        shuffle=True, generator=torch.Generator().manual_seed(42), timeout=30)
     observed = []
     for epoch in (1, 2):
         dataset.set_epoch(epoch)

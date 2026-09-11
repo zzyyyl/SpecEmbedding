@@ -167,7 +167,9 @@ def audit_optimization_run(run):
     require([row["name"] for row in status["stages"]] in (
         ["import_v15", "prepare_validation", "baseline_validation", "alignment42"],
         ["import_v15", "import_validation", "baseline_validation", "alignment42"],
-        ["prepare_v15", "prepare_validation", "baseline_validation", "alignment42"]), "Unexpected optimization stages")
+        ["prepare_v15", "prepare_validation", "baseline_validation", "alignment42"],
+        ["import_v15", "import_validation", "spectrum_pretraining", "audit_spectrum_pretraining", "baseline_validation", "alignment42"]),
+        "Unexpected optimization stages")
     manifest = read_json(run / "inputs_and_commands.json")
     audit_versions = {name: version(name) for name in ("torch", "torchmetrics")}
     require(audit_versions["torch"] == manifest["runtime_versions"]["torch"] and audit_versions["torchmetrics"] == "1.8.2",
@@ -274,6 +276,9 @@ def audit_optimization_run(run):
     hashes.update(target_hashes)
     auxiliary_report, auxiliary_hashes = audit_spectrum_auxiliary_training(directory, stage, target_cache, auxiliary_weight)
     hashes.update(auxiliary_hashes)
+    from SpecEmbedding.utils.spectrum_pretraining import audit_optimization_pretraining
+    initialization, initialization_hashes = audit_optimization_pretraining(run, manifest, selection, status)
+    hashes.update(initialization_hashes)
     baseline_receipt = read_json(run / "baseline_validation" / "metrics.json")
     checkpoint_model = manifest.get('checkpoint_model')
     if fingerprint_report is not None:
@@ -291,7 +296,8 @@ def audit_optimization_run(run):
         require(candidate_input is not None and settings.get('candidate_supervision', {}).get('enabled') is True
                 and candidate_report.get('state') == 'verified_full_candidate_replay',
                 'Graph context requires audited full candidate supervision')
-    if fingerprint_report is not None or attention_pool or metadata is not None or graph_context or target_cache is not None:
+    if (fingerprint_report is not None or attention_pool or metadata is not None or graph_context
+            or target_cache is not None or initialization is not None):
         from SpecEmbedding.utils.formal_alignment import load_formal_alignment
         restored, _, _ = load_formal_alignment(directory / 'best_model_stage2.pth', torch.device('cpu'),
                               dataset_outputs=index['dataset_outputs'], dataset_manifest_sha256=index['dataset_manifest_sha256'],
@@ -385,6 +391,8 @@ def audit_optimization_run(run):
         report['spectrum_metadata'] = metadata_receipts
     if auxiliary_report is not None:
         report['spectrum_auxiliary'] = auxiliary_report
+    if initialization is not None:
+        report['spectrum_initialization'] = initialization
     hashes.update(resource_hashes)
     report["artifact_sha256"].update(hashes)
     report.update(run=str(run), source_commit=manifest["git_commit"], protocol=PROTOCOL,

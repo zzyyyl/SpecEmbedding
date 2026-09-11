@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from SpecEmbedding.config import DEFAULT_CONFIG_PATH, config
+from SpecEmbedding.config import DEFAULT_CONFIG_PATH, ConfigObject, config
 from SpecEmbedding.models_spectrum_aux import auxiliary_model_settings
 from SpecEmbedding.utils.adduct_alignment_inputs import (
     adduct_model_settings,
@@ -57,6 +57,11 @@ from SpecEmbedding.utils.retrieval_validation import (
 )
 from SpecEmbedding.utils.spectrum_auxiliary_audit import audit_model_spectrum_targets, audit_spectrum_auxiliary_training
 from SpecEmbedding.utils.spectrum_auxiliary_inputs import auxiliary_training_weight, verify_spectrum_target_files
+from SpecEmbedding.utils.spectrum_pretraining import (
+    pretraining_plan,
+    read_planned_pretraining,
+    validate_initialization_selection,
+)
 from SpecEmbedding.utils.spectrum_targets import load_spectrum_target_cache
 from SpecEmbedding.utils.storage import storage_receipt
 
@@ -120,11 +125,33 @@ def commands(args, *, baseline_model_type='gine'):
         if uses_fingerprints:
             for flag in ('fingerprint_training_index', 'training_fingerprint_cache', 'validation_fingerprint_cache'):
                 result[3]['command'] += ['--' + flag.replace('_', '-'), str(getattr(args, flag))]
+        if getattr(args, 'spectrum_pretraining_input', None) is not None:
+            directory = args.output_root / 'spectrum_pretraining'
+            shared = [sys.executable, str(ROOT / 'train_spectrum_full.py'), '--data-path', str(data),
+                      '--output', str(directory), '--expected-inputs', str(args.spectrum_pretraining_input)]
+            result[3]['command'] += ['--spectrum-initialization', str(directory)]
+            result[2:2] = [
+                {'name': 'spectrum_pretraining', 'gpu': True,
+                 'gpu_policy': config.clean_spectrum_pretraining.gpu.to_dict(),
+                 'command': [*shared, '--mode', 'train', '--device', args.device]},
+                {'name': 'audit_spectrum_pretraining', 'gpu': False, 'command': [*shared, '--mode', 'audit']}]
     return result
 
 
 def preflight(args):
     storage = storage_receipt(args.output_root)
+    pretraining_input = getattr(args, 'spectrum_pretraining_input', None)
+    if getattr(config.train.align, 'spectrum_initialization', None) is not None:
+        raise ValueError('The runner sets initialization only from an explicit prepared pretraining input')
+    if pretraining_input is not None:
+        if (not getattr(args, 'optimize_alignment', False) or not getattr(args, 'checkpoint_model_config', False)
+                or getattr(args, 'prepared_data', None) is None or getattr(args, 'prepared_validation_index', None) is None
+                or getattr(args, 'alignment_training_candidates', None) is None
+                or getattr(args, 'molecule_input', 'gine') != 'gine'
+                or set(config.model.to_dict()) - {'type'} != {'spec_encoder', 'mol_encoder', 'align'}
+                or set(config.model.spec_encoder.to_dict()) != {'embedding_dim', 'n_head', 'n_layer',
+                                                               'dim_feedward', 'dim_target', 'feedward_activation'}):
+            raise ValueError('Clean pretraining requires the original GINE optimization with complete prepared inputs')
     fingerprint_model = getattr(args, 'molecule_input', 'gine') == 'fingerprint'
     uses_fingerprints = getattr(args, 'molecule_input', 'gine') in ('fingerprint', 'gine_fingerprint')
     independent_baseline = getattr(args, 'checkpoint_model_config', False) or uses_fingerprints
@@ -202,6 +229,8 @@ def preflight(args):
             raise ValueError("Alignment batching override requires the optimization branch")
         runtime_config["train"]["align"]["batching"] = batching
     align_settings = runtime_config["train"]["align"]
+    if pretraining_input is not None:
+        align_settings['spectrum_initialization'] = 'clean_pretraining_v1'
     if align_settings["batching"] not in {"random", "mass_blocks"}:
         raise ValueError("Unknown alignment batching in configuration")
     if align_settings["batching"] == "mass_blocks" and (
@@ -332,6 +361,9 @@ def preflight(args):
         extra["prepared_input"] = prepared_source(args.prepared_data, args.source_dir, args.legacy_tsv,
                                                  config.fulltrain.v15, config.fulltrain.expected_counts.to_dict(),
                                                  config.fulltrain.exclude_val_query_indices)
+    if pretraining_input is not None:
+        extra['spectrum_pretraining'] = pretraining_plan(pretraining_input, args.prepared_data, args.output_root, runtime_config)
+        inputs['spectrum_pretraining_inputs'] = extra['spectrum_pretraining']['input_file']
     return {**extra, "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
             "runtime_versions": {"python": sys.version, **{name: version(name) for name in ("torch", "torch-geometric", "rdkit", "matchms")}},
             "source_config": str(source_config), "source_config_sha256": sha256_file(source_config),
@@ -407,16 +439,20 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
         candidate_hashes.update(target_hashes)
     auxiliary_report, auxiliary_hashes = audit_spectrum_auxiliary_training(directory, stage, target_cache, auxiliary_weight)
     candidate_hashes.update(auxiliary_hashes)
+    initialization = validate_initialization_selection(selection)
+    if (initialization is not None) != (alignment_settings.get('spectrum_initialization') == 'clean_pretraining_v1'):
+        raise ValueError('Alignment initialization configuration/provenance mismatch')
     return {"checkpoint_sha256": selection["checkpoint_sha256"], "epochs": len(audit["epochs"]),
             "expected_epoch_counts": expected, "graph_policy": selection["graph_policy"],
             "candidate_training": candidate_report, "candidate_artifact_sha256": candidate_hashes,
             **({} if metadata_receipts is None else {'spectrum_metadata': metadata_receipts}),
+            **({} if initialization is None else {'spectrum_initialization': initialization}),
             **({} if auxiliary_report is None else {'spectrum_auxiliary': auxiliary_report})}
 
 
 def execute(args, manifest):
     for name in ("status.json", "data", "alignment42_topk256", "rerank_topk256", "logs", "validation", "baseline_validation",
-                 "candidate_training_input.json"):
+                 "candidate_training_input.json", "spectrum_pretraining"):
         if (args.output_root / name).exists():
             raise FileExistsError(f"Refusing existing v1.5 run artifact: {name}")
     runtime_path = args.output_root / "runtime_params.yaml"
@@ -456,6 +492,10 @@ def execute(args, manifest):
             if item["name"] in ("prepare_validation", "import_validation") and item["state"] == "complete":
                 if sha256_file(args.output_root / "validation" / "mass_val_topk256.pt") != item["audit"]["sha256"]:
                     raise ValueError("Prepared validation index changed during queue wait")
+            if item['name'] == 'audit_spectrum_pretraining' and item['state'] == 'complete':
+                _, receipt = read_planned_pretraining(manifest['spectrum_pretraining'], manifest['runtime_config'])
+                if receipt != item['audit']:
+                    raise ValueError('Audited pretraining changed during a later GPU wait')
 
     try:
         for stage in manifest["stages"]:
@@ -463,11 +503,16 @@ def execute(args, manifest):
             status["stages"].append(progress)
             write_json(args.output_root / "status.json", status)
             child_environment = environment.copy()
+            if stage['name'] == 'audit_spectrum_pretraining':
+                child_environment.update(CUDA_VISIBLE_DEVICES='', SPECEMBEDDING_REQUIRE_CUDA='0')
+                child_environment.pop('SPECEMBEDDING_EXPECTED_CUDA_DEVICE', None)
             if stage["gpu"]:
+                gpu_policy = (ConfigObject({**config.fulltrain.to_dict(), **stage['gpu_policy']})
+                              if 'gpu_policy' in stage else config.fulltrain)
                 if pool is None:
-                    wait_for_gpu(args.gpu, config.fulltrain)
+                    wait_for_gpu(args.gpu, gpu_policy)
                 else:
-                    selected = wait_for_any_gpu(pool, config.fulltrain, manifest["gpu_pool"], before_select=check_preflight)
+                    selected = wait_for_any_gpu(pool, gpu_policy, manifest["gpu_pool"], before_select=check_preflight)
                     child_environment = pool_environment(selected, environment)
                     progress["gpu_selection"] = {**selected, "device": args.device}
                 if pool is None and gpu_inventory() != inventory:
@@ -495,6 +540,20 @@ def execute(args, manifest):
             if stage["name"] in ("prepare_v15", "import_v15"):
                 data_report = verify_dataset(args.output_root / "data" / "MassSpecGym", config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices)
                 progress["audit"] = data_report["target_audit"]
+            elif stage['name'] == 'spectrum_pretraining':
+                complete = json.loads((args.output_root / 'spectrum_pretraining/training_complete.json').read_text())
+                plan = manifest['spectrum_pretraining']
+                if (complete['state'] != 'training_complete_pending_audit' or not complete['formal_training']
+                        or complete['device'] != args.device
+                        or complete['cuda_visible_devices'] != child_environment['CUDA_VISIBLE_DEVICES']
+                        or complete['inputs'] != plan['inputs'] or complete['settings'] != plan['settings']
+                        or complete['spectrum_config'] != plan['spectrum_config']
+                        or complete['selected_epoch'] != plan['settings']['epochs']
+                        or complete['checkpoint_sha256'] != sha256_file(args.output_root / 'spectrum_pretraining/model.pth')):
+                    raise ValueError('Pretraining GPU completion differs from preflight')
+                progress['audit'] = {key: complete[key] for key in ('state', 'checkpoint_sha256', 'selected_epoch')}
+            elif stage['name'] == 'audit_spectrum_pretraining':
+                _, progress['audit'] = read_planned_pretraining(manifest['spectrum_pretraining'], manifest['runtime_config'])
             elif stage["name"] == "alignment42":
                 progress["audit"] = audit_alignment(args, manifest["runtime_config"]["train"]["align"],
                                                     manifest["runtime_config"]["augmentation"])
@@ -579,6 +638,8 @@ def main(argv=None):
     parser.add_argument('--baseline-fingerprint-cache', type=Path)
     parser.add_argument('--spectrum-metadata-cache', type=Path)
     parser.add_argument('--spectrum-target-cache', type=Path)
+    parser.add_argument('--spectrum-pretraining-input', type=Path,
+                        help='Pinned train-only CPU input check; run original-spectrum pretraining and audit before alignment')
     parser.add_argument('--baseline-spectrum-metadata-cache', type=Path)
     parser.add_argument("--alignment-batching", choices=["random", "mass_blocks"],
                         help="Optimization trial: override only the training batch assembly; block size comes from params.yaml")
@@ -599,7 +660,8 @@ def main(argv=None):
     if args.baseline_fingerprint_cache and not (args.checkpoint_model_config or uses_fingerprints):
         parser.error('Baseline fingerprints require independent model loading')
     for key in ('fingerprint_training_index', 'training_fingerprint_cache', 'validation_fingerprint_cache',
-                'baseline_fingerprint_cache', 'spectrum_metadata_cache', 'baseline_spectrum_metadata_cache', 'spectrum_target_cache'):
+                'baseline_fingerprint_cache', 'spectrum_metadata_cache', 'baseline_spectrum_metadata_cache', 'spectrum_target_cache',
+                'spectrum_pretraining_input'):
         if getattr(args, key) is not None:
             setattr(args, key, getattr(args, key).expanduser().resolve())
     try:

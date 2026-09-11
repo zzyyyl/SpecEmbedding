@@ -122,6 +122,8 @@ def read_formal_alignment_checkpoint(checkpoint, *, dataset_outputs, dataset_man
     spectrum_targets = validate_selection_spectrum_targets(
         selection, dataset_manifest_sha256=dataset_manifest_sha256, tokenizer_config=tokenizer_config,
         expected_counts=expected_counts, exclusions=exclusions)
+    from SpecEmbedding.utils.spectrum_pretraining import validate_initialization_selection
+    spectrum_initialization = validate_initialization_selection(selection)
     if sha256_file(checkpoint) != before['checkpoint'] or sha256_file(selection_path) != before['selection']:
         raise ValueError('Formal checkpoint or selection changed during verification')
     receipt = {'checkpoint': str(checkpoint), 'checkpoint_sha256': before['checkpoint'],
@@ -134,6 +136,8 @@ def read_formal_alignment_checkpoint(checkpoint, *, dataset_outputs, dataset_man
         receipt['spectrum_metadata'] = spectrum_metadata
     if spectrum_targets is not None:
         receipt['spectrum_targets'] = spectrum_targets
+    if spectrum_initialization is not None:
+        receipt['spectrum_initialization'] = spectrum_initialization
     return selection, receipt
 
 

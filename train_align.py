@@ -61,6 +61,11 @@ from SpecEmbedding.utils.retrieval_validation import (
 )
 from SpecEmbedding.utils.runtime import resolve_device, setup_logging, startup_logging
 from SpecEmbedding.utils.spectrum_auxiliary_inputs import auxiliary_training_weight
+from SpecEmbedding.utils.spectrum_pretraining import (
+    initialization_protocol,
+    initialize_spectrum,
+    read_pretraining_bundle,
+)
 from SpecEmbedding.utils.spectrum_targets import SpectrumTargetCache, load_spectrum_target_cache
 from train import add_base_argument, get_classified_data
 
@@ -94,6 +99,7 @@ def train_align(
     fingerprint_smiles=None,
     spectrum_metadata=None,
     spectrum_targets=None,
+    spectrum_initialization=None,
 ):
     if seed < 0:
         raise ValueError("seed must be a non-negative integer")
@@ -107,6 +113,17 @@ def train_align(
         raise ValueError("Candidate supervision requires formal fresh training and full retrieval selection")
     if not candidate_settings["enabled"] and candidate_input_receipt is not None:
         raise ValueError("Unexpected candidate input in an inactive run")
+    initialization_mode = getattr(config.train.align, 'spectrum_initialization', None)
+    if initialization_mode not in (None, 'clean_pretraining_v1') or bool(initialization_mode) != (spectrum_initialization is not None):
+        raise ValueError('Clean spectrum initialization requires both its explicit mode and audited bundle')
+    if spectrum_initialization is not None:
+        model_fields = set(config.model.to_dict()) - {'type'}
+        if (not formal_fulltrain or retrieval_validator is None or spec_encoder is not None
+                or not candidate_settings['enabled'] or getattr(config.model, 'type', 'gine') != 'gine'
+                or model_fields != {'spec_encoder', 'mol_encoder', 'align'}
+                or set(config.model.spec_encoder.to_dict()) != {'embedding_dim', 'n_head', 'n_layer',
+                                                               'dim_feedward', 'dim_target', 'feedward_activation'}):
+            raise ValueError('Clean spectrum initialization requires the registered original GINE candidate model')
     auxiliary_settings = auxiliary_model_settings(config.model.to_dict())
     auxiliary_weight = auxiliary_training_weight(config.model.to_dict(), config.train.align.to_dict())
     if (auxiliary_settings is not None) != (spectrum_targets is not None):
@@ -302,6 +319,16 @@ def train_align(
         )
     if auxiliary_settings is not None:
         attach_spectrum_auxiliary(model, auxiliary_settings)
+    initialization_receipt = initialization_arguments = None
+    if spectrum_initialization is not None:
+        # Copy after the original GINE-first construction. Leave has_pretrained_spec
+        # false: no legacy frozen stage1 or divided spectrum learning rate.
+        initialization_arguments = initialization_protocol(selection_metadata, config.model.to_dict(),
+            config.data.tokenizer.to_dict(), config.clean_spectrum_pretraining.to_dict(),
+            augmentation=config.augmentation.to_dict(),
+            require_formal=device.type != 'cpu')  # Direct CPU calls are synthetic implementation tests.
+        initialization_receipt = initialize_spectrum(model.spec_encoder, spectrum_initialization, **initialization_arguments)
+        logging.info('Loaded audited spectrum initialization: %s', initialization_receipt)
     trainer_class = CandidateTrainerAlign if candidate_settings["enabled"] else TrainerAlign
     if auxiliary_settings is not None:
         trainer_class = SpectrumAuxiliaryTrainer
@@ -328,7 +355,7 @@ def train_align(
     logging.info("="*50)
 
     if not has_pretrained_spec:
-        logging.info("No pretrained model, skipped.")
+        logging.info("Skipping frozen stage1; proceeding to joint stage2 training.")
     else:
         for param in model.spec_encoder.parameters():
             param.requires_grad = False
@@ -371,6 +398,11 @@ def train_align(
 
     trainer.fit(epochs=epochs_stage2, optimizer=optimizer2, scheduler=scheduler2, stage_name="stage2", patience=config.train.align.patience)
 
+    if initialization_receipt is not None:
+        _, observed = read_pretraining_bundle(spectrum_initialization, **initialization_arguments)
+        if observed != initialization_receipt:
+            raise ValueError('Pretraining initialization bundle changed during alignment')
+
     best_checkpoint = Path(save_dir) / "best_model_stage2.pth"
     checkpoint_digest = hashlib.sha256()
     with best_checkpoint.open("rb") as handle:
@@ -392,6 +424,8 @@ def train_align(
         selection_summary['spectrum_metadata'] = metadata_receipts
     if spectrum_targets is not None:
         selection_summary['spectrum_targets'] = spectrum_targets.provenance
+    if initialization_receipt is not None:
+        selection_summary['spectrum_initialization'] = initialization_receipt
     if formal_fulltrain:
         selection_summary["fulltrain_audit"]["epochs"] = trainer.epoch_counts
         selection_summary["fulltrain_audit"]["validation_permutation_seed"] = seed
@@ -414,6 +448,8 @@ def main():
     parser.add_argument("--mol_norm_eps", type=float, default=getattr(config.model.mol_encoder, "norm_eps", 1e-5), help="Epsilon used by molecule encoder normalization.")
     parser.add_argument("--seed", type=int, default=config.general.seed, help="Random seed for alignment training")
     parser.add_argument("--pretrained_spec", type=str, help="Path to your pre-trained SpecEmbedding model weights")
+    parser.add_argument('--spectrum-initialization', type=Path,
+                        help='Independently audited clean pretraining directory; retains joint stage2 settings')
     parser.add_argument("--formal-fulltrain", action="store_true", help="Audited v1.5, fresh all-spectrum tokenization, strict CUDA, no old weights or caches")
     parser.add_argument("--validation-index", type=Path, help="Audited full Mass validation candidate/identity index for retrieval checkpoint selection")
     parser.add_argument("--validation-graph-cache", type=Path, help="Fully audited fixed input graphs; embeddings remain fresh")
@@ -444,6 +480,12 @@ def main():
     )
 
     args = parser.parse_args()
+    initialization_mode = getattr(config.train.align, 'spectrum_initialization', None)
+    if initialization_mode not in (None, 'clean_pretraining_v1') or bool(initialization_mode) != bool(args.spectrum_initialization):
+        parser.error('Clean initialization requires both its pinned configuration and --spectrum-initialization')
+    if args.spectrum_initialization and (not args.formal_fulltrain or not args.validation_index
+                                         or not args.candidate_training_input or args.pretrained_spec or args.tokenset_cache):
+        parser.error('Clean initialization requires formal candidate training and forbids legacy weight/cache paths')
     auxiliary_settings = auxiliary_model_settings(config.model.to_dict())
     auxiliary_training_weight(config.model.to_dict(), config.train.align.to_dict())
     if (auxiliary_settings is not None) != bool(args.spectrum_target_cache):
@@ -618,7 +660,7 @@ def main():
         logging.warning(f"Pretrained SpecEmbedding not found at {pretrained_spec_path}.")
         logging.warning("Training will start from scratch (random initialization) for the MS Encoder.")
         pretrained_spec_path = None
-    elif not pretrained_spec_path:
+    elif not pretrained_spec_path and not args.spectrum_initialization:
         logging.warning("No --pretrained_spec provided. MS Encoder will train from scratch.")
 
     if pretrained_spec_path:
@@ -660,6 +702,7 @@ def main():
         fingerprint_smiles=fingerprint_smiles,
         spectrum_metadata=spectrum_metadata,
         spectrum_targets=spectrum_targets,
+        spectrum_initialization=args.spectrum_initialization,
         selection_metadata={
             "dataset_type": args.dataset_type,
             "candidate_training_input": candidate_input_fingerprint,
