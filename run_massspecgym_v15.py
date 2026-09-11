@@ -140,6 +140,12 @@ def commands(args, *, baseline_model_type='gine'):
 
 def preflight(args):
     storage = storage_receipt(args.output_root)
+    if (getattr(args, 'candidate_partition_correction', False)
+            or hasattr(config.train.align.candidate_supervision, 'partition_correction')):
+        if (not getattr(args, 'optimize_alignment', False) or not getattr(args, 'checkpoint_model_config', False)
+                or getattr(args, 'prepared_data', None) is None or getattr(args, 'prepared_validation_index', None) is None
+                or getattr(args, 'alignment_training_candidates', None) is None):
+            raise ValueError('Candidate partition correction requires complete prepared inputs and an independent baseline')
     pretraining_input = getattr(args, 'spectrum_pretraining_input', None)
     if getattr(config.train.align, 'spectrum_initialization', None) is not None:
         raise ValueError('The runner sets initialization only from an explicit prepared pretraining input')
@@ -318,8 +324,13 @@ def preflight(args):
         inputs.update({f"validation_graph_{name}": {"path": str(graph_path / name), "sha256": digest}
                        for name, digest in graph_files.items()})
     candidate_settings = align_settings["candidate_supervision"]
-    validate_candidate_settings(candidate_settings)
     candidate_path = getattr(args, "alignment_training_candidates", None)
+    if getattr(args, 'candidate_partition_correction', False):
+        if not getattr(args, 'optimize_alignment', False) or candidate_path is None:
+            raise ValueError('Candidate partition correction requires explicit optimization candidate inputs')
+        candidate_settings['enabled'] = True
+        candidate_settings['partition_correction'] = config.training_candidate_partition.type
+    validate_candidate_settings(candidate_settings)
     if candidate_path is None and candidate_settings["enabled"]:
         raise ValueError("Enabled candidate supervision requires --alignment-training-candidates")
     if candidate_path is not None:
@@ -647,6 +658,8 @@ def main(argv=None):
                         help="Optimization trial: --no-alignment-mol-augmentation disables graph perturbations only")
     parser.add_argument("--alignment-training-candidates", type=Path,
                         help="Opt in to natural candidate supervision using fully audited training metadata")
+    parser.add_argument('--candidate-partition-correction', action='store_true',
+                        help='Opt in to the registered uniform-identity candidate partition correction')
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--write-preflight", action="store_true")
     args = parser.parse_args(argv)

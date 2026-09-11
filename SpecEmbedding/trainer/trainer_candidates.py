@@ -13,6 +13,12 @@ from SpecEmbedding.data.datasets_adduct import forward_alignment_batch, validate
 from SpecEmbedding.data.datasets_candidates import CandidateAlignDataset, CandidateAlignmentBatch
 from SpecEmbedding.loss_candidates import candidate_alignment_loss
 from SpecEmbedding.trainer.trainer_align import TrainerAlign
+from SpecEmbedding.utils.candidate_partition import (
+    PARTITION_CORRECTION,
+    PARTITION_LOSS_NAME,
+    population_binding,
+    uniform_negative_population,
+)
 from SpecEmbedding.utils.candidate_training import LOSS_NAME
 from SpecEmbedding.utils.fulltrain import sha256_file
 
@@ -26,7 +32,7 @@ class CandidateTrainerAlign(TrainerAlign):
     be measured before a formal candidate trial is accepted.
     """
 
-    def __init__(self, *args, candidate_loss_weight, **kwargs):
+    def __init__(self, *args, candidate_loss_weight, partition_correction=None, **kwargs):
         if (not isinstance(candidate_loss_weight, Real) or isinstance(candidate_loss_weight, bool)
                 or not math.isfinite(candidate_loss_weight) or candidate_loss_weight <= 0):
             raise ValueError("Candidate loss weight must be explicitly finite and positive")
@@ -39,6 +45,13 @@ class CandidateTrainerAlign(TrainerAlign):
             raise ValueError("Candidate training cannot drop the final query batch")
         self.candidate_loss_weight = float(candidate_loss_weight)
         self.candidate_epoch_audits = []
+        if partition_correction not in (None, PARTITION_CORRECTION):
+            raise ValueError('Unknown candidate partition correction')
+        self.partition_population = self.partition_binding = None
+        if partition_correction is not None:
+            populations = uniform_negative_population(self.train_loader.dataset.candidates)
+            self.partition_binding = population_binding(populations)
+            self.partition_population = torch.from_numpy(populations.copy())
 
     def additional_training_loss(self, batch, f_positive, base_loss, candidate_loss):
         """An explicitly configured training-only objective may reuse positive embeddings."""
@@ -64,7 +77,15 @@ class CandidateTrainerAlign(TrainerAlign):
                       else self.model.encode_mol(batch.negative_graphs.to(self.device)))
         if len(f_negative) != len(batch.candidate_indices) or len(f_negative) != len(batch.source_positions):
             raise ValueError("Encoded negative graphs and source metadata differ")
-        candidate_loss = candidate_alignment_loss(f_spec, f_positive, f_negative, batch.negative_ptr, scale)
+        population = None
+        if self.partition_population is not None:
+            population = self.partition_population[raw]
+            expected = population.clamp(max=self.train_loader.dataset.negative_count)
+            if not torch.equal(batch.negative_ptr[1:] - batch.negative_ptr[:-1], expected):
+                raise ValueError('Candidate sample does not cover its registered uniform negative budget')
+            self._partition_order_hash.update(torch.stack((raw, population), dim=1).numpy().astype('<i8').tobytes())
+        candidate_loss = candidate_alignment_loss(f_spec, f_positive, f_negative, batch.negative_ptr, scale,
+                                                  **({'negative_population': population} if population is not None else {}))
         base_loss = self.criterion(f_spec, f_positive, scale, labels)
         self._candidate_seen.index_add_(0, raw, torch.ones_like(raw))
         self._candidate_query_order.extend(raw.tolist())
@@ -89,6 +110,7 @@ class CandidateTrainerAlign(TrainerAlign):
         self._candidate_query_order = []
         self._candidate_batch_sizes = []
         self._adduct_order_hash = hashlib.sha256()
+        self._partition_order_hash = hashlib.sha256()
         loss = super().train_epoch(optimizer, epoch, stage_name)
         if not torch.all(self._candidate_seen == 1):
             raise RuntimeError("Candidate training did not visit each original training query exactly once")
@@ -110,6 +132,8 @@ class CandidateTrainerAlign(TrainerAlign):
         }
         if hasattr(dataset, 'spectrum_metadata'):
             record['observed_adduct_order_sha256'] = self._adduct_order_hash.hexdigest()
+        if self.partition_population is not None:
+            record['observed_partition_population_sha256'] = self._partition_order_hash.hexdigest()
         with order_path.with_suffix(".json").open("x") as handle:
             json.dump(record, handle, indent=2, allow_nan=False)
             handle.write("\n")
@@ -119,9 +143,11 @@ class CandidateTrainerAlign(TrainerAlign):
     def fit(self, epochs, optimizer, scheduler=None, stage_name="Stage", patience=5):
         result = super().fit(epochs, optimizer, scheduler=scheduler, stage_name=stage_name, patience=patience)
         self.stage_summaries[stage_name]["candidate_training"] = {
-            "loss": LOSS_NAME,
+            "loss": PARTITION_LOSS_NAME if self.partition_population is not None else LOSS_NAME,
             "candidate_loss_weight": self.candidate_loss_weight,
             "data": self.train_loader.dataset.provenance,
             "epochs": [record for record in self.candidate_epoch_audits if record["stage"] == stage_name],
         }
+        if self.partition_population is not None:
+            self.stage_summaries[stage_name]['candidate_training']['partition_correction'] = self.partition_binding
         return result

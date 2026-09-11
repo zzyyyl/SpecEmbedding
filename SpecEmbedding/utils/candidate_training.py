@@ -10,6 +10,12 @@ from pathlib import Path
 
 import numpy as np
 
+from SpecEmbedding.utils.candidate_partition import (
+    PARTITION_CORRECTION,
+    PARTITION_LOSS_NAME,
+    population_binding,
+    uniform_negative_population,
+)
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.training_candidates import _integer, load_training_candidates
 
@@ -19,7 +25,8 @@ GRAPH_AUGMENTATION = "Same probability/node/edge settings as training positive g
 
 def validate_candidate_settings(settings):
     required = {"enabled", "negative_count", "loss_weight", "pool_cache_size", "graph_cache_size"}
-    if (not isinstance(settings, dict) or set(settings) not in (required, required | {"sampling"})
+    if (not isinstance(settings, dict)
+            or set(settings) not in (required, required | {"sampling"}, required | {"partition_correction"})
             or not isinstance(settings["enabled"], bool)):
         raise ValueError("Incomplete candidate-supervision configuration")
     if _integer(settings["negative_count"], "negative_count", 1) > 255:
@@ -34,6 +41,9 @@ def validate_candidate_settings(settings):
         if not settings['enabled']:
             raise ValueError('Structural sampling requires explicitly enabled candidate supervision')
         validate_structural_sampling(settings['sampling'], settings['negative_count'])
+    if 'partition_correction' in settings:
+        if not settings['enabled'] or settings['partition_correction'] != PARTITION_CORRECTION:
+            raise ValueError('Partition correction requires explicitly enabled uniform candidate supervision')
 
 
 def validate_candidate_sampling_binding(index, settings, receipt):
@@ -44,6 +54,12 @@ def validate_candidate_sampling_binding(index, settings, receipt):
     if structural and (index.sampling_settings != settings['sampling'] or receipt['settings'] != settings
                        or receipt['provenance'] != index.provenance):
         raise ValueError('Structural sampling settings/provenance do not match the pinned receipt')
+    if 'partition_correction' in settings:
+        expected = population_binding(uniform_negative_population(index))
+        if receipt.get('partition_correction') != expected or receipt['settings'] != settings:
+            raise ValueError('Partition correction population differs from the pinned complete input')
+    elif 'partition_correction' in receipt:
+        raise ValueError('Unexpected partition correction in an uncorrected candidate input')
 
 
 def grouped_query_order(index):
@@ -66,6 +82,9 @@ def build_candidate_training_input(metadata_path, data_path, settings, expected_
                "settings": copy.deepcopy(settings),
                "provenance": index.provenance,
                "dataset_to_raw_query_sha256": hashlib.sha256(order.astype("<i8").tobytes()).hexdigest()}
+    if 'partition_correction' in settings:
+        receipt['schema_version'] = 3
+        receipt['partition_correction'] = population_binding(uniform_negative_population(index))
     return index, receipt
 
 
@@ -137,7 +156,14 @@ def audit_candidate_training(directory, stage, input_path, settings, seed, batch
                 or not np.array_equal(spectrum_metadata.raw_query_indices, np.arange(len(index)))):
             raise ValueError('Candidate audit requires the complete bound training adduct input')
         expected_provenance['spectrum_metadata'] = spectrum_metadata.provenance
-    if (record["loss"] != LOSS_NAME or record["candidate_loss_weight"] != settings["loss_weight"]
+    corrected = 'partition_correction' in settings
+    populations = uniform_negative_population(index) if corrected else None
+    expected_loss = PARTITION_LOSS_NAME if corrected else LOSS_NAME
+    if record.get('partition_correction') != input_receipt.get('partition_correction'):
+        raise ValueError('Candidate partition correction differs from its input binding')
+    if not corrected and 'partition_correction' in record:
+        raise ValueError('Unexpected candidate partition correction in an uncorrected run')
+    if (record["loss"] != expected_loss or record["candidate_loss_weight"] != settings["loss_weight"]
             or record["data"] != expected_provenance or len(record["epochs"]) != stage["stop_epoch"]):
         raise ValueError("Candidate loss, input or trajectory differs from the pinned experiment")
     hashes = {input_fingerprint["path"]: input_fingerprint["sha256"]}
@@ -157,6 +183,12 @@ def audit_candidate_training(directory, stage, input_path, settings, seed, batch
                 or not np.array_equal(np.sort(order), np.arange(len(index)))):
             raise ValueError("Candidate observed order lost, duplicated or changed a raw query")
         hashes[str(order_path)] = order_sha
+        if corrected:
+            pairs = np.column_stack((order, populations[order])).astype('<i8')
+            if saved.get('observed_partition_population_sha256') != hashlib.sha256(pairs.tobytes()).hexdigest():
+                raise ValueError('Observed candidate population differs from complete raw-query binding')
+        elif 'observed_partition_population_sha256' in saved:
+            raise ValueError('Unexpected population trace in an uncorrected candidate epoch')
         if spectrum_metadata is None:
             if 'observed_adduct_order_sha256' in saved:
                 raise ValueError('Unexpected adduct order in an unconditioned candidate run')

@@ -3,7 +3,8 @@
 ## 当前状态
 
 **准备中，未启动；暂无最终结果。** 固定已审计A12为parent，抽样公式和保存分数诊断
-已完成，正式训练接入待办；没有A21模型、运行目录或派发队列。A18/A19/A20既有流程保持。
+及独立重算已完成，正式损失、原query计数绑定与完成审计已接通，306项相关CPU检查通过；
+固定源码全量预检仍待，没有A21模型、运行目录或派发队列。A18/A19/A20既有流程保持。
 
 ## 假设、依据与优先级
 
@@ -103,16 +104,17 @@ logit与scale梯度、错误population拒绝、真实worker原query绑定和完�
 其它分支若已晋升，补当前incumbent的同协议比较，不静默换parent；阈值不是显著性标准。
 目标仍为各项指标达到或接近同协议SOTA，不把分区估计更准确或单seed验证改善当作达标。
 
-当前决定：**继续正式损失与输入绑定实现，尚无最终结果。** 未晋升的完成尝试按规则
+当前决定：**完成固定源码全量预检后再绑定唯一接续队列，尚无最终结果。** 未晋升的完成尝试按规则
 保留删除线；失败后不自动扫描校正强度、负例数或CE权重。
 
 ## 集中工件入口
 
-外部项目根为`/data1/${USER}/SpecEmbedding/`；目前只有诊断准备，以下训练路径未生成。
+外部项目根为`/data1/${USER}/SpecEmbedding/`；目前完成诊断和CPU实现检查，以下训练路径未生成。
 
 | 内容 | 路径与状态 |
 | --- | --- |
-| 实际固定分数诊断 | `audits/candidate_partition_20260912/receipt.json`、`inputs.json`、`query_partition.npy`、`formula.json`、`diagnose.py`（同目录） |
+| 实际固定分数诊断 | `audits/candidate_partition_20260912/receipt.json`、`verification.json`、`inputs.json`、`query_partition.npy`、`formula.json`、`diagnose.py`、`verify.py`（同目录） |
+| CPU实现检查 | `audits/candidate_partition_checks_20260912/receipt.json`；JUnit与启动记录在`runtime/a21_checks_20260912/` |
 | 正式全量预检、固定源码与队列 | 尚未部署，实际绑定后回填 |
 | 正式运行根RUN | 尚未创建，部署时回填 |
 | 选优与本轮parent | 计划`RUN/alignment42_topk256/alignment_selection.json`、`RUN/baseline_validation/metrics.json` |
@@ -123,3 +125,10 @@ logit与scale梯度、错误population拒绝、真实worker原query绑定和完�
 诊断回执SHA-256：`db08fcdc1315afe46297fcee7287a81826220eff02408c5b3ddb98ac7c708f4b`；
 主代理已重算全部绑定输入和输出指纹，原进程退出0。完整诊断日志为
 `runtime/a21_diag_20260912/diagnostic.log`，原工件保留。
+
+当前代码306项相关CPU用例通过，含独立CE/梯度、小池与错误计数、真实worker完整训练、
+checkpoint重载和完成审计拒绝；旧候选、结构采样、指纹与辅助训练分支回归通过。
+全仓Ruff、215份Python源码内存语法检查及`git diff --check`通过，未重跑全仓pytest。
+检查回执SHA-256：`088a500abd5704de54164f5c5113ca236532ef03a36fdcdb0204357b4793f412`。
+首次集成测试启动器引用了不存在的测试路径，未执行测试；已修正启动器后通过，原收集
+错误与r2结果均保留在上述检查目录。这不是正式训练中断或模型失败。

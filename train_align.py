@@ -341,6 +341,8 @@ def train_align(
         retrieval_validator=retrieval_validator,
         record_resources=formal_fulltrain,
         **({"candidate_loss_weight": candidate_settings["loss_weight"]} if candidate_settings["enabled"] else {}),
+        **({'partition_correction': candidate_settings['partition_correction']}
+           if 'partition_correction' in candidate_settings else {}),
         **({'spectrum_targets': spectrum_targets, 'auxiliary_loss_weight': auxiliary_weight}
            if auxiliary_settings is not None else {}),
     )
