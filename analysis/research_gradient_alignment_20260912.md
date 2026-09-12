@@ -125,7 +125,7 @@ g_i' = g_i - (g_i · g_j / ||g_j||^2) * g_j
 
 这直接支持第三个解释：候选 CE 和 in-batch CE 可能在优化不同的负例分布，而不是两个任务互相破坏。它的理论对象是文本标签全空间、条件 hard-negative 和 sampled softmax；本项目候选池受质量过滤、二维别名和图资格约束，训练时均匀抽身份而非按当前模型分数抽取。因此只能用于构造“负例分布/估计误差”诊断，不能直接声称 A12 梯度有偏或需要 hard-negative mining。
 
-来源：[ACL Anthology 页面](https://aclanthology.org/2021.naacl-main.86/)、[论文 PDF](https://aclanthology.org/2021.naacl-main.86.pdf)。原文§6.1脚注2给出[官方代码](https://github.com/WenzhengZhang/hard-nce-el)；本备忘录仅核验论文中的地址，未审核或运行该实现。
+来源：[ACL Anthology 页面](https://aclanthology.org/2021.naacl-main.86/)、[论文 PDF](https://aclanthology.org/2021.naacl-main.86.pdf)。原文§6.1脚注2给出官方代码；现已在固定commit上审核训练、混采及正例处理，原文和代码的差异、真实源码行号与下载指纹集中于[批次P2补充](optimization_batch_20260912.md#可核验原文及机制边界)。未运行外部实现。
 
 补充的 [ANCE 官方仓库](https://github.com/microsoft/ANCE) 和其 [`run_ann_data_gen.py`](https://github.com/microsoft/ANCE/blob/master/drivers/run_ann_data_gen.py) 显示另一种负例来源：由新 checkpoint 重新编码训练语料并刷新 ANN 负例文件；它要求版本化刷新和正例排除。本项目 D31/D32 已显示模型分数池与结构池不同，D33 正在独立测量完整 train 刷新成本。ANCE 的刷新循环不构成当前梯度冲突证据。
 

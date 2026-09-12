@@ -79,6 +79,26 @@ top-k抽样loss/梯度无偏。官方[ANCE](https://github.com/microsoft/ANCE)�
 入选图参与梯度，不引入全语料新候选。刷新与版本绑定是必要配套，不把固定parent分数
 永久挑选后失败说成ANCE无效；主要成本是训练候选重新编码与原子图加载。
 
+P2补充直接对照：[Understanding Hard Negatives in Noise Contrastive Estimation](https://aclanthology.org/2021.naacl-main.86.pdf)，
+NAACL 2021正式论文，DOI `10.18653/v1/2021.naacl-main.86`。§6.3与Table 1固定DUAL后，
+Zeshel test Top-64为random 81.80%、hard 84.87%、mixed-50 84.16%；hard/mixed的胜负
+随架构不同，不支持“越难越好”或50%最优。它使用BERT文本塔、全训练实体及不同domain
+划分，没有谱图条件、Mass/Formula池或二维别名；只支持负例来源可成为独立干预。
+每epoch刷新与§6.5校正目标未改善的结果均已读；Theorem 3.2有模型分布及真实分布条件，
+不能据此把本地top32混采称为无偏。完整理论边界见[梯度备忘录](research_gradient_alignment_20260912.md)。
+
+官方代码已固定到`2f4c62d171b442f9aaf7c030d1a233936e414ece`并只读审核：
+[训练循环](https://github.com/WenzhengZhang/hard-nce-el/blob/2f4c62d171b442f9aaf7c030d1a233936e414ece/main_retriever.py#L223-L262)
+的mixed使用贪心top-k，hard使用模型分布采样；[数据路径](https://github.com/WenzhengZhang/hard-nce-el/blob/2f4c62d171b442f9aaf7c030d1a233936e414ece/data_retriever.py#L110-L193)
+不去除hard/random间重复，[CLI](https://github.com/WenzhengZhang/hard-nce-el/blob/2f4c62d171b442f9aaf7c030d1a233936e414ece/main_retriever.py#L420-L435)
+默认未启用排正例；README的64负例再加正例也不同于论文K=64口径。
+[采样函数](https://github.com/WenzhengZhang/hard-nce-el/blob/2f4c62d171b442f9aaf7c030d1a233936e414ece/data_retriever.py#L316-L401)
+还在非零概率不足时允许有放回。上述差异明确记录，不照搬到本地：本地仍排除全部二维
+正例、身份去重、预算16、原合法自然池；D31的身份mean-exp、top32取8加未选池取8是
+独立本地方案，不称为原论文复现。模型/索引/轮次绑定也须由本地显式审计。
+原文已归档`2021_naacl_main86_Hard_Negative_NCE.pdf`，其`.source.json`记录PDF、BibTeX、
+官方commit与源码SHA；根代理独立重算关键指纹。它加强H1依据，但不替代D33成本与正式收益。
+
 **P3：[A Fresh Take on Stale Embeddings: Improving Dense Retriever Training with Corrector Networks](https://arxiv.org/html/2409.01890v1)，arXiv v1，2024-09-03。**
 [ICML 2024/PMLR记录](https://proceedings.mlr.press/v235/monath24a.html)另外核验；
 实际全文以arXiv版本为准。§3 Eq.(4)及后续联合算法学习`h(g_stale(y))`近似当前
@@ -142,7 +162,7 @@ MSAlign为既有PDF，不重复下载。未运行任何外部代码或加载外�
 | 候选机制 | 本地瓶颈证据 | 原论文直接证据 | 协议差异 | 与既有尝试的区别 | 可证伪诊断 | 训练/实现成本 | 执行或延后理由 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 分子局部层间全局反馈（A14） | D30分层及身份平衡后关联仍保留；有明显混杂 | P5有组件移除对照，也有ZINC不改善反证 | 分子属性任务；本地均值反馈不是GraphGPS | 区别于A06固定指纹、A09末端融合；首次检验中间跨局部范围交互 | 固定D30支持集的低覆盖Top-1/MRR预测出现，但两组深层排名退步 | +49,728参数；完整实际成本见A14卡，原缓存和候选预算不变 | **首项已完成，未晋升**；停止本具体分支，有限分组线索不能替代整体收益或支持自动结构扫描 |
-| 模型分数驱动自然负例 | D31显示实际混淆与Tanimoto不重合且分数质量集中；A04/A12支持候选监督 | P2对不同负例来源及梯度有直接比较；P3提示刷新风险 | 文本全库与外部预训练；本地限制train自然池 | A10是静态结构相似；A17只增均匀数量；A21只改分母 | D31/D32支持不同混淆对象与有限滞后保留；D33尚待完整train刷新成本实测 | 全训练候选5,711,753个唯一SMILES；学习embedding需版本化且刷新，成本可能明显增加 | **保留为第二候选，尚不派发**；首项已完成，仍缺实测刷新成本；静态覆盖不等于收益，不能机械填第二名额 |
+| 模型分数驱动自然负例 | D31显示实际混淆与Tanimoto不重合且分数质量集中；A04/A12支持候选监督 | P2及NAACL 2021同架构负例来源对照；P3提示刷新风险 | 文本全库与外部预训练；本地限制train自然池，显式避免官方示例的重复/正例口径差异 | A10是静态结构相似；A17只增均匀数量；A21只改分母 | D31/D32支持不同混淆对象与有限滞后保留；D33尚待完整train刷新成本实测 | 全训练候选5,711,753个唯一SMILES；学习embedding需版本化且刷新，成本可能明显增加 | **保留为第二候选，尚不派发**；先准备不激活的身份池/采样组件，仍以实测成本决定正式配置；静态覆盖不等于收益 |
 | 分项梯度投影 | 只有loss权重和指标取舍，尚无梯度冲突实测 | P4对投影与幅度/方向有消融；多任务视觉/RL | 本地两个loss服务同一检索目标，未必是冲突任务 | 不同于A12固定增权；不能用D04熵下界代替证据 | 固定checkpoint与预登记train batch、无更新分项梯度；大多同向或仅尺度差异则削弱 | 分项反向、梯度副本及训练审计变化，中等实现成本 | **延后**；目前证据不足以承担完整训练成本，需先出现可重复的共享梯度冲突 |
 | 同结构谱图表征预训练 | D29训练正例覆盖；D31提示测量异质性；D17证明已有碎片信息被使用 | P1编码器对照有收益但涉及外部预训练；原SpecEmbedding摘要仅支持配对思路 | 外部百万谱与本地19万train不同；不能照搬冻结基础模型分数 | A20已是同架构、来源合规的直接检验；A07/A08/A13未整体改善 | 先看A20完成结果及来源审计，复用D14/D17；无新输入预测不再加结构 | 已有50轮预训练预算；另起变体会重复成本 | **复用现有A20，不新增**；其结果尚未知，无证据同时修改输入/注意力 |
 
