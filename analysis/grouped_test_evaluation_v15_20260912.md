@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；完整元数据、Mass/Formula测试输入、历史权重库存和CPU汇总已完成，固定分子输入缓存正在构建审计，预测接入与补测待完成，尚无本项目新测试结果**。
+状态：**执行中；完整元数据、Mass/Formula测试输入、历史权重库存、固定分子输入缓存全量审计和CPU汇总已完成，预测接入与补测待完成，尚无本项目新测试结果**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -134,6 +134,7 @@ query、候选顺序指纹、二维positive mask、图排除范围与evaluator�
 保留源位置与原候选数，不要求为无效图补造身份，也不放回有效候选池。该边界修复的
 51项分组专项检查回执为同目录`rejected_identity_junit.xml`，原失败日志为
 `input_preparation_r2/mass.log`；新输入回执另列无法确定身份的候选条目计数。
+
 ## 完整测试输入与可补测模型
 
 实际新输入位于外部项目根`evaluations/grouped_v15_20260912/inputs_r3/{mass,formula}/`，
@@ -147,8 +148,12 @@ query、候选顺序指纹、二维positive mask、图排除范围与evaluator�
 
 Mass的8个无效源条目随重复测量形成31个query加权候选条目，原始列表和未知身份计数
 均保留；不是31条测试query被删除。双方无forcing、limit=0、test排除列表为空。
-完整图缓存及Morgan radius2/bits2048缓存构建/逐图或逐位重算审计仍在执行，入口为
-`cache_preparation/prepare.py`，不得将阶段工件存在写成完整缓存已可用。
+完整图缓存及Morgan radius2/bits2048缓存均已构建，并完成全部782,687/549,672个
+分子的逐图张量或逐位重算审计，累计767.10秒。`cache_preparation/prepare.py`保存
+实际准备入口，`mass.json`、`formula.json`及`exit.json`绑定完整审计与成本。
+缓存位于项目外部根`graph_cache/massspecgym_v15_grouped_test_20260912/`及
+`fingerprint_cache/massspecgym_v15_grouped_test_20260912/`；它们只保存固定输入，不含
+可跨checkpoint共享的学习嵌入。正式加载仍须核验index、分子顺序、构造及版本指纹。
 
 `model_inventory/inventory.json`已重新计算并比对17个历史selected checkpoint、selection、
 原完成审计和各自parent的指纹：A01–A10、A12、A13、A16–A19、A21。
@@ -157,6 +162,11 @@ A11/A15延后。所有已入库模型的tokenizer均为max_len100。
 另一个早期r4 parent保留了按当时验证loss选出的epoch15权重，需单独记录alignment阶段
 完整性；后续rerank阶段中断不能混同其alignment训练失败。库存核验不替代正式模型
 构造、GPU预测及独立测试审计。
+
+在实验目录按test/prediction命名检索现存`.pt`、`.jsonl`和指标文件，仅发现r4的
+Mass/Formula两个完整test rerank缓存。已只读检查结构：每个含17,556条query、嵌入及
+局部候选分数，但没有新统一逐query输出与执行mask/evaluator绑定。尚未据此计算
+或查看分组分数；是否可以转换复用须先核对源顺序、身份和实际编码来源。
 
 预测生成、独立模型测试审计及最终收益/退化分析尚未完成。当前批次模型决定冻结之前
 不生成或查看测试组成绩；下一步使用上述共享清单和缓存逐项补测已冻结的模型。
