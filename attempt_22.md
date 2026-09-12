@@ -2,7 +2,7 @@
 
 ## 状态与结果
 
-状态：**已派发，等待GPU进行fresh parent评价，随后训练；暂无最终结果**。
+状态：**fresh parent评价已完成，A22正式训练中；暂无最终结果**。
 本项为[受控优化批次](analysis/optimization_batch_20260912.md)的第二项，也是本批最后一项
 新增正式模型尝试；A14已完成未晋升，既有A20收尾不计入新增名额。不据实现完成预填收益。
 
@@ -101,7 +101,7 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a22-20260913/`，
 detached commit `9f7d4fad8db694569b1ae2fd59d4e74aad49d873`。
 
-| 内容 | 正式run内路径（选中模型及完成工件尚未生成） |
+| 内容 | 正式run内路径（最终选优与完成审计尚未完成） |
 | --- | --- |
 | 配置与派发 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log` |
 | 同一选中模型 | `alignment42_topk256/best_model_stage2.pth`、同目录`alignment_selection.json` |
@@ -124,10 +124,11 @@ fork训练/spawn刷新四worker跨轮重放、CPU回归及静态检查；既有�
 及`cpu_inputs/verification.json`，覆盖194,119条train与19,423条val，来源指纹一致；
 预检不是正式训练或模型收益。
 
-正式入口已完成数据与验证工件导入，正在同时等待物理GPU0/1；入口自行逐阶段等待，
+正式入口已完成fresh parent评价，A22在物理GPU1、逻辑`cuda:0`训练；入口自行逐阶段等待，
 没有额外GPU监测器。私有socket为`/tmp/specembedding-opt-a22-20260913-0400/tmux.sock`，
 session `a22`。准确命令、源码/环境与原进程身份集中于准备目录的`formal_launch.py`、
 `formal_tmux_dispatch.json`、`formal_launch.json`及`formal_launch_verification.json`；
+训练设备、源配置与已观察轮次的全量计数核验见`formal_training_verification.json`。
 退出后由`formal_exit.json`记录返回状态，仍须独立完成审计和晋升决定。
 预登记机制诊断的CPU入口已实现并验收（`da8ae0f`），实现证据集中于
 [固定诊断读法](analysis/optimization_batch_20260912.md#a22机制诊断的固定读法)；尚未执行本轮正式诊断。
