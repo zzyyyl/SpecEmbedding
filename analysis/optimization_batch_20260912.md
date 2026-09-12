@@ -275,7 +275,7 @@ train库得到约175.33秒的**条件下界**，缺少启动前段、训练图�
 
 ### D33预登记：完整训练池刷新成本
 
-状态：**CPU入口已审核并冻结，完整train图构建/审计正在运行；GPU测量入口实现中，尚未派发**。
+状态：**完整train图构建、张量审计和独立核验已完成；GPU测量核心及完整输入预检通过，等待编排入口验收后单次派发**。
 这是D32之后的工程可行性诊断，不新增模型attempt。它回答“在不缩减训练候选和查询的
 条件下，模型分数负例所需刷新能否承担”，不根据训练集检索分数选择模型或证明收益。
 
@@ -309,10 +309,21 @@ commit `811af1230ea46fcc40aa8377f7ec85a7ce34334a`，运行中不修改。
 新增入口及共享候选/图缓存共52项CPU检查通过，包含真实构建到完整张量审计、坏图失败
 保留和输入/源码变化拒绝；检查日志与JUnit位于`audits/d33_cpu_checks_20260912/`。
 实际命令和进程/隔离环境分别记录在诊断根的`cpu_launch.json`、`cpu_dispatch.json`；
-`cpu_prepare.log`保存完整轨迹，原shell退出后生成`cpu_exit.json`。
-CPU完成须同时具备exit_code0、图缓存内`preparation.json`完成状态、`manifest.json`和
-`audit.json`及稳定来源绑定；当前仍待完成，不能把测试通过、进程存活或部分构图写成可用缓存。
+`cpu_prepare.log`保存完整轨迹，`cpu_exit.json`确认exit_code0；图缓存内`preparation.json`、
+`manifest.json`和`audit.json`均完整。`cpu_verification.json`独立重算全部输入、源码及图载荷
+共29个文件指纹，完整计数及来源一致。构图695.68秒、逐图全张量审计805.73秒，整个命令
+1580秒；图载荷4,491,190,224字节。该固定图缓存可供下一阶段只读加载。
 `preparation.json`内elapsed_seconds不含初始指纹设置，整体命令墙钟另由退出回执起止时间记录。
+
+GPU测量核心固定于`/data1/zyl/repos/SpecEmbedding-train-refresh-gpu-20260912/`，commit
+`278a44493d5cb02d090d8e933a8a334949000049`；相关39项CPU测试通过，日志和JUnit位于
+`audits/d33_gpu_checks_20260912/r2/`。首次测试因外部存储入口切换cwd而未执行，原记录保留。
+独立配置为诊断根的`gpu_params.yaml`，固定A12的batch1024/128、workers4及私有外部缓存路径；
+最初误用仓库默认batch512的预检已被拒绝，`gpu_preflight/preflight.log`保留失败证据，未前向。
+正确配置的`gpu_preflight_r2/receipt.json`确认全部194,119条train、5,711,753个分子和
+49,126,117个展开后的有效候选位置，完整原query顺序、自然候选和来源绑定通过；其SHA为
+`c5f0574ff80f99e8d3d41dc2dcf5b116da088ac533bf77926a26e8d1114fca14`。
+CPU预检没有构造或运行模型；真实GPU编码/评分成本仍待，尚未创建测量派发任务。
 CPU准备回执、GPU测量回执与最终模型决定分别标记，不互相代替。
 
 ### A14完成结果与机制判断
