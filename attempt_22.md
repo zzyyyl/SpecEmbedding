@@ -84,7 +84,9 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 均值704.50秒约18.89%。不含本轮额外独立审计、进程初始化或共享主机变化，不能保证
 同等训练时长。若同A12的27轮停止，原epoch时间约5.28小时，5次刷新约再0.92小时；
 只是成本情景，不预定早停轮数。CPU诊断进程峰值RSS约3.75 GiB，pool载荷约735.4 MiB；
-仍须核验4个数据worker的实际隔离和内存。刷新峰值reserved约1.94 GiB，不替代训练峰值。
+4个fork worker已对完整工程pool重放，采样结果与单进程参考逐条一致，含启停约7.38秒；
+这是纯采样测量，不含图/谱增强或模型计算，实际训练接入仍须验收。刷新峰值reserved
+约1.94 GiB，不替代训练峰值。完整资源范围与原始回执集中于受控批次文档。
 
 正式启动前完成实现回归、原采样warmup与RNG保持检查、完整输入/源模型检查、私有参数
 及独立固定源码绑定。GPU物理0/1择一，空闲至少10,000 MiB，利用率仅记录，30秒轮询、
@@ -102,9 +104,13 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 | 同一选中模型 | `alignment42_topk256/best_model_stage2.pth`、同目录`alignment_selection.json` |
 | fresh parent | `baseline_validation/metrics.json` |
 | 完整轨迹 | `alignment42_topk256/align_train.log`、同目录`resources/`、`candidate_training/`、`validation_retrieval/` |
-| 刷新来源与pool | 独立refresh子目录；接入实现确定后绑定准确路径 |
+| 刷新来源与pool | `score_pool_refresh/source_epoch005_epochs006-010/`及后续各固定区间；源state、完整bank/分数/mask、query映射、pool与安装回执 |
 | 完成审计与决定 | 完成后在外部项目根`audits/`独立创建并回填；当前不存在 |
 
 已有工程证据：`audits/train_candidate_refresh_feasibility_20260912/gpu_verification.json`、
 `audits/model_score_pool_cost_20260913/receipt.json`及独立读回`verification_r2.json`；均为工程诊断，
-不是A22模型工件。采样器实现提交`fbd6ef9`，根代理53项CPU回归及Ruff通过；训练接入仍待验收。
+不是A22模型工件。四worker核验为`audits/model_score_pool_four_workers_r2_20260913/receipt.json`
+及`verification.json`。采样器`fbd6ef9`、训练刷新核心`e6691c9`已提交；根代理142项CPU回归、
+Ruff与compileall通过，回执为`runtime/a22cv2/core.junit.xml`；入口与完成审计接线仍待验收。
+独立源参数位于`audits/optimization_a22_preparation_20260913/params.yaml`，继承A12模型、增强、
+训练和验证设置；正式源码、预检与派发指纹尚未冻结。

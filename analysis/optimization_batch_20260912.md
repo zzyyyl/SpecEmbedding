@@ -387,9 +387,17 @@ guard阻挡原因与真实GPU利用率/显存分别记录，不伪造遥测。�
 工件为`audits/model_score_pool_cost_20260913/receipt.json`、`engineering_pool.pkl`及
 `all_query_sample_epoch23.npz`；工程池绑定A12 epoch22，仅用于机械可行性核验，禁止当作A22训练池。
 独立读回已通过，同目录`verification_r2.json`的SHA-256为
-`495b610e057eea96d2b3e4b9d4d4758ba8d807912fef339363c47f9666124754`；实际4-worker训练接入仍须验收。
+`495b610e057eea96d2b3e4b9d4d4758ba8d807912fef339363c47f9666124754`。
 首次只读验证因在query循环内重复加载完整NPZ而主动中断，说明保存在
 `verification_interruption.json`；修正为一次载入后重做，不改变模型、采样器或已有工件。
+
+同一工程pool的4个fork worker另完成194,119条query重放，全部3,105,854个负例条目与
+单进程参考逐条一致；含进程启停7.38秒。各worker峰值RSS约1.11 GiB，结束时PSS约
+0.28–0.40 GiB；共享页随worker退出变化，不能相加当作整组同时峰值。该测量排除图/谱
+增强、模型和optimizer，不代表完整训练epoch或刷新spawn loader成本。准确命令、回执与
+独立验证集中于`audits/model_score_pool_four_workers_r2_20260913/`；验证SHA-256为
+`2ba8e1bcddf46ba5e29087caecdd40d7b9289cdabb7cf4778460bce4b31f5517`，其中引用保留的首次
+分析命令返回类型错误。采样器与模型没有因此修改。实际4-worker训练接入仍须完整预检。
 
 刷新加构建/存取约665.38秒，每5轮摊销约18.89%的原epoch时间。这支持准备H1受控检验，
 不证明5轮最优或检索会改善。第二项参数及反证条件已固定于[A22卡](../attempt_22.md)，
