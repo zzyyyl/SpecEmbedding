@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import pickle
 
 import pytest
@@ -101,3 +102,17 @@ def test_validation_exclusion_list_cannot_be_applied_to_test():
     index = build_validation_index(raw, pools(), [1], {}, {'max_len': 8, 'show_progress_bar': False})
     with pytest.raises(ValueError, match='cannot apply validation exclusions'):
         inputs.candidate_query_metadata(raw, pools(), index)
+
+
+def test_pickle_nan_represents_original_missing_instrument_without_changing_raw_data():
+    m = manifest()
+    raw = raw_queries(m)
+    raw[4].set('instrument_type', float('nan'))
+    raw[1].set('collision_energy', float('nan'))
+    inputs.bind_raw_queries(raw, m)
+    assert math.isnan(raw[4].get('instrument_type'))
+    assert math.isnan(raw[1].get('collision_energy'))
+    # Missing is never allowed to replace a known official condition.
+    raw[0].set('instrument_type', float('nan'))
+    with pytest.raises(ValueError, match='q0'):
+        inputs.bind_raw_queries(raw, m)

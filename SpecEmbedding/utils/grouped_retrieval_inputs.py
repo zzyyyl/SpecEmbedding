@@ -43,10 +43,13 @@ def bind_raw_queries(raw, manifest):
         if ce is not None and isinstance(ce, float) and math.isnan(ce):
             ce = None
         instrument = spectrum.get('instrument_type')
+        # pandas stores missing string-column entries as float NaN in the original pickle.
+        if isinstance(instrument, float) and math.isnan(instrument):
+            instrument = None
         if isinstance(instrument, str) and instrument.strip().lower() in ('', 'nan', 'na', 'n/a', 'null'):
             instrument = None
         if ce != query['collision_energy_raw'] or instrument != query['instrument_raw']:
-            raise ValueError('Processed test contains altered original CE or instrument conditions')
+            raise ValueError(f'Processed test contains altered original CE or instrument conditions: {query["query_id"]}')
 
 
 def candidate_query_metadata(raw, candidates, index):
