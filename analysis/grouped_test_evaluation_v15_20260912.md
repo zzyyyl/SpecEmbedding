@@ -164,9 +164,16 @@ A11/A15延后。所有已入库模型的tokenizer均为max_len100。
 构造、GPU预测及独立测试审计。
 
 在实验目录按test/prediction命名检索现存`.pt`、`.jsonl`和指标文件，仅发现r4的
-Mass/Formula两个完整test rerank缓存。已只读检查结构：每个含17,556条query、嵌入及
-局部候选分数，但没有新统一逐query输出与执行mask/evaluator绑定。尚未据此计算
-或查看分组分数；是否可以转换复用须先核对源顺序、身份和实际编码来源。
+Mass/Formula两个完整test rerank缓存。每个含17,556条query，原始候选文件SHA与本次
+输入一致，全部有效候选的分数均保留、没有query被跳过；未据此计算或查看测试组成绩。
+但实际`mol_embs`为float16，`spec_embs`为float32；原固定源码
+`/data1/zyl/repos/SpecEmbedding-v15-fulltrain-20260908-r4`的
+`prepare_rerank_cache.py`中`encode_molecules`先将归一化分子嵌入转为半精度存储，之后转回float32打分。
+来源commit为`ad81b6159ad07e6bc08442ce54b2833ba017feca`，同run的
+`rerank_topk256/inputs_and_commands.json`绑定`mol_embedding_dtype: float16`。
+当前验证与新评价保留float32分子嵌入，旧缓存的精度损失不能通过恢复源顺序或重排消除。
+因此它不能直接替代统一主评价；早期r4也按本次统一流程重新编码，原缓存仍保留为历史
+工件。不将数值路径差异断言为模型准确率差异，也不以旧局部排名冒充二维身份新审计。
 
 预测生成、独立模型测试审计及最终收益/退化分析尚未完成。当前批次模型决定冻结之前
 不生成或查看测试组成绩；下一步使用上述共享清单和缓存逐项补测已冻结的模型。
