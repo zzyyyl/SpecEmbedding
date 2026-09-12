@@ -161,9 +161,12 @@ Mass的8个无效源条目随重复测量形成31个query加权候选条目，�
 `model_inventory_addendum_20260912/addendum.json`保留原库存并补入[A14](../attempt_14.md)
 选中epoch25，绑定其完整审计与未晋升决定；再次核对原17项库存的权重、selection、完成
 审计和run manifest。使用时合并原库存与此增补，并消除原A14待完成项；不是覆盖历史记录。
-目前为18个已完成尝试及另一个早期r4 parent，A20尚无完成模型，A11/A15延后。
-所有入库模型的tokenizer均为max_len100，新增A14也已从固定评价源码完成CPU严格构造
-与加载；没有执行forward或生成测试freeze。
+后续`model_inventory_addendum_a20_20260913/addendum.json`补入[A20](../attempt_20.md)选中
+epoch16及其完成审计、最终不晋升决定；从相同固定评价源码完成CPU严格构造与加载。
+该增补SHA-256为`3c1dd30d35af1c43a862d772a1a162929e6cc98716ea0731bfa1cba93469d767`，
+原库存和A14增补均保留；使用时合并两份增补并解除A20待完成项。
+目前为19个已完成尝试及另一个早期r4 parent；A11/A15延后，新登记A22准备中。
+所有入库模型的tokenizer均为max_len100；没有执行forward或生成测试freeze。
 
 `r4_alignment_scope_audit/receipt.json`核对了r4原固定源码、配置、数据指纹、20轮原始
 train194,119/val19,423日志及选优文件，保留当时按验证contrastive loss选出的epoch15。
