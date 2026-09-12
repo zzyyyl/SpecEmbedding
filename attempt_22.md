@@ -60,7 +60,8 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 
 ## 预期诊断、反证与验收
 
-1. 训练审计核对实际刷新来源、完整query与采样序列；在同一刷新分数上，混合采样的
+1. 按[固定诊断读法](analysis/optimization_batch_20260912.md#a22机制诊断的固定读法)核对
+   选中epoch实际使用的刷新来源、完整query与采样序列；在同一刷新分数上，混合采样的
    平均负例分区覆盖应高于同预算均匀对照。此项仅证明采样改变了关注对象，不等于模型收益。
 2. 完成后用同一选中checkpoint和本run fresh A12的完整逐query排名，分别统计原rank1、
    rank2–20、rank>20的迁移。预期原rank2–20群体向Top-1转移增加，且总体Top-20损失
@@ -85,7 +86,8 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 同等训练时长。若同A12的27轮停止，原epoch时间约5.28小时，5次刷新约再0.92小时；
 只是成本情景，不预定早停轮数。CPU诊断进程峰值RSS约3.75 GiB，pool载荷约735.4 MiB；
 4个fork worker已对完整工程pool重放，采样结果与单进程参考逐条一致，含启停约7.38秒；
-这是纯采样测量，不含图/谱增强或模型计算，实际训练接入仍须验收。刷新峰值reserved
+这是纯采样测量，不含图/谱增强或模型计算；真实跨轮worker接线另通过合成CPU验证。
+刷新峰值reserved
 约1.94 GiB，不替代训练峰值。完整资源范围与原始回执集中于受控批次文档。
 
 正式启动前完成实现回归、原采样warmup与RNG保持检查、完整输入/源模型检查、私有参数
@@ -96,7 +98,8 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 ## 集中工件入口
 
 预期正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a22_20260913_topk256/`，
-**尚未创建/派发**。固定源码、实际命令与来源指纹在启动前绑定后回填。
+**尚未创建/派发**。固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a22-20260913/`，
+detached commit `9f7d4fad8db694569b1ae2fd59d4e74aad49d873`。
 
 | 内容 | 预期路径（正式run内，当前未生成） |
 | --- | --- |
@@ -110,7 +113,13 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 已有工程证据：`audits/train_candidate_refresh_feasibility_20260912/gpu_verification.json`、
 `audits/model_score_pool_cost_20260913/receipt.json`及独立读回`verification_r2.json`；均为工程诊断，
 不是A22模型工件。四worker核验为`audits/model_score_pool_four_workers_r2_20260913/receipt.json`
-及`verification.json`。采样器`fbd6ef9`、训练刷新核心`e6691c9`已提交；根代理142项CPU回归、
-Ruff与compileall通过，回执为`runtime/a22cv2/core.junit.xml`；入口与完成审计接线仍待验收。
+及`verification.json`。采样器`fbd6ef9`、训练刷新核心`e6691c9`和正式接线`9f7d4fa`已提交并推送。
+代码验收集中于`audits/score_pool_training_a22_acceptance_20260913/receipt.json`：包含真实
+fork训练/spawn刷新四worker跨轮重放、CPU回归及静态检查；既有内部路径审计失败保留，
+测试启动环境问题与复测回执均被引用，不改变模型配置。
 独立源参数位于`audits/optimization_a22_preparation_20260913/params.yaml`，继承A12模型、增强、
-训练和验证设置；正式源码、预检与派发指纹尚未冻结。
+训练和验证设置；同目录`public_preflight/manifest.json`已完成完整入口dry-run，正式输出未创建。
+全train/val重新tokenization、真实spawn4谱图输入预检及根代理独立读回已完成。
+命令、日志和回执集中于同目录`complete_cpu_inputs.py`、`cpu_inputs.log`、`cpu_inputs/complete.json`
+及`cpu_inputs/verification.json`，覆盖194,119条train与19,423条val，来源指纹一致；
+预检不是正式训练或模型收益。
