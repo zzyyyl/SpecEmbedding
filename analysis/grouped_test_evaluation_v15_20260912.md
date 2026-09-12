@@ -157,13 +157,24 @@ Mass的8个无效源条目随重复测量形成31个query加权候选条目，�
 
 `model_inventory/inventory.json`已重新计算并比对17个历史selected checkpoint、selection、
 原完成审计和各自parent的指纹：A01–A10、A12、A13、A16–A19、A21。
-这些尝试均纳入补测准备，不以是否晋升过滤。A14随后已完成训练和独立审计，选中
-epoch25且未晋升，权重及决定见[A14卡](../attempt_14.md)；应纳入后续补测，现存17项
-库存文件尚未包含它，不能把库存写成已更新或已预测。A20尚无完成模型，A11/A15延后。
-所有已入库模型的tokenizer均为max_len100。
-另一个早期r4 parent保留了按当时验证loss选出的epoch15权重，需单独记录alignment阶段
-完整性；后续rerank阶段中断不能混同其alignment训练失败。库存核验不替代正式模型
-构造、GPU预测及独立测试审计。
+这些尝试均纳入补测准备，不以是否晋升过滤。新增
+`model_inventory_addendum_20260912/addendum.json`保留原库存并补入[A14](../attempt_14.md)
+选中epoch25，绑定其完整审计与未晋升决定；再次核对原17项库存的权重、selection、完成
+审计和run manifest。使用时合并原库存与此增补，并消除原A14待完成项；不是覆盖历史记录。
+目前为18个已完成尝试及另一个早期r4 parent，A20尚无完成模型，A11/A15延后。
+所有入库模型的tokenizer均为max_len100，新增A14也已从固定评价源码完成CPU严格构造
+与加载；没有执行forward或生成测试freeze。
+
+`r4_alignment_scope_audit/receipt.json`核对了r4原固定源码、配置、数据指纹、20轮原始
+train194,119/val19,423日志及选优文件，保留当时按验证contrastive loss选出的epoch15。
+全轨迹日志仅保留四位小数，epoch15仍是分离的唯一最小值，与selection的完整精度值
+一致到日志精度；不声称重放过训练或恢复了全精度轨迹。原status的alignment阶段完成，
+后续rerank阶段中断；该审查仅支持将原选中权重纳入补测，不证明整条历史pipeline完成，
+也不改用当前检索选优规则重新选它。其CPU严格构造再次通过，正式GPU预测和测试审计仍待。
+
+两份新增回执及各自`read_only_review.txt`均位于外部评价根；库存增补SHA-256为
+`2181929fab435900215ff03ce313ae862d1e4f06ce2e5076077d897affe0ab95`，绑定r4范围审查和
+A14完成证据。主代理复核全部新增绑定；这不替代正式输入预检、GPU执行及独立测试审计。
 
 在实验目录按test/prediction命名检索现存`.pt`、`.jsonl`和指标文件，仅发现r4的
 Mass/Formula两个完整test rerank缓存。每个含17,556条query，原始候选文件SHA与本次
