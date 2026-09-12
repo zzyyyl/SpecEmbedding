@@ -114,4 +114,8 @@ query、候选顺序指纹、二维positive mask、图排除范围与evaluator�
 逐条诊断确认17,556条CE/仪器无其他差异，回执为`evaluations/grouped_v15_20260912/`
 `input_preparation/metadata_representation_diagnostic.json`，修复后的完整测试回执为同目录
 `nan_fix_junit.xml`。旧失败日志保留，后续输入准备使用新固定源码和独立运行回执。
+测试候选中有8个源条目已被既有图审计排除；其中无法解析的二维身份明确记为未知，
+保留源位置与原候选数，不要求为无效图补造身份，也不放回有效候选池。该边界修复的
+51项分组专项检查回执为同目录`rejected_identity_junit.xml`，原失败日志为
+`input_preparation_r2/mass.log`；新输入回执另列无法确定身份的候选条目计数。
 预测生成、历史模型完整库存、独立模型测试审计及最终收益/退化分析尚未完成。

@@ -68,14 +68,22 @@ def candidate_query_metadata(raw, candidates, index):
             labels = []
             for smiles in source:
                 if smiles not in keys:
-                    keys[smiles] = identity(smiles)  # audited graph rejection may still have a valid 2D identity
-                labels.append(keys[smiles] == target_identity)
+                    try:
+                        keys[smiles] = identity(smiles)
+                    except ValueError:
+                        # Sanitization failures were already excluded by the shared source audit.
+                        # Keep an explicit unknown identity in the raw pool, never a fabricated key.
+                        keys[smiles] = None
+                labels.append(None if keys[smiles] is None else keys[smiles] == target_identity)
+            if any(labels[p] is None for p in positions):
+                raise ValueError('A graph-eligible candidate has no audited 2D identity')
             if index['positive_mask'][i, valid].tolist() != [labels[p] for p in positions]:
                 raise ValueError('Test positives do not match source identities')
             pools[target] = {
                 'target_smiles': target, 'target_identity_2d': target_identity,
                 'candidate_count': len(source), 'eligible_candidate_count': len(positions),
                 'target_present_source': any(labels), 'target_present_eligible': any(labels[p] for p in positions),
+                'source_identity_unavailable_count': labels.count(None),
                 'candidate_pool_sha256': canonical_sha256({'source': source, 'eligible_source_positions': positions,
                     'identity_policy': IDENTITY_POLICY, 'graph_policy': 'rdkit_sanitized'}),
                 'positive_mask_sha256': canonical_sha256({'target_identity_2d': target_identity,
@@ -139,6 +147,7 @@ def prepare_test_inputs(data_path, manifest_path, candidate_type, tokenizer_conf
         'excluded_test_queries': [], 'forcing': False, 'limit': 0,
         'source_candidates': sum(row['candidate_count'] for row in index['query_metadata']),
         'eligible_candidates': sum(row['eligible_candidate_count'] for row in index['query_metadata']),
+        'source_identity_unavailable_candidates': sum(row['source_identity_unavailable_count'] for row in index['query_metadata']),
         'target_queries_source': sum(row['target_present_source'] for row in index['query_metadata']),
         'target_queries_eligible': sum(row['target_present_eligible'] for row in index['query_metadata']),
         'test_used_for_selection': False,

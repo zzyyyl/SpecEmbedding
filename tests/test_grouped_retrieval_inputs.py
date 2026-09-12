@@ -116,3 +116,17 @@ def test_pickle_nan_represents_original_missing_instrument_without_changing_raw_
     raw[0].set('instrument_type', float('nan'))
     with pytest.raises(ValueError, match='q0'):
         inputs.bind_raw_queries(raw, m)
+
+
+def test_audited_invalid_graph_keeps_source_position_and_explicit_unavailable_identity():
+    raw = raw_queries(manifest())
+    candidates = pools()
+    candidates['CCO'] = ['CCC', 'OCC', 'CCO', 'not-a-molecule']
+    rejected = {'CCO': [{'candidate_index': 3, 'smiles': 'not-a-molecule'}]}
+    index = build_validation_index(raw, candidates, [], rejected, {'max_len': 8, 'show_progress_bar': False})
+    records = inputs.candidate_query_metadata(raw, candidates, index)
+    assert records[0]['candidate_count'] == 4 and records[0]['eligible_candidate_count'] == 3
+    assert records[0]['source_identity_unavailable_count'] == 1
+    assert records[0]['target_present_source'] is True
+    assert index['source_positions'][0].tolist() == [0, 1, 2]
+    assert index['positive_mask'][0].tolist() == [False, True, True]
