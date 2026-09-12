@@ -2,7 +2,7 @@
 
 ## 状态与结果
 
-状态：**准备中，未启动正式训练；暂无最终结果**。
+状态：**已派发，等待GPU进行fresh parent评价，随后训练；暂无最终结果**。
 本项为[受控优化批次](analysis/optimization_batch_20260912.md)的第二项，也是本批最后一项
 新增正式模型尝试；A14已完成未晋升，既有A20收尾不计入新增名额。不据实现完成预填收益。
 
@@ -97,11 +97,11 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 
 ## 集中工件入口
 
-预期正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a22_20260913_topk256/`，
-**尚未创建/派发**。固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a22-20260913/`，
+实际正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a22_20260913_topk256/`。
+固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a22-20260913/`，
 detached commit `9f7d4fad8db694569b1ae2fd59d4e74aad49d873`。
 
-| 内容 | 预期路径（正式run内，当前未生成） |
+| 内容 | 正式run内路径（选中模型及完成工件尚未生成） |
 | --- | --- |
 | 配置与派发 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log` |
 | 同一选中模型 | `alignment42_topk256/best_model_stage2.pth`、同目录`alignment_selection.json` |
@@ -118,8 +118,14 @@ detached commit `9f7d4fad8db694569b1ae2fd59d4e74aad49d873`。
 fork训练/spawn刷新四worker跨轮重放、CPU回归及静态检查；既有内部路径审计失败保留，
 测试启动环境问题与复测回执均被引用，不改变模型配置。
 独立源参数位于`audits/optimization_a22_preparation_20260913/params.yaml`，继承A12模型、增强、
-训练和验证设置；同目录`public_preflight/manifest.json`已完成完整入口dry-run，正式输出未创建。
+训练和验证设置；同目录`public_preflight/manifest.json`与正式`inputs_and_commands.json`内容一致。
 全train/val重新tokenization、真实spawn4谱图输入预检及根代理独立读回已完成。
 命令、日志和回执集中于同目录`complete_cpu_inputs.py`、`cpu_inputs.log`、`cpu_inputs/complete.json`
 及`cpu_inputs/verification.json`，覆盖194,119条train与19,423条val，来源指纹一致；
 预检不是正式训练或模型收益。
+
+正式入口已完成数据与验证工件导入，正在同时等待物理GPU0/1；入口自行逐阶段等待，
+没有额外GPU监测器。私有socket为`/tmp/specembedding-opt-a22-20260913-0400/tmux.sock`，
+session `a22`。准确命令、源码/环境与原进程身份集中于准备目录的`formal_launch.py`、
+`formal_tmux_dispatch.json`、`formal_launch.json`及`formal_launch_verification.json`；
+退出后由`formal_exit.json`记录返回状态，仍须独立完成审计和晋升决定。
