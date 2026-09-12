@@ -89,7 +89,7 @@ top-k抽样loss/梯度无偏。官方[ANCE](https://github.com/microsoft/ANCE)�
 
 **P4：[Gradient Surgery for Multi-Task Learning](https://papers.neurips.cc/paper_files/paper/2020/file/3fe78a8acf5fda99de95303940a2420c-Paper.pdf)，NeurIPS 2020会议PDF。**
 §2.3 Algorithm 1在`g_i·g_j<0`时投影`g_i←g_i−(g_i·g_j)/||g_j||² g_j`；
-§2分析同时涉及冲突、梯度幅度与曲率。§5 Table 1/2及Figure 5分离部分投影影响，
+§2分析同时涉及冲突、梯度幅度与曲率。§5 Table 1/2报告任务结果，Figure 3右图分离方向与幅度修改，
 不是质谱检索证据，也非每个任务指标均提升。官方
 [PCGrad](https://github.com/tianheyu927/PCGrad)及`PCGrad_tf.py`已读，分别反向每项
 loss再组合共享梯度，不能以loss曲线不同替代梯度检查。
@@ -130,6 +130,12 @@ MIST/FLARE涉及子分子式或附加预训练条件，现有D14/D18/R14已记�
 不重复做不可供本轮决策的报告。GLACIER沿用用户给定的方法启发，不重审其复现细节。
 可访问PDF保存在`/data1/${USER}/papers/`，准确文件名、来源及SHA由相邻`.source.json`记录；
 MSAlign为既有PDF，不重复下载。未运行任何外部代码或加载外部权重。
+
+补充方向审阅见[谱图输入备忘录](research_spectrum_information_20260912.md)与
+[梯度关系备忘录](research_gradient_alignment_20260912.md)。前者核对DreaMS/MIST及
+输入审计，尚无被截掉尾峰有判别力的本地证据；截断/未截断按原峰数不存在匹配重叠。
+后者区分方向、幅度及负例来源，但负cosine也可能来自联合目标附近的正常取舍。
+两项均延后诊断和训练，不改变H1刷新成本的优先级，也不追加正式尝试。
 
 ### 候选决策表
 
