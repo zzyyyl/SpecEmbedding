@@ -33,6 +33,7 @@ from SpecEmbedding.models_spectrum_aux import attach_spectrum_auxiliary, auxilia
 from SpecEmbedding.trainer.trainer import set_seed
 from SpecEmbedding.trainer.trainer_align import TrainerAlign
 from SpecEmbedding.trainer.trainer_candidates import CandidateTrainerAlign
+from SpecEmbedding.trainer.trainer_score_pool import ScorePoolCandidateTrainerAlign
 from SpecEmbedding.trainer.trainer_spectrum_aux import SpectrumAuxiliaryTrainer
 from SpecEmbedding.utils.adduct_alignment_inputs import (
     adduct_model_settings,
@@ -60,6 +61,12 @@ from SpecEmbedding.utils.retrieval_validation import (
     load_validation_index,
 )
 from SpecEmbedding.utils.runtime import resolve_device, setup_logging, startup_logging
+from SpecEmbedding.utils.score_pool_alignment_inputs import (
+    ScorePoolAlignmentInputs,
+    build_score_pool_spectrum_dataset,
+    read_score_pool_alignment_input,
+    validate_score_pool_settings,
+)
 from SpecEmbedding.utils.spectrum_auxiliary_inputs import auxiliary_training_weight
 from SpecEmbedding.utils.spectrum_pretraining import (
     initialization_protocol,
@@ -74,6 +81,31 @@ def seed_worker(worker_id):
     worker_seed = torch.initial_seed() % 2**32
     np.random.seed(worker_seed)
     random.seed(worker_seed)
+
+
+def _score_pool_settings():
+    configured = getattr(config.train.align, "score_pool_training", None)
+    if configured is None:
+        return None
+    return validate_score_pool_settings(configured.to_dict())
+
+
+def _build_score_pool_refresher(score_pool_inputs, *, spectrum_dataset, device, formal_fulltrain):
+    """Construct the A22 scorer lazily so legacy imports stay unchanged."""
+
+    try:
+        from SpecEmbedding.utils.score_pool_alignment_inputs import build_score_pool_refresher
+
+        return build_score_pool_refresher(
+            score_pool_inputs,
+            spectrum_dataset=spectrum_dataset,
+            config_path=os.environ.get("SPECEMBEDDING_CONFIG"),
+            strict_cuda=bool(formal_fulltrain and torch.device(device).type == "cuda"),
+        )
+    except ModuleNotFoundError as error:
+        raise RuntimeError(
+            "A22 score-pool training requires the verified score_pool_refresh implementation"
+        ) from error
 
 
 def train_align(
@@ -95,6 +127,10 @@ def train_align(
     retrieval_validator=None,
     training_candidates=None,
     candidate_input_receipt=None,
+    score_pool_inputs: ScorePoolAlignmentInputs | None = None,
+    score_pool_input_fingerprint: dict | None = None,
+    score_pool_refresher=None,
+    score_pool_refresh_root=None,
     fingerprint_inputs=None,
     fingerprint_smiles=None,
     spectrum_metadata=None,
@@ -105,6 +141,27 @@ def train_align(
         raise ValueError("seed must be a non-negative integer")
     candidate_settings = config.train.align.candidate_supervision.to_dict()
     validate_candidate_settings(candidate_settings)
+    score_pool_settings = _score_pool_settings()
+    score_pool_enabled = bool(score_pool_settings and score_pool_settings["enabled"])
+    if score_pool_enabled and score_pool_inputs is None:
+        raise ValueError("Enabled score-pool training requires a verified score-pool input receipt")
+    if not score_pool_enabled and score_pool_inputs is not None:
+        raise ValueError("Unexpected score-pool input in an inactive run")
+    if score_pool_enabled:
+        if not isinstance(score_pool_inputs, ScorePoolAlignmentInputs):
+            raise ValueError("Score-pool training requires ScorePoolAlignmentInputs")
+        if not candidate_settings["enabled"]:
+            raise ValueError("Score-pool training requires natural candidate supervision")
+        if "sampling" in candidate_settings or "partition_correction" in candidate_settings:
+            raise ValueError("Score-pool training cannot combine structural or partition candidate sampling")
+        if dict(score_pool_inputs.settings) != score_pool_settings:
+            raise ValueError("Score-pool input settings differ from the runtime configuration")
+        if (score_pool_inputs.training_candidates.negative_count != candidate_settings["negative_count"]
+                or candidate_settings["negative_count"] != score_pool_settings["negative_count"]
+                or candidate_settings["loss_weight"] != score_pool_settings["candidate_loss_weight"]):
+            raise ValueError("Score-pool candidate budget/loss weight differs from the pinned A22 preset")
+        if score_pool_refresh_root is None and score_pool_refresher is not None:
+            raise ValueError("A score-pool refresher requires an explicit refresh root")
     if candidate_settings["enabled"] != (training_candidates is not None):
         raise ValueError("Candidate supervision requires both enabled configuration and verified input")
     if candidate_settings["enabled"] and (
@@ -113,6 +170,8 @@ def train_align(
         raise ValueError("Candidate supervision requires formal fresh training and full retrieval selection")
     if not candidate_settings["enabled"] and candidate_input_receipt is not None:
         raise ValueError("Unexpected candidate input in an inactive run")
+    if score_pool_enabled and (not formal_fulltrain or retrieval_validator is None or spec_encoder is not None):
+        raise ValueError("Score-pool training requires fresh formal training and full retrieval selection")
     initialization_mode = getattr(config.train.align, 'spectrum_initialization', None)
     if initialization_mode not in (None, 'clean_pretraining_v1') or bool(initialization_mode) != (spectrum_initialization is not None):
         raise ValueError('Clean spectrum initialization requires both its explicit mode and audited bundle')
@@ -126,6 +185,8 @@ def train_align(
             raise ValueError('Clean spectrum initialization requires the registered original GINE candidate model')
     auxiliary_settings = auxiliary_model_settings(config.model.to_dict())
     auxiliary_weight = auxiliary_training_weight(config.model.to_dict(), config.train.align.to_dict())
+    if score_pool_enabled and auxiliary_settings is not None:
+        raise ValueError("A22 score-pool training cannot combine spectrum auxiliary supervision")
     if (auxiliary_settings is not None) != (spectrum_targets is not None):
         raise ValueError('Auxiliary training requires explicit model, weight and full target cache together')
     if auxiliary_settings is not None:
@@ -148,6 +209,10 @@ def train_align(
         formal_model_type(config.model.to_dict())
         if mol_norm_type != config.model.mol_encoder.norm_type or mol_norm_eps != config.model.mol_encoder.norm_eps:
             raise ValueError('Graph context normalization must match the pinned molecular configuration')
+    if score_pool_enabled:
+        if training_candidates is None or training_candidates.metadata is not score_pool_inputs.base_candidates.metadata:
+            raise ValueError('Score-pool adapter is not bound to the verified candidate input')
+        training_candidates = score_pool_inputs.training_candidates
     if candidate_settings['enabled']:
         validate_candidate_sampling_binding(training_candidates, candidate_settings, candidate_input_receipt)
     adduct_settings = adduct_model_settings(config.model.to_dict())
@@ -171,6 +236,10 @@ def train_align(
     uses_fingerprints = kind in ('fingerprint', 'gine_fingerprint')
     if kind not in ('gine', 'fingerprint', 'gine_fingerprint'):
         raise ValueError('Unknown alignment model type')
+    if score_pool_enabled and kind != 'gine':
+        raise ValueError('A22 score-pool training is pinned to the original GINE alignment model')
+    if score_pool_enabled and getattr(config.train.align, 'spectrum_initialization', None) is not None:
+        raise ValueError('A22 score-pool training cannot combine spectrum pretraining')
     if ((uses_fingerprints and (fingerprint_inputs is None or fingerprint_smiles is None))
             or (not uses_fingerprints and (fingerprint_inputs is not None or fingerprint_smiles is not None))):
         raise ValueError('Fingerprint model requires both complete train and validation inputs')
@@ -239,6 +308,9 @@ def train_align(
         # Fixed validation ordering mixes identities without resampling spectra each epoch.
         random.Random(seed).shuffle(val_dataset._spectrum_indices)
         logging.info("Formal alignment spectra: train=%s val=%s; validation permutation seed=%s", len(train_dataset), len(val_dataset), seed)
+    score_pool_spectrum_dataset = None
+    if score_pool_enabled:
+        score_pool_spectrum_dataset, _ = build_score_pool_spectrum_dataset(train_dataset, score_pool_inputs)
 
     # 为了确保可复现性，设置 Generator 和 worker_init_fn
     g = torch.Generator()
@@ -330,8 +402,14 @@ def train_align(
         initialization_receipt = initialize_spectrum(model.spec_encoder, spectrum_initialization, **initialization_arguments)
         logging.info('Loaded audited spectrum initialization: %s', initialization_receipt)
     trainer_class = CandidateTrainerAlign if candidate_settings["enabled"] else TrainerAlign
+    if score_pool_enabled:
+        trainer_class = ScorePoolCandidateTrainerAlign
     if auxiliary_settings is not None:
         trainer_class = SpectrumAuxiliaryTrainer
+    if score_pool_enabled and score_pool_refresher is None:
+        score_pool_refresher = _build_score_pool_refresher(
+            score_pool_inputs, spectrum_dataset=score_pool_spectrum_dataset,
+            device=device, formal_fulltrain=formal_fulltrain)
     trainer = trainer_class(
         model,
         train_loader,
@@ -345,6 +423,10 @@ def train_align(
            if 'partition_correction' in candidate_settings else {}),
         **({'spectrum_targets': spectrum_targets, 'auxiliary_loss_weight': auxiliary_weight}
            if auxiliary_settings is not None else {}),
+        **({'score_pool_refresher': score_pool_refresher,
+            'score_pool_refresh_root': score_pool_refresh_root,
+            'require_forward_receipt': score_pool_settings['require_forward_receipt']}
+           if score_pool_enabled else {}),
     )
     if formal_fulltrain:
         trainer.expected_epoch_counts = expected
@@ -426,6 +508,17 @@ def train_align(
         selection_summary['spectrum_metadata'] = metadata_receipts
     if spectrum_targets is not None:
         selection_summary['spectrum_targets'] = spectrum_targets.provenance
+    if score_pool_enabled:
+        selection_summary['score_pool_training'] = {
+            'settings': score_pool_settings,
+            'input': dict(score_pool_inputs.receipt),
+            'input_fingerprint': score_pool_input_fingerprint,
+        }
+        selection_summary['score_pool_input_provenance'] = {
+            'settings': score_pool_settings,
+            'receipt': dict(score_pool_inputs.receipt),
+            'fingerprint': score_pool_input_fingerprint,
+        }
     if initialization_receipt is not None:
         selection_summary['spectrum_initialization'] = initialization_receipt
     if formal_fulltrain:
@@ -457,6 +550,10 @@ def main():
     parser.add_argument("--validation-graph-cache", type=Path, help="Fully audited fixed input graphs; embeddings remain fresh")
     parser.add_argument("--candidate-training-input", type=Path,
                         help="Pinned full natural training-candidate receipt from the optimization runner")
+    parser.add_argument("--score-pool-training-input", type=Path,
+                        help="Explicit A22 score-pool input receipt bound to the natural candidate input and graph cache")
+    parser.add_argument("--score-pool-refresh-root", type=Path,
+                        help="Exclusive per-run root for epoch-boundary score-pool refresh artifacts")
     parser.add_argument('--fingerprint-training-index', type=Path)
     parser.add_argument('--training-fingerprint-cache', type=Path)
     parser.add_argument('--validation-fingerprint-cache', type=Path)
@@ -482,6 +579,10 @@ def main():
     )
 
     args = parser.parse_args()
+    if args.score_pool_training_input is not None:
+        args.score_pool_training_input = args.score_pool_training_input.expanduser().resolve()
+    if args.score_pool_refresh_root is not None:
+        args.score_pool_refresh_root = args.score_pool_refresh_root.expanduser().resolve()
     initialization_mode = getattr(config.train.align, 'spectrum_initialization', None)
     if initialization_mode not in (None, 'clean_pretraining_v1') or bool(initialization_mode) != bool(args.spectrum_initialization):
         parser.error('Clean initialization requires both its pinned configuration and --spectrum-initialization')
@@ -544,6 +645,17 @@ def main():
         parser.error("Candidate supervision requires matching enabled configuration and --candidate-training-input")
     if args.candidate_training_input and (not args.formal_fulltrain or not args.validation_index):
         parser.error("Candidate supervision requires formal training and full retrieval selection")
+    score_pool_settings = _score_pool_settings()
+    score_pool_enabled = bool(score_pool_settings and score_pool_settings["enabled"])
+    if score_pool_enabled != bool(args.score_pool_training_input):
+        parser.error("Score-pool training requires matching enabled configuration and --score-pool-training-input")
+    if args.score_pool_training_input and (not args.candidate_training_input or not args.formal_fulltrain
+                                           or not args.validation_index):
+        parser.error("Score-pool training requires formal natural candidate training and retrieval selection")
+    if args.score_pool_training_input and args.score_pool_refresh_root is None:
+        parser.error("Score-pool training requires --score-pool-refresh-root")
+    if not args.score_pool_training_input and args.score_pool_refresh_root is not None:
+        parser.error("--score-pool-refresh-root requires --score-pool-training-input")
     args.exclude_val_query_indices = sorted(set(args.exclude_val_query_indices))
     if any(index < 0 for index in args.exclude_val_query_indices):
         parser.error("--exclude-val-query-indices must contain non-negative integers")
@@ -574,10 +686,21 @@ def main():
     set_seed(args.seed)
     device = resolve_device(args.device)
     training_candidates = candidate_input_receipt = candidate_input_fingerprint = None
+    score_pool_inputs = score_pool_input_fingerprint = None
     if args.candidate_training_input:
         training_candidates, candidate_input_receipt, candidate_input_fingerprint = read_candidate_training_input(
             args.candidate_training_input, args.data_path, candidate_settings,
             config.fulltrain.expected_counts.to_dict(), args.exclude_val_query_indices,
+        )
+    if args.score_pool_training_input:
+        score_pool_inputs, score_pool_input_fingerprint = read_score_pool_alignment_input(
+            args.score_pool_training_input,
+            training_candidates,
+            candidate_input_receipt,
+            data_path=args.data_path,
+            candidate_settings=candidate_settings,
+            settings=score_pool_settings,
+            tokenizer_config=config.data.tokenizer.to_dict(),
         )
     retrieval_validator = None
     graph_receipt = None
@@ -700,6 +823,9 @@ def main():
         retrieval_validator=retrieval_validator,
         training_candidates=training_candidates,
         candidate_input_receipt=candidate_input_receipt,
+        score_pool_inputs=score_pool_inputs,
+        score_pool_input_fingerprint=score_pool_input_fingerprint,
+        score_pool_refresh_root=args.score_pool_refresh_root,
         fingerprint_inputs=fingerprint_inputs,
         fingerprint_smiles=fingerprint_smiles,
         spectrum_metadata=spectrum_metadata,
@@ -708,6 +834,9 @@ def main():
         selection_metadata={
             "dataset_type": args.dataset_type,
             "candidate_training_input": candidate_input_fingerprint,
+            "score_pool_training_input": score_pool_input_fingerprint,
+            **({'score_pool_input_provenance': dict(score_pool_inputs.receipt)}
+               if score_pool_inputs is not None else {}),
             "validation_graph_cache": graph_receipt,
             "validation_index": ({"path": str(args.validation_index.resolve()),
                                   "sha256": sha256_file(args.validation_index)}
@@ -752,6 +881,18 @@ def main():
             config.data.tokenizer.to_dict(), auxiliary_settings['target'])
         if observed.provenance != spectrum_targets.provenance:
             raise ValueError('Spectrum auxiliary targets changed during training')
+    if score_pool_inputs is not None:
+        observed_inputs, observed_fingerprint = read_score_pool_alignment_input(
+            args.score_pool_training_input,
+            training_candidates,
+            candidate_input_receipt,
+            data_path=args.data_path,
+            candidate_settings=candidate_settings,
+            settings=score_pool_settings,
+            tokenizer_config=config.data.tokenizer.to_dict(),
+        )
+        if observed_inputs.receipt != score_pool_inputs.receipt or observed_fingerprint != score_pool_input_fingerprint:
+            raise ValueError('Score-pool input changed during training')
 
     logging.info("\nTraining complete! The final aligned model is returned and ready for evaluation/inference.")
 

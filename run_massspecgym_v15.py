@@ -55,6 +55,13 @@ from SpecEmbedding.utils.retrieval_validation import (
     load_validation_index,
     prepared_validation_input,
 )
+from SpecEmbedding.utils.score_pool_alignment_inputs import (
+    DEFAULT_SCORE_POOL_SETTINGS,
+    build_score_pool_alignment_input,
+    read_score_pool_alignment_input,
+    score_pool_source_inputs,
+    validate_score_pool_settings,
+)
 from SpecEmbedding.utils.spectrum_auxiliary_audit import audit_model_spectrum_targets, audit_spectrum_auxiliary_training
 from SpecEmbedding.utils.spectrum_auxiliary_inputs import auxiliary_training_weight, verify_spectrum_target_files
 from SpecEmbedding.utils.spectrum_pretraining import (
@@ -98,6 +105,12 @@ def commands(args, *, baseline_model_type='gine'):
         result[1]["command"] += ["--validation-index", str(index)]
         if getattr(args, "alignment_training_candidates", None) is not None:
             result[1]["command"] += ["--candidate-training-input", str(args.output_root / "candidate_training_input.json")]
+        if (getattr(args, "score_pool_training", False)
+                or getattr(args, "score_pool_training_input", None) is not None):
+            result[1]["command"] += [
+                "--score-pool-training-input", str(args.output_root / "score_pool_training_input.json"),
+                "--score-pool-refresh-root", str(args.output_root / "score_pool_refresh"),
+            ]
         result = [result[0],
                   {"name": "prepare_validation", "gpu": False, "command": [sys.executable, str(ROOT / "alignment_validation.py"),
                    "--data-path", str(data), "--index", str(index), "--prepare-only"]},
@@ -143,6 +156,19 @@ def commands(args, *, baseline_model_type='gine'):
 
 def preflight(args):
     storage = storage_receipt(args.output_root)
+    configured_score_pool = validate_score_pool_settings(
+        getattr(config.train.align, "score_pool_training", None).to_dict()
+        if getattr(config.train.align, "score_pool_training", None) is not None
+        else DEFAULT_SCORE_POOL_SETTINGS
+    )
+    score_pool_requested = bool(getattr(args, "score_pool_training", False)
+                                or getattr(args, "score_pool_training_input", None) is not None)
+    if getattr(args, "score_pool_training_input", None) is not None and not getattr(args, "score_pool_training", False):
+        raise ValueError("--score-pool-training-input requires the explicit --score-pool-training opt-in")
+    if configured_score_pool["enabled"] and not score_pool_requested:
+        raise ValueError("Score-pool configuration is enabled but the runner lacks explicit --score-pool-training opt-in")
+    if score_pool_requested and not getattr(args, "optimize_alignment", False):
+        raise ValueError("Score-pool training requires the optimization alignment branch")
     if (getattr(args, 'candidate_partition_correction', False)
             or hasattr(config.train.align.candidate_supervision, 'partition_correction')):
         if (not getattr(args, 'optimize_alignment', False) or not getattr(args, 'checkpoint_model_config', False)
@@ -241,6 +267,17 @@ def preflight(args):
             raise ValueError("Alignment batching override requires the optimization branch")
         runtime_config["train"]["align"]["batching"] = batching
     align_settings = runtime_config["train"]["align"]
+    score_pool_settings = validate_score_pool_settings(align_settings.get("score_pool_training", DEFAULT_SCORE_POOL_SETTINGS))
+    if score_pool_requested:
+        score_pool_settings["enabled"] = True
+        # A22 inherits the registered natural candidate budget but pins the
+        # already-audited A12 CE weight in its own explicit preset.  Legacy
+        # candidate supervision remains at its configured default when this
+        # opt-in is absent.
+        align_settings["candidate_supervision"]["loss_weight"] = score_pool_settings["candidate_loss_weight"]
+    elif score_pool_settings["enabled"]:
+        raise ValueError("Score-pool configuration is enabled but explicit runner opt-in is missing")
+    align_settings["score_pool_training"] = score_pool_settings
     if pretraining_input is not None:
         align_settings['spectrum_initialization'] = 'clean_pretraining_v1'
     if align_settings["batching"] not in {"random", "mass_blocks"}:
@@ -331,23 +368,61 @@ def preflight(args):
                        for name, digest in graph_files.items()})
     candidate_settings = align_settings["candidate_supervision"]
     candidate_path = getattr(args, "alignment_training_candidates", None)
+    candidate_index = None
+    candidate_receipt = None
     if getattr(args, 'candidate_partition_correction', False):
         if not getattr(args, 'optimize_alignment', False) or candidate_path is None:
             raise ValueError('Candidate partition correction requires explicit optimization candidate inputs')
         candidate_settings['enabled'] = True
         candidate_settings['partition_correction'] = config.training_candidate_partition.type
     validate_candidate_settings(candidate_settings)
+    if score_pool_requested:
+        if candidate_path is None:
+            raise ValueError("Score-pool training requires --alignment-training-candidates")
+        if "sampling" in candidate_settings or "partition_correction" in candidate_settings:
+            raise ValueError("Score-pool training cannot combine structural or partition candidate sampling")
+        if (candidate_settings["negative_count"] != score_pool_settings["negative_count"]
+                or candidate_settings["loss_weight"] != score_pool_settings["candidate_loss_weight"]):
+            raise ValueError("A22 candidate budget/loss weight differs from the pinned score-pool preset")
+        if pretraining_input is not None or getattr(args, "molecule_input", "gine") != "gine":
+            raise ValueError("A22 score-pool training is pinned to fresh random-init original GINE alignment")
     if candidate_path is None and candidate_settings["enabled"]:
         raise ValueError("Enabled candidate supervision requires --alignment-training-candidates")
     if candidate_path is not None:
         if not getattr(args, "optimize_alignment", False) or getattr(args, "prepared_data", None) is None:
             raise ValueError("Candidate supervision requires optimization and a fully prepared dataset")
         candidate_settings["enabled"] = True
-        _, receipt = build_candidate_training_input(candidate_path, args.prepared_data, candidate_settings,
-                                                   config.fulltrain.expected_counts.to_dict(),
-                                                   config.fulltrain.exclude_val_query_indices)
-        extra["candidate_training_input"] = receipt
-        inputs.update(candidate_source_inputs(receipt))
+        candidate_index, candidate_receipt = build_candidate_training_input(
+            candidate_path, args.prepared_data, candidate_settings,
+            config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices)
+        extra["candidate_training_input"] = candidate_receipt
+        inputs.update(candidate_source_inputs(candidate_receipt))
+    if score_pool_requested:
+        score_input_path = getattr(args, "score_pool_training_input", None)
+        score_graph_path = getattr(args, "score_pool_graph_cache", None)
+        if score_input_path is None and score_graph_path is None:
+            raise ValueError("Score-pool training requires --score-pool-graph-cache or a complete --score-pool-training-input")
+        if score_input_path is not None:
+            score_input_path = Path(score_input_path).expanduser().resolve()
+            score_inputs, score_fingerprint = read_score_pool_alignment_input(
+                score_input_path, candidate_index, candidate_receipt, data_path=args.prepared_data,
+                candidate_settings=candidate_settings, settings=score_pool_settings,
+                tokenizer_config=config.data.tokenizer.to_dict())
+            score_receipt = dict(score_inputs.receipt)
+            inputs["score_pool_training_input"] = score_fingerprint
+        else:
+            score_graph_path = Path(score_graph_path).expanduser().resolve()
+            score_receipt = build_score_pool_alignment_input(
+                candidate_index, candidate_receipt, data_path=args.prepared_data,
+                graph_cache_path=score_graph_path, settings=score_pool_settings,
+                tokenizer_config=config.data.tokenizer.to_dict())
+        extra["score_pool_training_input"] = score_receipt
+        extra["score_pool_training"] = {
+            "settings": score_pool_settings,
+            "input_provenance": score_receipt,
+            "input_fingerprint": inputs.get("score_pool_training_input"),
+        }
+        inputs.update(score_pool_source_inputs(score_receipt))
     if metadata_path is not None:
         _, receipts = load_spectrum_metadata(args.prepared_data, metadata_path,
             counts=config.fulltrain.expected_counts.to_dict(), exclusions=config.fulltrain.exclude_val_query_indices,
@@ -436,6 +511,16 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
                       if candidate_input is not None else None)
     if selection.get("candidate_training_input") != expected_input:
         raise ValueError("Alignment used a different candidate training input")
+    score_pool_settings = alignment_settings.get("score_pool_training")
+    score_pool_enabled = isinstance(score_pool_settings, dict) and score_pool_settings.get("enabled")
+    manifest = status = None
+    if score_pool_enabled:
+        manifest = json.loads((args.output_root / "inputs_and_commands.json").read_text())
+        status = json.loads((args.output_root / "status.json").read_text())
+    score_pool_report = None
+    score_pool_input = args.output_root / "score_pool_training_input.json"
+    if score_pool_enabled and not score_pool_input.is_file():
+        raise ValueError("Score-pool training completion evidence is missing")
     metadata = metadata_receipts = None
     metadata_hashes = {}
     if adduct_model_settings(selection['model_config']) is not None or selection.get('spectrum_metadata') is not None:
@@ -451,7 +536,20 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
         fingerprint_cache=selection.get('training_fingerprint_cache'),
         graph_fingerprint=selection['model_config'].get('type', 'gine') == 'gine_fingerprint',
         **({} if metadata is None else {'spectrum_metadata': metadata['train']}),
+        **({
+            "score_pool_settings": score_pool_settings,
+            "score_pool_input_path": score_pool_input,
+            "selection": selection,
+            "manifest": manifest,
+            "status": status,
+            "runtime_config_path": args.output_root / "runtime_params.yaml",
+            "runtime_config_sha256": None if status is None else status.get("runtime_config_sha256"),
+            "tokenizer_config": config.data.tokenizer.to_dict(),
+        } if score_pool_enabled else {}),
     )
+    if score_pool_enabled:
+        score_pool_report = candidate_report
+        candidate_report = score_pool_report["candidate_training"]
     candidate_hashes.update(metadata_hashes)
     target_cache = auxiliary_weight = None
     if (auxiliary_model_settings(selection['model_config']) is not None or selection.get('spectrum_targets') is not None
@@ -467,6 +565,7 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
     return {"checkpoint_sha256": selection["checkpoint_sha256"], "epochs": len(audit["epochs"]),
             "expected_epoch_counts": expected, "graph_policy": selection["graph_policy"],
             "candidate_training": candidate_report, "candidate_artifact_sha256": candidate_hashes,
+            **({"score_pool_training": score_pool_report} if score_pool_report is not None else {}),
             **({} if metadata_receipts is None else {'spectrum_metadata': metadata_receipts}),
             **({} if initialization is None else {'spectrum_initialization': initialization}),
             **({} if auxiliary_report is None else {'spectrum_auxiliary': auxiliary_report})}
@@ -474,7 +573,8 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
 
 def execute(args, manifest):
     for name in ("status.json", "data", "alignment42_topk256", "rerank_topk256", "logs", "validation", "baseline_validation",
-                 "candidate_training_input.json", "spectrum_pretraining"):
+                 "candidate_training_input.json", "score_pool_training_input.json", "score_pool_refresh",
+                 "spectrum_pretraining"):
         if (args.output_root / name).exists():
             raise FileExistsError(f"Refusing existing v1.5 run artifact: {name}")
     runtime_path = args.output_root / "runtime_params.yaml"
@@ -501,6 +601,10 @@ def execute(args, manifest):
         candidate_path = args.output_root / "candidate_training_input.json"
         write_json(candidate_path, manifest["candidate_training_input"])
         status["candidate_training_input_sha256"] = sha256_file(candidate_path)
+    if "score_pool_training_input" in manifest:
+        score_pool_path = args.output_root / "score_pool_training_input.json"
+        write_json(score_pool_path, manifest["score_pool_training_input"])
+        status["score_pool_training_input_sha256"] = sha256_file(score_pool_path)
     if pool is not None:
         status["gpu_pool"] = manifest["gpu_pool"]
 
@@ -510,6 +614,9 @@ def execute(args, manifest):
         if "candidate_training_input_sha256" in status:
             if sha256_file(args.output_root / "candidate_training_input.json") != status["candidate_training_input_sha256"]:
                 raise ValueError("Pinned candidate training input changed during queue wait")
+        if "score_pool_training_input_sha256" in status:
+            if sha256_file(args.output_root / "score_pool_training_input.json") != status["score_pool_training_input_sha256"]:
+                raise ValueError("Pinned score-pool training input changed during queue wait")
         for item in status["stages"]:
             if item["name"] in ("prepare_validation", "import_validation") and item["state"] == "complete":
                 if sha256_file(args.output_root / "validation" / "mass_val_topk256.pt") != item["audit"]["sha256"]:
@@ -678,6 +785,12 @@ def main(argv=None):
                         help="Opt in to natural candidate supervision using fully audited training metadata")
     parser.add_argument('--candidate-partition-correction', action='store_true',
                         help='Opt in to the registered uniform-identity candidate partition correction')
+    parser.add_argument('--score-pool-training', action='store_true',
+                        help='Explicitly opt in to A22 model-score-pool natural candidate training')
+    parser.add_argument('--score-pool-training-input', type=Path,
+                        help='Reuse a complete A22 score-pool input receipt after independent CPU preparation')
+    parser.add_argument('--score-pool-graph-cache', type=Path,
+                        help='Audited complete train graph cache used by the A22 refresh scorer')
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--write-preflight", action="store_true")
     args = parser.parse_args(argv)
@@ -692,7 +805,8 @@ def main(argv=None):
         parser.error('Baseline fingerprints require independent model loading')
     for key in ('fingerprint_training_index', 'training_fingerprint_cache', 'validation_fingerprint_cache',
                 'baseline_fingerprint_cache', 'spectrum_metadata_cache', 'baseline_spectrum_metadata_cache', 'spectrum_target_cache',
-                'spectrum_pretraining_input', 'prepared_spectrum_pretraining'):
+                'spectrum_pretraining_input', 'prepared_spectrum_pretraining', 'score_pool_training_input',
+                'score_pool_graph_cache'):
         if getattr(args, key) is not None:
             setattr(args, key, getattr(args, key).expanduser().resolve())
     try:
@@ -717,6 +831,16 @@ def main(argv=None):
         args.alignment_training_candidates = args.alignment_training_candidates.expanduser().resolve()
         if not args.optimize_alignment or args.prepared_data is None:
             parser.error("--alignment-training-candidates requires --optimize-alignment and --prepared-data")
+    if args.score_pool_training_input is not None and not args.optimize_alignment:
+        parser.error("--score-pool-training-input requires --optimize-alignment")
+    if args.score_pool_training_input is not None and not args.score_pool_training:
+        parser.error("--score-pool-training-input requires explicit --score-pool-training")
+    if args.score_pool_graph_cache is not None and not args.optimize_alignment:
+        parser.error("--score-pool-graph-cache requires --optimize-alignment")
+    if args.score_pool_graph_cache is not None and not (args.score_pool_training or args.score_pool_training_input):
+        parser.error("--score-pool-graph-cache requires explicit score-pool opt-in")
+    if args.score_pool_training and args.score_pool_training_input is None and args.score_pool_graph_cache is None:
+        parser.error("--score-pool-training requires --score-pool-graph-cache or --score-pool-training-input")
     if args.optimize_alignment != (args.baseline_checkpoint is not None):
         parser.error("--optimize-alignment and --baseline-checkpoint must be provided together")
     if args.alignment_batching is not None and not args.optimize_alignment:

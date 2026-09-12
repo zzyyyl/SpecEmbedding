@@ -264,13 +264,29 @@ def audit_optimization_run(run):
     else:
         require("candidate_training_input" not in manifest and "candidate_training_input_sha256" not in status,
                 "Missing candidate input from a pinned run")
+    score_pool_settings = settings.get("score_pool_training")
+    score_pool_enabled = isinstance(score_pool_settings, dict) and score_pool_settings.get("enabled")
+    score_pool_report = None
     candidate_report, candidate_hashes = audit_candidate_training(
         directory, stage, candidate_input, settings.get("candidate_supervision"), selection["seed"],
         settings["batch_size"], run / "data" / "MassSpecGym", counts, exclusions,
         fingerprint_cache=selection.get('training_fingerprint_cache'),
         graph_fingerprint=selection['model_config'].get('type', 'gine') == 'gine_fingerprint',
         **({} if metadata is None else {'spectrum_metadata': metadata['train']}),
+        **({
+            "score_pool_settings": score_pool_settings,
+            "score_pool_input_path": run / "score_pool_training_input.json",
+            "selection": selection,
+            "manifest": manifest,
+            "status": status,
+            "runtime_config_path": runtime_path,
+            "runtime_config_sha256": status["runtime_config_sha256"],
+            "tokenizer_config": runtime["data"]["tokenizer"],
+        } if score_pool_enabled else {}),
     )
+    if score_pool_enabled:
+        score_pool_report = candidate_report
+        candidate_report = score_pool_report["candidate_training"]
     hashes.update(candidate_hashes)
     target_cache, auxiliary_weight, target_hashes = audit_model_spectrum_targets(
         manifest, selection, run / 'data/MassSpecGym')
@@ -386,6 +402,8 @@ def audit_optimization_run(run):
     resource_report, resource_hashes = audit_resource_profiles(directory, stage, expected, selection["device"])
     report["resource_measurements"] = resource_report
     report["candidate_training"] = candidate_report
+    if score_pool_report is not None:
+        report["score_pool_training"] = score_pool_report
     if fingerprint_report is not None:
         report['fingerprint_inputs'] = fingerprint_report
     if metadata_receipts is not None:

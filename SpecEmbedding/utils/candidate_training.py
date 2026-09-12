@@ -115,8 +115,29 @@ def read_candidate_training_input(path, data_path, settings, expected_counts, ex
 
 
 def audit_candidate_training(directory, stage, input_path, settings, seed, batch_size, data_path, counts, exclusions,
-                             *, fingerprint_cache=None, graph_fingerprint=False, spectrum_metadata=None):
+                             *, fingerprint_cache=None, graph_fingerprint=False, spectrum_metadata=None,
+                             score_pool_settings=None, score_pool_input_path=None, selection=None,
+                             manifest=None, status=None, runtime_config_path=None,
+                             runtime_config_sha256=None, tokenizer_config=None):
     """Replay every observed query's negative sample; never run a model or use test labels."""
+    if isinstance(score_pool_settings, dict) and score_pool_settings.get("enabled"):
+        if input_path is None or score_pool_input_path is None:
+            raise ValueError("Opt-in score-pool audit requires both candidate and score-pool receipts")
+        from SpecEmbedding.utils.score_pool_audit import audit_score_pool_training
+        return audit_score_pool_training(
+            directory, stage, input_path, settings, seed, batch_size, data_path, counts, exclusions,
+            score_pool_input_path=score_pool_input_path,
+            score_pool_settings=score_pool_settings,
+            selection=selection,
+            manifest=manifest,
+            status=status,
+            runtime_config_path=runtime_config_path,
+            runtime_config_sha256=runtime_config_sha256,
+            fingerprint_cache=fingerprint_cache,
+            graph_fingerprint=graph_fingerprint,
+            spectrum_metadata=spectrum_metadata,
+            tokenizer_config=tokenizer_config,
+        )
     record = stage.get("candidate_training")
     if settings is not None:
         validate_candidate_settings(settings)

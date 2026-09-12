@@ -145,6 +145,21 @@ train:
       loss_weight: 1.0
       pool_cache_size: 128
       graph_cache_size: 10000 # bounded CPU cache of unaugmented candidate graphs
+    # Inactive A22 preset.  The runner must explicitly enable this independent
+    # input binding; legacy candidate_supervision remains unchanged.
+    score_pool_training:
+      enabled: false
+      warmup_end: 5
+      refresh_period: 5
+      negative_count: 16
+      candidate_loss_weight: 2.0
+      top_pool_size: 32
+      hard_count: 8
+      score_scale: model_logit_scale
+      spec_batch_size: 128
+      mol_batch_size: 1024
+      num_workers: 4
+      require_forward_receipt: true
 
 clean_spectrum_pretraining: # inactive A20 preset; formal training and audited initialization are not connected yet
   seed: 42
