@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-**已接续正式入口，等待GPU1准入，正式预训练未启动；暂无最终结果。** 正式预训练入口、可追溯权重加载、下游衔接与
+**正式谱图预训练中，暂无最终结果。** 正式预训练入口、可追溯权重加载、下游衔接与
 完成审计已接通并通过CPU实现检查；新入口全量输入核验与D29的原始token指纹一致。
 固定源码下的整条运行预检已完成，原队列在A18正常结束后单次移交；RUN的状态和日志
-确认数据与验证索引导入完成，预训练阶段等待GPU。全部输入指纹及固定配置已回读核验，
-没有正式预训练权重或模型成绩。
+确认数据与验证索引导入完成，实际预训练进程已通过GPU1准入。设备映射、私有配置、
+固定源码与全量输入绑定已核验；固定第50轮权重审计及下游最终选优尚未完成。
 
 ## Parent、唯一假设与优先级
 
@@ -102,7 +102,7 @@ weight_decay1e-4、100轮上限/T_max100、patience5、原图/谱图增强及梯
 
 预训练多一次完整50轮优化、每batch保留两份谱图激活，不能根据没有分子图断言更省显存。
 预训练初始空闲显存门槛12,000 MiB，仅为待测准入值；下游保持A12阶段的10,000 MiB。
-本轮尚无真实GPU峰值或耗时。
+实际耗时与显存由预训练和下游各自resources记录，完成后集中汇总。
 利用率仅记录，30秒轮询、连续120秒及最终复查；每卡最多一个项目GPU阶段，显式cuda:N。
 资源接续固定物理GPU1，绑定A18原runner/trainer身份；A18只提供资源释放条件，parent仍是A12。
 不与A19争抢GPU0；每阶段按UUID映射到显式cuda:0，并按其预登记门槛重新等待。
@@ -132,11 +132,11 @@ OOM或失败保留原工件，排查后显式处理，不自动减样本、回�
 | 实际固定源码 | `/data1/${USER}/repos/SpecEmbedding-opt-a20-20260912/`，commit `0e41bbd` |
 | 实际接续队列 | `audits/optimization_a20_slot_queue_20260912/`，`manifest.json`、`launch.json`、`claim.json`、`runner_exec.json`与`verification.json`已生成 |
 | 实际运行根RUN | `experiments/massspecgym_v15_opt_a20_20260912_topk256/`，`inputs_and_commands.json`、`runtime_params.yaml`、`status.json`与`runner.log`已生成 |
-| 预训练权重与来源 | 计划`RUN/spectrum_pretraining/`，尚未生成；完成回执与每轮计数一并绑定 |
+| 预训练权重与来源 | 实际`RUN/spectrum_pretraining/`已生成；固定最终权重与完成来源审计尚待 |
 | alignment选优 | 计划`RUN/alignment42_topk256/alignment_selection.json` |
 | 本轮重新编码parent | 计划`RUN/baseline_validation/metrics.json` |
-| 原始训练日志 | 计划`RUN/spectrum_pretraining/train.log`、`RUN/alignment42_topk256/align_train.log` |
-| 完整统计与资源 | 计划两个训练阶段各自的`resources/`，下游`validation_retrieval/`及`candidate_training/` |
+| 原始训练日志 | 实际`RUN/spectrum_pretraining/train.log`；下游`RUN/alignment42_topk256/align_train.log`尚待 |
+| 完整统计与资源 | 实际预训练`resources/`已生成；下游`resources/`、`validation_retrieval/`及`candidate_training/`尚待 |
 | 完成审计、最终决定 | 尚未生成，部署与完成后回填实际路径 |
 
 配对回执、原始映射、来源快照及独立复核由[D29](analysis/massspecgym_optimization.md#d29全训练谱的预训练配对可行性)
