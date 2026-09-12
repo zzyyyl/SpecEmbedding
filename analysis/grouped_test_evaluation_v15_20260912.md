@@ -183,6 +183,9 @@ float32分数、预测mask、二维正例mask和逐query失败原因，CPU审计
 实际CE/仪器及加合物条件根据模型配置和固定清单独立复核。中途失败保留已产生的分数与
 全部query，返回非零；来源变化的工件隔离，CPU能复算不代表具备正式结果资格。
 没有CPU回退、缩小batch自动重试或既有输出覆盖。
+正式预测的独立源码已准备在`/data1/zyl/repos/SpecEmbedding-grouped-predict-20260912/`，
+detached HEAD为`a6ada3dffb815feedc393fc90d5f74bdbef64511`，准备后工作树干净。
+这里只准备固定源码，尚未派发预测或创建新的GPU等待器。
 
 七个相关测试模块共123项通过，覆盖并列与完整分母、第二个谱图batch失败后保留此前
 结果、条件重放、来源隔离及CUDA计时API；Ruff、compileall与`git diff --check`通过。
