@@ -423,6 +423,18 @@ guard阻挡原因与真实GPU利用率/显存分别记录，不伪造遥测。�
 同时报告Top-1与Top-20的新增/丢失命中，检验前列收益是否伴随深层退化；非法排名、
 顺序或输入绑定变化时不生成完成结论。原始文件及CPU计算工件集中引用，不新增逐epoch表。
 
+可复用入口为[`diagnose_score_pool_training.py`](../diagnose_score_pool_training.py)，公共实现为
+`SpecEmbedding/utils/score_pool_diagnostics.py`（提交`da8ae0f`）。正式执行须读取完整
+`complete_validation_audit`及其绑定的同一选中checkpoint、输入、刷新池和验证快照；
+独立审计仍从A22原固定源码执行，诊断脚本仅消费完成工件。输出为全query的partition与
+rank-migration NPZ及JSON汇总，CPU synthetic模式与无有效rank明确不具备正式结论资格。
+实现验收集中于`audits/score_pool_diagnostics_acceptance_20260913/receipt.json`：10项CPU
+测试含真实小型7轮训练/刷新/内部重放审计、非平凡采样的独立组合枚举，以及合成外层审计
+的CLI绑定；没有将合成外层夹具称为真实完整optimization审计。另以已完成A20的同run
+parent/selected全部19,423条验证快照检查读取兼容性，五项指标与既有审计一致；回执为
+`audits/score_pool_diagnostics_validation_compatibility_20260913/receipt.json`。这些仅为实现
+验收，未生成A22结果，也未读取test分数或改变预登记的诊断/晋升规则。
+
 ### A14完成结果与机制判断
 
 首项已完成30轮、完整独立审计与最终决定，选中epoch25；同一checkpoint五项指标、

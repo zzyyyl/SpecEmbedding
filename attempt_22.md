@@ -129,3 +129,5 @@ fork训练/spawn刷新四worker跨轮重放、CPU回归及静态检查；既有�
 session `a22`。准确命令、源码/环境与原进程身份集中于准备目录的`formal_launch.py`、
 `formal_tmux_dispatch.json`、`formal_launch.json`及`formal_launch_verification.json`；
 退出后由`formal_exit.json`记录返回状态，仍须独立完成审计和晋升决定。
+预登记机制诊断的CPU入口已实现并验收（`da8ae0f`），实现证据集中于
+[固定诊断读法](analysis/optimization_batch_20260912.md#a22机制诊断的固定读法)；尚未执行本轮正式诊断。
