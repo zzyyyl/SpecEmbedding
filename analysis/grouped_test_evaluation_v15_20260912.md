@@ -72,6 +72,22 @@ Mass称为质量候选检索，Formula明确称formula-conditioned retrieval。�
 “CE仍不可用”是该次GLACIER执行条件；其entropy距离、输入规范化及并列视图也不同。
 本项目使用双塔嵌入相似度，不能把补测分组表与其数字直接排列为同协议模型排名。
 
+用户补充的本地参考仓库`/data1/zyl/repos/ms-pred`已只读查看，版本为
+`c0cb5bc0c81ca13c8390754bf23ae8c205f6e584`，查看时工作树干净、无CodeGraph索引。
+以下是实现参考，不是本项目新结果，也不运行该仓库的复现队列：
+
+| 参考位置 | 可复用的做法 | 本项目保留的差异 |
+|---|---|---|
+| `scripts/glacier_prepare_msg.py:61` | 原始CE、实际CE及来源分开记录；只共享全部模型条件相同的输入 | 当前模型未使用CE/仪器时记为空及`unused_by_model`；不继承作者CE填补或仪器回退 |
+| `scripts/glacier_evaluate.py:124` | 保留源候选位置、二维目标、预测可用mask及逐候选分数 | 图资格沿用本项目既有审计；无效原候选仍列出未知身份和排除情况 |
+| `scripts/glacier_evaluate.py:137` | 区分空谱、目标缺失、目标预测缺失与部分候选预测 | 该脚本允许部分候选预测时继续排名；本项目已登记完整候选预测才形成主排名，失败仍计完整分母 |
+| `scripts/glacier_evaluate.py:153` | 将并列与二维去重敏感性分开 | 其主hits用`torch.topk`，另有稳定/保守排名；本项目保留现有CPU降序`argsort`及原候选重数，不能将二者视为同一并列口径 |
+| `scripts/glacier_evaluate.py:177` | 为未进入评价循环的官方query补失败记录，核对完整人数 | 本项目从固定官方清单逐条输出，失败记录也保留全部原始条件；simulation真/假及CE×adduct组均按完整组分母报告 |
+
+该脚本的`simulation_evaluable`/`known_ce_evaluable`属于可评价样本附加视图，不能替代
+本项目已固定的完整条件组；其独立二项抽样区间也不作为同query模型差异的配对区间。
+详细实现以对应源文件为准，本项目继续复用自己的完整清单和统一evaluator。
+
 本项目输出统一位于`/data1/zyl/SpecEmbedding/`下新版本评价目录。实际清单、脚本、
 完整/分组指标表、逐query记录、独立审计及运行成本在生成后回填；目前不预填成绩。
 
