@@ -21,6 +21,13 @@ def main():
     compare.add_argument('--baseline', required=True)
     compare.add_argument('--candidate', required=True)
     compare.add_argument('--output', required=True)
+    inputs = commands.add_parser('prepare-inputs')
+    inputs.add_argument('--data-path', required=True)
+    inputs.add_argument('--manifest', required=True)
+    inputs.add_argument('--candidate-type', choices=('mass', 'formula'), required=True)
+    inputs.add_argument('--config', required=True, help='Pinned params.yaml supplying data.tokenizer')
+    inputs.add_argument('--workers', required=True, type=int)
+    inputs.add_argument('--output', required=True)
     args = parser.parse_args()
     if args.command == 'prepare-manifest':
         result = prepare_manifest(args.source_tsv, args.output)
@@ -28,8 +35,17 @@ def main():
         result = str(summarize_files(args.manifest, {
             'mass': args.mass_predictions, 'formula': args.formula_predictions,
         }, args.output))
-    else:
+    elif args.command == 'compare':
         result = compare_reports(args.baseline, args.candidate, args.output)
+    else:
+        from pathlib import Path
+
+        import yaml
+
+        from SpecEmbedding.utils.grouped_retrieval_inputs import prepare_test_inputs
+        settings = yaml.safe_load(Path(args.config).read_text())
+        result = prepare_test_inputs(args.data_path, args.manifest, args.candidate_type,
+                                     settings['data']['tokenizer'], args.output, workers=args.workers)
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 

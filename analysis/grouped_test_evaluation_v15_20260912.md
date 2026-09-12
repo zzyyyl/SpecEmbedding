@@ -88,6 +88,8 @@ Mass称为质量候选检索，Formula明确称formula-conditioned retrieval。�
 
 ```bash
 python grouped_retrieval_evaluation.py prepare-manifest --source-tsv RAW_TSV --output NEW_METADATA_DIR
+python grouped_retrieval_evaluation.py prepare-inputs --data-path V15_DATA --manifest QUERY_MANIFEST --candidate-type mass --config PINNED_PARAMS --workers 4 --output NEW_MASS_INPUT_DIR
+python grouped_retrieval_evaluation.py prepare-inputs --data-path V15_DATA --manifest QUERY_MANIFEST --candidate-type formula --config PINNED_PARAMS --workers 4 --output NEW_FORMULA_INPUT_DIR
 python grouped_retrieval_evaluation.py summarize --manifest QUERY_MANIFEST --mass-predictions MASS_JSONL --formula-predictions FORMULA_JSONL --output NEW_REPORT_DIR
 python grouped_retrieval_evaluation.py compare --baseline BASELINE_REPORT_DIR --candidate CANDIDATE_REPORT_DIR --output NEW_COMPARISON_DIR
 ```
@@ -98,6 +100,14 @@ query、候选顺序指纹、二维positive mask、图排除范围与evaluator�
 `paired_changes.json`。不能直接把旧缓存局部排名或GLACIER记录冒充该格式的兼容预测。
 实际CE/仪器值与来源必填；模型不使用时明确`unused_by_model`，原字段保持不变。
 
-39项合成检查覆盖完整分母、缺失CE/填补区别、互斥分组、重复/遗漏、无目标与执行失败
-的区别、公平配对及工件篡改拒绝；Ruff通过。预测生成、历史模型库存、独立模型测试审计
-及最终收益/退化分析尚未完成。
+输入准备逐条绑定处理后谱图的官方ID、fold、simulation、加合物、原始CE和仪器；保留
+完整test，不套用val排除。新索引保存源候选位置、二维正例及图排除后的覆盖，分别绑定
+候选池和positive mask指纹。构造代码、依赖版本、tokenizer或源数据变化时拒绝复用缓存。
+实际命令通过`run_with_storage.py`及独立外部runtime执行，路径均使用绝对路径。
+
+70项合成及既有验证器检查通过，覆盖完整分母、缺失CE/填补区别、互斥分组、重复/遗漏、
+源候选别名、多正例、图排除、无目标与执行失败的区别、公平配对及工件篡改拒绝。
+回执位于外部项目根`audits/grouped_input_checks_20260912_r2/`的`junit.xml`、`pytest.log`
+和`exit.json`。首个主机测试调用因相对路径不适应外部工作目录而未执行测试，原回执保留；
+修正绝对路径后全部通过。预测生成、历史模型完整库存、独立模型测试审计及最终
+收益/退化分析尚未完成。
