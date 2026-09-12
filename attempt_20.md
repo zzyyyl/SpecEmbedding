@@ -2,7 +2,7 @@
 
 ## 状态与决定
 
-状态：**固定50轮谱图预训练及来源审计完成，下游因显存竞争中断，恢复准备中；暂无最终结果**。
+状态：**固定50轮谱图预训练及来源审计完成；恢复流程已只读导入审计权重，等待下游GPU；暂无最终结果**。
 预训练按预登记取最后一轮，不以验证集选轮次；下游alignment、最终检索选优与完成审计尚待。
 当前没有可报告的最终Top-k/MRR，预训练完成不等于检索改善或晋升。
 
@@ -116,25 +116,28 @@ Top-k改善超过0.2个百分点，所有Top-k不退步超过0.2个百分点且M
 
 ## 统计文件与日志
 
-运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a20_20260912_topk256/`。
-以下相对路径以该根为基准。
+当前恢复运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a20_r2_20260912_topk256/`。
+原运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a20_20260912_topk256/`，
+继续保存已完成预训练与首次OOM工件。以下相对路径默认以当前恢复根为基准。
 
 | 内容 | 路径与状态 |
 | --- | --- |
 | 配置、输入、命令及阶段 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log`，已生成 |
-| 预训练权重及来源审计 | `spectrum_pretraining/model.pth`、`training_complete.json`、`audit.json`（同目录），已完成 |
-| 预训练配对、原始日志及资源 | `spectrum_pretraining/pairing/`、`train.log`、`resources/`（同目录） |
+| 预训练权重及来源审计 | 原运行根的`spectrum_pretraining/model.pth`、`training_complete.json`、`audit.json`（同目录），已完成并只读复用 |
+| 预训练配对、原始日志及资源 | 原运行根的`spectrum_pretraining/pairing/`、`train.log`、`resources/`（同目录） |
 | alignment选优及权重 | `alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`（同目录），待生成 |
-| 本轮重新编码的parent | `baseline_validation/metrics.json`，已完成；恢复后沿用或重新编码的绑定须明确记录 |
-| 原始alignment训练日志 | `alignment42_topk256/align_train.log`、`logs/alignment42.log`，保留首次中断现场 |
+| 本轮重新编码的parent | `baseline_validation/metrics.json`，等待本恢复流程重新编码；不继承旧run指标 |
+| 原始alignment训练日志 | `alignment42_topk256/align_train.log`、`logs/alignment42.log`，待生成；首次中断日志保留于原运行根同名路径 |
 | 下游完整统计与资源 | `alignment42_topk256/resources/`、`validation_retrieval/`、`candidate_training/`（同目录），待生成 |
 | 模型完成审计及最终决定 | 尚未生成，完成后回填实际路径 |
 
-外部项目根为`/data1/zyl/SpecEmbedding/`；固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a20-20260912/`，
-commit `0e41bbd`，私有缓存为`runtime/a20_20260912/`。配对诊断集中于[D29](analysis/massspecgym_optimization.md#d29全训练谱的预训练配对可行性)。
+外部项目根为`/data1/zyl/SpecEmbedding/`；当前固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a20-r2-20260912/`，
+commit `1cfde55`，私有缓存为`runtime/a20_r2_20260912/`；原固定源码`SpecEmbedding-opt-a20-20260912`
+的`0e41bbd`及`runtime/a20_20260912/`保持。配对诊断集中于[D29](analysis/massspecgym_optimization.md#d29全训练谱的预训练配对可行性)。
 输入检查、实现检查及全量预检分别见`audits/pretraining_entry_20260912/`、
 `audits/clean_pretraining_checks_20260912/receipt.json`、`audits/optimization_a20_a12_20260912_r2/`。
-唯一队列及真实绑定见`audits/optimization_a20_slot_queue_20260912/`；既有等待流程继续复用。
+原队列及真实绑定见`audits/optimization_a20_slot_queue_20260912/`，已退出，锁和回执保留；
+恢复派发与只读等待绑定见下述恢复目录，不再派发旧队列。
 
 实现检查曾因临时路径过长影响Unix socket；缩短外部runtime路径后通过。初次预检的
 JSON末尾换行差异在独立准备脚本修正，原目录及失败日志保留；没有更改模型、采样、
@@ -150,6 +153,10 @@ JSON末尾换行差异在独立准备脚本修正，原目录及失败日志保�
 `--spectrum-pretraining-input`。五个阶段为数据导入、验证索引导入、只读预训练导入、
 fresh parent评价、完整alignment；导入阶段不记作本轮GPU预训练，完成审计仍重读原始
 来源及计数回执。恢复源码、配置、GPU映射与失败边界集中于
-`/data1/zyl/SpecEmbedding/audits/optimization_a20_recovery_20260912/`，尚待完成预检与派发。
-恢复拟使用独立`massspecgym_v15_opt_a20_r2_20260912_topk256`运行根与`runtime/a20_r2_20260912`，
-原运行根继续保存预训练来源和首次失败；这是基础设施恢复，不新增模型尝试。
+`/data1/zyl/SpecEmbedding/audits/optimization_a20_recovery_20260912/`：`receipt.json`保存完整
+CPU恢复预检，`failure_binding.json`绑定原失败现场，`dispatch_claim.json`和`dispatch_result.json`
+记录单次派发，`verification.json`核验实际进程、独立环境及已完成的只读导入。
+完整runtime配置与原run逐字段一致；相关实现、来源与进程间通信检查通过。
+预检后处理曾把存储包装器与入口输出的两份JSON当成一份，保留原stdout并在
+`preparation_note.json`记录解析修正；预检命令本身成功，没有重复预训练或GPU派发。
+这是基础设施恢复，不新增模型尝试；仍无最终检索与晋升结论。
