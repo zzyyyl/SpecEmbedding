@@ -2,7 +2,7 @@
 
 ## 状态与决定
 
-状态：**本批首项，正式入口已启动，等待alignment GPU准入；暂无最终结果**。
+状态：**本批首项，正式alignment训练中；暂无最终结果**。
 全量输入导入、本轮fresh A12评价已完成，尚未完成模型训练、选优和审计。
 原A13后继链不部署；本项计入[受控批次](analysis/optimization_batch_20260912.md)最多两项训练的预算。
 
@@ -123,9 +123,9 @@ Top-k/MRR晋升标准决定是否保留。资源检查、图诊断及组件测�
 | --- | --- |
 | 配置、输入、命令及阶段 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log`，已生成 |
 | 本轮重新编码的parent指标 | `baseline_validation/metrics.json`，已生成 |
-| 选优与权重 | `alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`（同目录），待生成 |
-| 原始训练日志 | `alignment42_topk256/align_train.log`，待训练阶段生成 |
-| 完整统计与资源 | `alignment42_topk256/resources/`、`validation_retrieval/`、`candidate_training/`（同目录），待生成 |
+| 选优与权重 | `alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`（同目录），训练中持续更新，未完成最终选优 |
+| 原始训练日志 | `alignment42_topk256/align_train.log`，已生成 |
+| 完整统计与资源 | `alignment42_topk256/resources/`、`validation_retrieval/`、`candidate_training/`（同目录），训练中持续生成 |
 | 模型完成审计与最终决定 | 尚未生成，完成后回填实际路径 |
 
 固定源码：`/data1/zyl/repos/SpecEmbedding-opt-a14-r2-20260912/`，commit `b00a2aa`；
@@ -134,7 +134,7 @@ Top-k/MRR晋升标准决定是否保留。资源检查、图诊断及组件测�
 
 - A12条件全量预检及独立复核：`audits/optimization_a14_r2_a12_20260912/receipt.json`、`verification.json`（同目录）；模型初值/RNG与新分支配置已绑定。
 - 组件与正式路径检查：`audits/graph_context_restore_checks_20260912/receipt.json`；不替代模型收益。
-- 唯一接续队列与授权、固定来源、启动回执：`audits/optimization_a14_r2_slot_queue_20260912/`。
+- 唯一接续队列与授权、固定来源、启动回执：`audits/optimization_a14_r2_slot_queue_20260912/`；其中`verification.json`已核验实际训练来源、设备与首轮完整计数，不是完成审计。
 - 派发前机制与方案快照：同队列`attempt_14.md`、`optimization_batch_20260912.md`，来源commit `a3ccf1a`，由manifest绑定。
 
 D30诊断与敏感性集中于[结构关联报告](analysis/validation_locality_a12_20260912.md)。

@@ -2,7 +2,7 @@
 
 ## 状态与决定
 
-状态：**固定50轮谱图预训练及来源审计完成，原队列等待下游GPU准入；暂无最终结果**。
+状态：**固定50轮谱图预训练及来源审计完成，下游因显存竞争中断，恢复准备中；暂无最终结果**。
 预训练按预登记取最后一轮，不以验证集选轮次；下游alignment、最终检索选优与完成审计尚待。
 当前没有可报告的最终Top-k/MRR，预训练完成不等于检索改善或晋升。
 
@@ -125,8 +125,8 @@ Top-k改善超过0.2个百分点，所有Top-k不退步超过0.2个百分点且M
 | 预训练权重及来源审计 | `spectrum_pretraining/model.pth`、`training_complete.json`、`audit.json`（同目录），已完成 |
 | 预训练配对、原始日志及资源 | `spectrum_pretraining/pairing/`、`train.log`、`resources/`（同目录） |
 | alignment选优及权重 | `alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`（同目录），待生成 |
-| 本轮重新编码的parent | `baseline_validation/metrics.json`，待GPU评价完成 |
-| 原始alignment训练日志 | `alignment42_topk256/align_train.log`，待生成 |
+| 本轮重新编码的parent | `baseline_validation/metrics.json`，已完成；恢复后沿用或重新编码的绑定须明确记录 |
+| 原始alignment训练日志 | `alignment42_topk256/align_train.log`、`logs/alignment42.log`，保留首次中断现场 |
 | 下游完整统计与资源 | `alignment42_topk256/resources/`、`validation_retrieval/`、`candidate_training/`（同目录），待生成 |
 | 模型完成审计及最终决定 | 尚未生成，完成后回填实际路径 |
 
@@ -139,3 +139,9 @@ commit `0e41bbd`，私有缓存为`runtime/a20_20260912/`。配对诊断集中�
 实现检查曾因临时路径过长影响Unix socket；缩短外部runtime路径后通过。初次预检的
 JSON末尾换行差异在独立准备脚本修正，原目录及失败日志保留；没有更改模型、采样、
 训练参数或放宽指纹检查。修复回执与历史指纹见[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。
+
+下游首次运行已严格加载审计通过的预训练权重，随后在首轮完成前OOM退出；原错误日志
+记录同卡另一进程约占20.11 GiB，本项目约占3.50 GiB。只读进程身份核验表明前者属于
+其它用户的ContraNovo任务。没有选优checkpoint、完整epoch或检索结果，不能算失败模型结论。
+保留原队列、锁及全部预训练和失败工件；恢复须显式绑定已审计预训练、独立输出及源码，
+重新准入GPU，不重做50轮预训练，不改变batch、样本或模型协议，也不终止外部任务。
