@@ -157,8 +157,10 @@ Mass的8个无效源条目随重复测量形成31个query加权候选条目，�
 
 `model_inventory/inventory.json`已重新计算并比对17个历史selected checkpoint、selection、
 原完成审计和各自parent的指纹：A01–A10、A12、A13、A16–A19、A21。
-这些尝试均纳入补测准备，不以是否晋升过滤。A14/A20尚无已完成的selected模型；
-A11/A15延后。所有已入库模型的tokenizer均为max_len100。
+这些尝试均纳入补测准备，不以是否晋升过滤。A14随后已完成训练和独立审计，选中
+epoch25且未晋升，权重及决定见[A14卡](../attempt_14.md)；应纳入后续补测，现存17项
+库存文件尚未包含它，不能把库存写成已更新或已预测。A20尚无完成模型，A11/A15延后。
+所有已入库模型的tokenizer均为max_len100。
 另一个早期r4 parent保留了按当时验证loss选出的epoch15权重，需单独记录alignment阶段
 完整性；后续rerank阶段中断不能混同其alignment训练失败。库存核验不替代正式模型
 构造、GPU预测及独立测试审计。
