@@ -262,6 +262,13 @@ def read_planned_pretraining(plan, runtime_config):
     return state, receipt
 
 
+def prepared_pretraining_plan(plan, directory, runtime_config):
+    """Explicit audited-weight reuse; never treat a failed downstream run as complete."""
+    plan = {**plan, 'directory': str(Path(directory).resolve())}
+    _, receipt = read_planned_pretraining(plan, runtime_config)
+    return {**plan, 'prepared_bundle': receipt}
+
+
 def audit_optimization_pretraining(run, manifest, selection, status):
     plan = manifest.get('spectrum_pretraining')
     configured = manifest['runtime_config']['train']['align'].get('spectrum_initialization')
@@ -270,27 +277,39 @@ def audit_optimization_pretraining(run, manifest, selection, status):
         require(configured is None and receipt is None, 'Missing pretraining plan in optimization manifest')
         return None, {}
     run = Path(run).resolve()
-    require(configured == 'clean_pretraining_v1' and plan['directory'] == str(run / 'spectrum_pretraining')
+    prepared = plan.get('prepared_bundle')
+    require(configured == 'clean_pretraining_v1'
             and manifest['inputs'].get('spectrum_pretraining_inputs') == plan['input_file'],
             'Optimization pretraining plan/path was not pinned')
     names = [stage['name'] for stage in status['stages']]
-    require(names == ['import_v15', 'import_validation', 'spectrum_pretraining',
-                       'audit_spectrum_pretraining', 'baseline_validation', 'alignment42'],
+    expected_names = (['import_v15', 'import_validation', 'import_spectrum_pretraining', 'baseline_validation', 'alignment42']
+                      if prepared is not None else ['import_v15', 'import_validation', 'spectrum_pretraining',
+                                                    'audit_spectrum_pretraining', 'baseline_validation', 'alignment42'])
+    require(names == expected_names and all(s['state'] == 'complete' for s in status['stages']),
             'Unexpected clean pretraining optimization stages')
     _, observed = read_planned_pretraining(plan, manifest['runtime_config'])
-    require(receipt == observed and status['stages'][3]['audit'] == observed,
+    require(receipt == observed and status['stages'][2 if prepared is not None else 3]['audit'] == observed,
             'Alignment initialization differs from its preceding audited stage')
-    complete = json.loads((run / 'spectrum_pretraining/training_complete.json').read_text())
-    audit = json.loads((run / 'spectrum_pretraining/audit.json').read_text())
-    require(complete['device'] == manifest['device']
+    directory = Path(plan['directory'])
+    complete = json.loads((directory / 'training_complete.json').read_text())
+    audit = json.loads((directory / 'audit.json').read_text())
+    if prepared is not None:
+        require(prepared == observed and status['stages'][2]['source'] == str(directory)
+                and status['stages'][2]['gpu'] is False and 'command' not in status['stages'][2]
+                and 'gpu_selection' not in status['stages'][2], 'Prepared pretraining was not a read-only import')
+        require(all(manifest['inputs'].get(f'prepared_pretraining_{name}') == {
+            'path': str(directory / name), 'sha256': digest} for name, digest in observed['sha256'].items()),
+            'Prepared pretraining files were not pinned before dispatch')
+    else:
+        require(directory == run / 'spectrum_pretraining' and complete['device'] == manifest['device']
             and status['stages'][2]['audit'] == {'state': complete['state'], 'checkpoint_sha256': complete['checkpoint_sha256'],
-        'selected_epoch': complete['selected_epoch']}, 'Pretraining GPU completion differs from the audit')
-    if complete['formal_training']:
-        visible = (status['stages'][2]['gpu_selection']['uuid'] if 'gpu_pool' in manifest
-                   else ','.join(status['gpu_uuid_order']))
-        require(complete['cuda_visible_devices'] == visible, 'Pretraining GPU UUID binding differs from dispatch')
+            'selected_epoch': complete['selected_epoch']}, 'Pretraining GPU completion differs from the audit')
+        if complete['formal_training']:
+            visible = (status['stages'][2]['gpu_selection']['uuid'] if 'gpu_pool' in manifest
+                       else ','.join(status['gpu_uuid_order']))
+            require(complete['cuda_visible_devices'] == visible, 'Pretraining GPU UUID binding differs from dispatch')
     files = {**complete['source_sha256'], **audit['artifact_sha256']}
-    files.update({str(run / 'spectrum_pretraining' / name): digest for name, digest in observed['sha256'].items()})
+    files.update({str(directory / name): digest for name, digest in observed['sha256'].items()})
     return observed, files
 
 

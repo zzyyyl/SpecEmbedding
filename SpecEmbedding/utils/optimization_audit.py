@@ -167,6 +167,7 @@ def audit_optimization_run(run):
     require([row["name"] for row in status["stages"]] in (
         ["import_v15", "prepare_validation", "baseline_validation", "alignment42"],
         ["import_v15", "import_validation", "baseline_validation", "alignment42"],
+        ["import_v15", "import_validation", "import_spectrum_pretraining", "baseline_validation", "alignment42"],
         ["prepare_v15", "prepare_validation", "baseline_validation", "alignment42"],
         ["import_v15", "import_validation", "spectrum_pretraining", "audit_spectrum_pretraining", "baseline_validation", "alignment42"]),
         "Unexpected optimization stages")

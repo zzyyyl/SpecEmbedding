@@ -145,3 +145,11 @@ JSON末尾换行差异在独立准备脚本修正，原目录及失败日志保�
 其它用户的ContraNovo任务。没有选优checkpoint、完整epoch或检索结果，不能算失败模型结论。
 保留原队列、锁及全部预训练和失败工件；恢复须显式绑定已审计预训练、独立输出及源码，
 重新准入GPU，不重做50轮预训练，不改变batch、样本或模型协议，也不终止外部任务。
+
+恢复入口使用`run_massspecgym_v15.py --prepared-spectrum-pretraining`并同时绑定原始
+`--spectrum-pretraining-input`。五个阶段为数据导入、验证索引导入、只读预训练导入、
+fresh parent评价、完整alignment；导入阶段不记作本轮GPU预训练，完成审计仍重读原始
+来源及计数回执。恢复源码、配置、GPU映射与失败边界集中于
+`/data1/zyl/SpecEmbedding/audits/optimization_a20_recovery_20260912/`，尚待完成预检与派发。
+恢复拟使用独立`massspecgym_v15_opt_a20_r2_20260912_topk256`运行根与`runtime/a20_r2_20260912`，
+原运行根继续保存预训练来源和首次失败；这是基础设施恢复，不新增模型尝试。
