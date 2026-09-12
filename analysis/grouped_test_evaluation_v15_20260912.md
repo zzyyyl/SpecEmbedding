@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；报告口径已固定，预测库存与评价实现待完成，尚无本项目新测试结果**。
+状态：**执行中；报告口径、完整元数据清单及CPU汇总已完成，预测接入与补测待完成，尚无本项目新测试结果**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -74,3 +74,30 @@ Mass称为质量候选检索，Formula明确称formula-conditioned retrieval。�
 
 本项目输出统一位于`/data1/zyl/SpecEmbedding/`下新版本评价目录。实际清单、脚本、
 完整/分组指标表、逐query记录、独立审计及运行成本在生成后回填；目前不预填成绩。
+
+## 已固定的元数据清单与CPU入口
+
+本项目脚本已逐条读取官方原始TSV的231,104条记录，核验simulation条件规则无冲突。
+`evaluations/grouped_v15_20260912/metadata/`（相对上述外部项目根）保存
+`query_manifest.json`及`metadata_audit.json`，绑定原始TSV SHA、完整query顺序和组成员。
+互斥CE×adduct组为9,957 / 205 / 4,109 / 3,285条，合计17,556；simulation为
+9,954 / 7,602条，原始CE缺失7,394条。仪器缺失409条，Orbitrap 14,723条、QTOF 2,424条。
+这只是元数据审计，不是模型测试成绩或执行成功率。
+
+入口为[`grouped_retrieval_evaluation.py`](../grouped_retrieval_evaluation.py)：
+
+```bash
+python grouped_retrieval_evaluation.py prepare-manifest --source-tsv RAW_TSV --output NEW_METADATA_DIR
+python grouped_retrieval_evaluation.py summarize --manifest QUERY_MANIFEST --mass-predictions MASS_JSONL --formula-predictions FORMULA_JSONL --output NEW_REPORT_DIR
+python grouped_retrieval_evaluation.py compare --baseline BASELINE_REPORT_DIR --candidate CANDIDATE_REPORT_DIR --output NEW_COMPARISON_DIR
+```
+
+输出目录必须不存在。汇总同时要求Mass/Formula完整逐query记录；生成`report.md`、
+`metrics.json`、两份`*_queries.jsonl`及SHA回执。配对比较重放双方逐query统计并检查
+query、候选顺序指纹、二维positive mask、图排除范围与evaluator指纹一致，保存
+`paired_changes.json`。不能直接把旧缓存局部排名或GLACIER记录冒充该格式的兼容预测。
+实际CE/仪器值与来源必填；模型不使用时明确`unused_by_model`，原字段保持不变。
+
+39项合成检查覆盖完整分母、缺失CE/填补区别、互斥分组、重复/遗漏、无目标与执行失败
+的区别、公平配对及工件篡改拒绝；Ruff通过。预测生成、历史模型库存、独立模型测试审计
+及最终收益/退化分析尚未完成。
