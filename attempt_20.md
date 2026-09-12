@@ -2,9 +2,24 @@
 
 ## 状态与决定
 
-状态：**固定50轮谱图预训练及来源审计完成；恢复流程的fresh parent、alignment训练与选优文件已完成，独立CPU完成审计中；暂无最终结果**。
-预训练按预登记取最后一轮，不以验证集选轮次；下游选优仍待完整轨迹审计与最终决定。
-当前没有可报告的最终Top-k/MRR，预训练完成不等于检索改善或晋升。
+状态：**已完成训练、独立完成审计及最终决定，未晋升；保留A12**。
+固定50轮谱图预训练后，下游完成21个完整epoch，按验证Top-1、MRR破同分选中epoch16。
+下表全部来自同一选中checkpoint；MassSpecGym v1.5完整有效验证集19,423条、Mass自然
+候选、二维InChIKey、seed42，与本恢复运行重新编码的A12比较；不是测试集结果。
+
+| 指标 | 本轮fresh A12 | A20 epoch16 | 变化 |
+| --- | ---: | ---: | ---: |
+| Top-1 | 17.3351% | 14.2872% | −3.0479个百分点 |
+| Top-5 | 40.7815% | 37.9550% | −2.8265个百分点 |
+| Top-10 | 55.6814% | 51.0683% | −4.6131个百分点 |
+| Top-20 | 67.6106% | 62.7658% | −4.8448个百分点 |
+| MRR | 0.292743 | 0.258839 | −0.033904 |
+
+五项指标均退步超容差，全部五个保留Pareto候选也未通过既定晋升规则。预登记的下游
+检索改善没有出现，削弱本次“50轮训练谱监督对比初始化＋A12配方”的假设；停止继续
+扫描这份配方，不推广为所有预训练无效。没有独立测量同结构嵌入一致性，不能将退步
+归因为抹去测量信息。下一步优先检验有新增证据的模型分数自然负例，仍须完成成本核验
+与受控预登记。单seed及反复使用验证集选优的限制保持，不作显著性、泛化或SOTA结论。
 
 ## Parent、唯一假设与优先级
 
@@ -100,7 +115,10 @@ weight_decay1e-4、100轮上限/T_max100、patience5、原图/谱图增强及梯
 
 预训练多一次完整50轮优化、每batch保留两份谱图激活，不能根据没有分子图断言更省显存。
 预训练初始空闲显存门槛12,000 MiB，仅为待测准入值；下游保持A12阶段的10,000 MiB。
-实际耗时与显存由预训练和下游各自resources记录，完成后集中汇总。
+实际资源记录：预训练50轮的train阶段合计10,012.64秒（2.78小时），下游21轮完整epoch
+合计14,075.13秒（3.91小时）；峰值CUDA allocated/reserved分别为预训练2.92/3.11 GiB、
+下游3.67/8.23 GiB。模型参数9,046,985个；独立CPU完成审计594秒。
+这些累计时间不含排队、初始化、独立审计或首次失败执行，不能视为独占计算或部署延迟。
 利用率仅记录，30秒轮询、连续120秒及最终复查；每卡最多一个项目GPU阶段，显式cuda:N。
 资源接续固定物理GPU1，绑定A18原runner/trainer身份；A18只提供资源释放条件，parent仍是A12。
 不与A19争抢GPU0；每阶段按UUID映射到显式cuda:0，并按其预登记门槛重新等待。
@@ -125,11 +143,12 @@ Top-k改善超过0.2个百分点，所有Top-k不退步超过0.2个百分点且M
 | 配置、输入、命令及阶段 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log`，已生成 |
 | 预训练权重及来源审计 | 原运行根的`spectrum_pretraining/model.pth`、`training_complete.json`、`audit.json`（同目录），已完成并只读复用 |
 | 预训练配对、原始日志及资源 | 原运行根的`spectrum_pretraining/pairing/`、`train.log`、`resources/`（同目录） |
-| alignment选优及权重 | `alignment42_topk256/best_model_stage2.pth`、`alignment_selection.json`（同目录），已生成，待完成审计 |
+| alignment选优及权重 | `alignment42_topk256/best_model_stage2.pth`、`alignment_selection.json`（同目录），已完成审计，选中epoch16 |
 | 本轮重新编码的parent | `baseline_validation/metrics.json`，本恢复流程已完成重新编码；不继承旧run指标 |
 | 原始alignment训练日志 | `alignment42_topk256/align_train.log`、`logs/alignment42.log`，已生成；首次中断日志保留于原运行根同名路径 |
 | 下游完整统计与资源 | `alignment42_topk256/resources/`、`validation_retrieval/`、`candidate_training/`（同目录），原训练轨迹已结束 |
-| 模型完成审计及最终决定 | 外部项目根`audits/optimization_a20_20260912/`的`launch.json`、`dispatch.json`和`audit.log`记录当前审计；`receipt.json`待完成，最终决定尚未生成 |
+| 模型完成审计 | 外部项目根`audits/optimization_a20_20260912/receipt.json`、`verification.json`、`audit.log`、`exit.json`；完整轨迹审计与独立指纹读回通过 |
+| 最终决定 | 外部项目根`audits/optimization_a20_decision_20260912/decision.json`，保留A12；绑定选中权重、同run parent与审计 |
 
 外部项目根为`/data1/zyl/SpecEmbedding/`；当前固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a20-r2-20260912/`，
 commit `1cfde55`，私有缓存为`runtime/a20_r2_20260912/`；原固定源码`SpecEmbedding-opt-a20-20260912`
@@ -139,24 +158,12 @@ commit `1cfde55`，私有缓存为`runtime/a20_r2_20260912/`；原固定源码`S
 原队列及真实绑定见`audits/optimization_a20_slot_queue_20260912/`，已退出，锁和回执保留；
 恢复派发与只读等待绑定见下述恢复目录，不再派发旧队列。
 
-实现检查曾因临时路径过长影响Unix socket；缩短外部runtime路径后通过。初次预检的
-JSON末尾换行差异在独立准备脚本修正，原目录及失败日志保留；没有更改模型、采样、
-训练参数或放宽指纹检查。修复回执与历史指纹见[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。
+首次下游因同卡外部显存竞争在首轮完成前OOM；独立恢复只读导入已审计预训练权重，
+未重做50轮，未改变模型、batch或样本协议，原失败工件及锁保留。必要恢复证据集中于
+`/data1/zyl/SpecEmbedding/audits/optimization_a20_recovery_20260912/`的`receipt.json`、
+`failure_binding.json`、`dispatch_result.json`、`verification.json`及`preparation_note.json`。
+临时路径与预检输出解析修正属于基础设施处理，不新增模型尝试，完整经过引用原回执。
 
-下游首次运行已严格加载审计通过的预训练权重，随后在首轮完成前OOM退出；原错误日志
-记录同卡另一进程约占20.11 GiB，本项目约占3.50 GiB。只读进程身份核验表明前者属于
-其它用户的ContraNovo任务。没有选优checkpoint、完整epoch或检索结果，不能算失败模型结论。
-保留原队列、锁及全部预训练和失败工件；恢复须显式绑定已审计预训练、独立输出及源码，
-重新准入GPU，不重做50轮预训练，不改变batch、样本或模型协议，也不终止外部任务。
-
-恢复入口使用`run_massspecgym_v15.py --prepared-spectrum-pretraining`并同时绑定原始
-`--spectrum-pretraining-input`。五个阶段为数据导入、验证索引导入、只读预训练导入、
-fresh parent评价、完整alignment；导入阶段不记作本轮GPU预训练，完成审计仍重读原始
-来源及计数回执。恢复源码、配置、GPU映射与失败边界集中于
-`/data1/zyl/SpecEmbedding/audits/optimization_a20_recovery_20260912/`：`receipt.json`保存完整
-CPU恢复预检，`failure_binding.json`绑定原失败现场，`dispatch_claim.json`和`dispatch_result.json`
-记录单次派发，`verification.json`核验实际进程、独立环境及已完成的只读导入。
-完整runtime配置与原run逐字段一致；相关实现、来源与进程间通信检查通过。
-预检后处理曾把存储包装器与入口输出的两份JSON当成一份，保留原stdout并在
-`preparation_note.json`记录解析修正；预检命令本身成功，没有重复预训练或GPU派发。
-这是基础设施恢复，不新增模型尝试；仍无最终检索与晋升结论。
+最终决定SHA-256：`6859f600f11ef801a31edded3c3c45632c0938517f44d95c1824ca97e9ec10ca`。
+选中权重SHA-256：`ebcaa40288960855a0b07a670e9b2c28f739082fd24ba7d1bd7083ed0d37b2d5`。
+完成审计重放完整训练与验证轨迹，独立核验再读回245个绑定文件并重算选优、五项指标与晋升规则。
