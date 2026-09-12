@@ -2,8 +2,8 @@
 
 ## 状态与决定
 
-状态：**固定50轮谱图预训练及来源审计完成；恢复流程的fresh parent已完成，alignment正在训练；暂无最终结果**。
-预训练按预登记取最后一轮，不以验证集选轮次；下游训练尚未完成最终检索选优与完成审计。
+状态：**固定50轮谱图预训练及来源审计完成；恢复流程的fresh parent、alignment训练与选优文件已完成，独立CPU完成审计中；暂无最终结果**。
+预训练按预登记取最后一轮，不以验证集选轮次；下游选优仍待完整轨迹审计与最终决定。
 当前没有可报告的最终Top-k/MRR，预训练完成不等于检索改善或晋升。
 
 ## Parent、唯一假设与优先级
@@ -125,11 +125,11 @@ Top-k改善超过0.2个百分点，所有Top-k不退步超过0.2个百分点且M
 | 配置、输入、命令及阶段 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log`，已生成 |
 | 预训练权重及来源审计 | 原运行根的`spectrum_pretraining/model.pth`、`training_complete.json`、`audit.json`（同目录），已完成并只读复用 |
 | 预训练配对、原始日志及资源 | 原运行根的`spectrum_pretraining/pairing/`、`train.log`、`resources/`（同目录） |
-| alignment选优及权重 | `alignment42_topk256/best_model_stage2.pth`训练中更新；`alignment_selection.json`（同目录）待训练结束生成，未完成最终选优 |
+| alignment选优及权重 | `alignment42_topk256/best_model_stage2.pth`、`alignment_selection.json`（同目录），已生成，待完成审计 |
 | 本轮重新编码的parent | `baseline_validation/metrics.json`，本恢复流程已完成重新编码；不继承旧run指标 |
 | 原始alignment训练日志 | `alignment42_topk256/align_train.log`、`logs/alignment42.log`，已生成；首次中断日志保留于原运行根同名路径 |
-| 下游完整统计与资源 | `alignment42_topk256/resources/`、`validation_retrieval/`、`candidate_training/`（同目录），训练中持续生成 |
-| 模型完成审计及最终决定 | 尚未生成，完成后回填实际路径 |
+| 下游完整统计与资源 | `alignment42_topk256/resources/`、`validation_retrieval/`、`candidate_training/`（同目录），原训练轨迹已结束 |
+| 模型完成审计及最终决定 | 外部项目根`audits/optimization_a20_20260912/`的`launch.json`、`dispatch.json`和`audit.log`记录当前审计；`receipt.json`待完成，最终决定尚未生成 |
 
 外部项目根为`/data1/zyl/SpecEmbedding/`；当前固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a20-r2-20260912/`，
 commit `1cfde55`，私有缓存为`runtime/a20_r2_20260912/`；原固定源码`SpecEmbedding-opt-a20-20260912`
