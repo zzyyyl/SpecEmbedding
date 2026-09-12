@@ -2,11 +2,12 @@
 
 ## 当前状态
 
-**正式alignment训练中，暂无最终结果。** 固定已审计A12为parent，抽样公式和保存分数诊断
+**训练结束，独立完成审计中，暂无最终结果。** 固定已审计A12为parent，抽样公式和保存分数诊断
 及独立重算已完成，正式损失、原query计数绑定与完成审计已接通，306项相关CPU检查通过；
 固定源码全量预检通过，原唯一队列已在A19正常结束后移交正式入口。数据与验证索引
 导入、本轮parent重编码已完成；实际设备、私有来源及完整训练/验证计数已核验。
-最终选优和完成审计尚未完成，A20独立流程保持。
+原始训练日志和正式status确认全部阶段完成；独立CPU审计已启动，最终结论及决定尚待。
+A20独立流程保持，未重复派发GPU工作。
 
 ## 假设、依据与优先级
 
@@ -106,7 +107,7 @@ logit与scale梯度、错误population拒绝、真实worker原query绑定和完�
 其它分支若已晋升，补当前incumbent的同协议比较，不静默换parent；阈值不是显著性标准。
 目标仍为各项指标达到或接近同协议SOTA，不把分区估计更准确或单seed验证改善当作达标。
 
-当前决定：**继续原正式训练，完成后审计，尚无最终结果。** 未晋升的完成尝试按规则
+当前决定：**等待独立完成审计与最终决定，尚无最终结果。** 未晋升的完成尝试按规则
 保留删除线；失败后不自动扫描校正强度、负例数或CE权重。
 
 ## 集中工件入口
@@ -120,9 +121,10 @@ logit与scale梯度、错误population拒绝、真实worker原query绑定和完�
 | 实际全量预检 | `audits/optimization_a21_a12_20260912/`：`receipt.json`、`preflight.json`、`params.yaml`、`commands.json`、`dataset_binding.json`、`partition_binding.json` |
 | 实际接续队列 | `audits/optimization_a21_slot_queue_20260912/`：`manifest.json`、`launch.json`、`claim.json`、`status.json`、`verification.json` |
 | 实际运行根RUN | `experiments/massspecgym_v15_opt_a21_20260912_topk256/`；入口状态、配置和输入清单已生成 |
-| 选优与本轮parent | `RUN/alignment42_topk256/alignment_selection.json`尚待最终选优；`RUN/baseline_validation/metrics.json`已生成 |
+| 选优与本轮parent | `RUN/alignment42_topk256/alignment_selection.json`与`RUN/baseline_validation/metrics.json`已生成；选优绑定待独立审计 |
 | 实际训练轨迹与资源 | `RUN/alignment42_topk256/align_train.log`、`resources/`、`candidate_training/`、`validation_retrieval/`（同目录） |
-| 完成审计与决定 | 尚未生成，完成后回填实际路径 |
+| 独立完成审计 | `audits/optimization_a21_20260912/`：`audit_launch.json`、`audit.log`已生成，`receipt.json`与独立读回复核尚待 |
+| 最终决定 | 尚未生成，完成后回填实际路径 |
 
 本卡不追加逐epoch成绩；固定分数诊断不包含模型forward或新的检索评价。
 诊断回执SHA-256：`db08fcdc1315afe46297fcee7287a81826220eff02408c5b3ddb98ac7c708f4b`；
