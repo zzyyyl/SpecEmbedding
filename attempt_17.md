@@ -1,22 +1,24 @@
 # A17：固定 query batch，增加自然候选负例预算
 
-## 当前状态与结果
+## 最佳结果与决定
 
-状态：**已完成训练、独立审计与最终决定，未晋升；保留A12。** 完整验证集、seed42，
-按Top-1优先、MRR破同分选择第11轮同一checkpoint；共训练16轮。与本次重新编码的
-A04相比，选中checkpoint五项指标均退步，全部Pareto候选也未通过既定晋升标准。
+状态：**已完成，未晋升，保留A12**。训练共16轮，按原patience5早停；
+按既定Top-1优先、MRR破同分选中epoch11，完整训练与独立完成审计通过。
 
-| 指标 | A17选中checkpoint | 本轮fresh A04 | 差值 |
-| --- | ---: | ---: | ---: |
-| Top-1 | 15.1882% | 17.1446% | -1.9564个百分点 |
-| Top-5 | 36.5443% | 39.7982% | -3.2539个百分点 |
-| Top-10 | 52.4378% | 53.1226% | -0.6848个百分点 |
-| Top-20 | 64.3207% | 66.7611% | -2.4404个百分点 |
-| MRR | 0.266084 | 0.286703 | -0.020619 |
+以下为MassSpecGym v1.5、Mass自然候选、二维身份、seed42、19,423条有效验证query结果。
+各指标来自同一选中checkpoint；比较值取本次运行重新编码的A04，不混用其他run或epoch。
 
-上述均为同一选中checkpoint的完整验证指标，不是测试结果。当前incumbent A12的
-同协议已审计五项指标也均高于本轮A17；该项是跨run描述性核对，未在A17重新编码A12，
-不替代本轮fresh A04比较。证据见决定目录的`incumbent_context.json`。
+| 对象 | Top-1 (%) | Top-5 (%) | Top-10 (%) | Top-20 (%) | MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 本轮A04对照 | 17.1446 | 39.7982 | 53.1226 | 66.7611 | 0.286703 |
+| A17选中模型（epoch11） | 15.1882 | 36.5443 | 52.4378 | 64.3207 | 0.266084 |
+
+五项均退步超容差，全部Pareto候选未通过，未晋升，保留A12。增加到32个自然负例没有带来整体改善，本配置停止扩大预算；不能推断更多负例普遍无效。决定目录的incumbent_context.json仅为A12跨run背景，不代替fresh A04比较。
+
+晋升沿用各Top-k 0.2个百分点、MRR 0.002的原容差与整体改善规则，未因局部收益放宽。
+这是单seed验证结果，未使用test；反复验证集选模存在选择偏差，不作显著性、泛化或SOTA结论。
+累计逐轮同步墙钟4.947小时，含数据加载、训练、验证及保存，
+不含准备、排队、parent编码及独立审计；峰值PyTorch allocated约5.630 GiB，详见原始资源文件。
 
 ## Parent 与唯一主要假设
 
@@ -44,7 +46,7 @@ A12研究CE权重；本轮继续按预登记固定权重1，独立判断扩大�
 固定query batch128时增加候选负例，其候选对比方法随规模提高。
 该消融采用作者另设Formula split及冻结DreaMS/ChemBERTa，只训练投影；本项目使用官方
 structure-disjoint划分、训练两塔，不能继承其成绩、增幅或训练成本。原PDF位于
-`/data1/${USER}/papers/2605.19752v1_MSAlign.pdf`。
+`/data1/zyl/papers/2605.19752v1_MSAlign.pdf`。
 
 ## 关键参数与评价口径
 
@@ -76,7 +78,7 @@ structure-disjoint划分、训练两塔，不能继承其成绩、增幅或训�
 固定候选元数据和验证图缓存在构造指纹不变时只读复用；32负例输入回执与运行配置已重新生成。
 学习embedding每轮重新编码；不扩大未经测量的LRU，不复用旧16负例运行回执。
 构造参数变化时缓存必须失效并重建。固定独立源码为 `e09534a`，
-位于 `/data1/${USER}/repos/SpecEmbedding-opt-a17-20260911`；
+位于 `/data1/zyl/repos/SpecEmbedding-opt-a17-20260911`；
 可写缓存/临时文件使用外部项目根的 `runtime/a17_20260911/`。
 
 ## 验收标准与决定
@@ -87,38 +89,28 @@ structure-disjoint划分、训练两塔，不能继承其成绩、增幅或训�
 Top-k超过改善容差、且任何指标均无超过容差的退步，才进入incumbent复核；这不是显著性检验。
 不因诊断概率或训练CE下降而晋升。若其它分支已晋升，还须报告相对当前incumbent的同协议比较。
 
-当前决定：**未晋升，保留A12，不继续扩大负例预算**。扩大为32个自然负例没有在本轮
-带来可接受的整体改善；这只否定当前完整配置下的尝试，不能据此断言增加负例普遍无效。
-完整训练、输入指纹、候选采样重放和选优权重已核验，未修改既定容差或训练协议。
-
 ## 统计文件与日志
 
-实际运行根：`/data1/${USER}/SpecEmbedding/experiments/massspecgym_v15_opt_a17_20260911_topk256/`。
-以下相对路径均以该根为基准；完成审计与决定路径相对外部项目根。
+运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a17_20260911_topk256/`。
+以下路径以该根为基准；外部审计路径另注明。
 
 | 内容 | 路径 |
 | --- | --- |
-| 配置、输入、阶段命令及实时状态 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log` |
-| 最佳epoch、完整轨迹与checkpoint指纹 | `alignment42_topk256/alignment_selection.json` |
+| 最佳轮、完整轨迹及checkpoint指纹 | `alignment42_topk256/alignment_selection.json`（`stages.stage2`） |
 | 本轮重新编码的parent指标 | `baseline_validation/metrics.json` |
-| 训练日志 | `alignment42_topk256/align_train.log` |
-| 耗时、显存与样本计数 | `alignment42_topk256/resources/` |
-| 验证分数与自然负例轨迹 | `alignment42_topk256/validation_retrieval/`、`alignment42_topk256/candidate_training/` |
-| 最终选中权重 | `alignment42_topk256/best_model_stage2.pth` |
-| 独立完成审计及复核 | `audits/optimization_a17_20260911/receipt.json`、`verification.json`（同目录） |
-| 最终决定及incumbent背景 | `audits/optimization_a17_decision_20260912/decision.json`、`incumbent_context.json`（同目录） |
+| 原始训练日志 | `alignment42_topk256/align_train.log` |
+| 逐轮耗时、显存及样本计数 | `alignment42_topk256/resources/` |
+| 完整验证分数及自然负例证据 | `alignment42_topk256/validation_retrieval/`、`alignment42_topk256/candidate_training/` |
+| 选中权重 | `alignment42_topk256/best_model_stage2.pth` |
+| 配置、输入、命令及终态 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log` |
 
-外部项目根 `/data1/${USER}/SpecEmbedding/` 下的准备与诊断证据集中于：
+固定训练源码：`/data1/zyl/repos/SpecEmbedding-opt-a17-20260911/`，commit `e09534a`。
+独立完成审计：[receipt.json](/data1/zyl/SpecEmbedding/audits/optimization_a17_20260911/receipt.json)，
+独立复核见同目录`verification.json`；最终决定：[decision.json](/data1/zyl/SpecEmbedding/audits/optimization_a17_decision_20260912/decision.json)。
 
-- `audits/optimization_a17_a04_20260911/`：全量预检、输入绑定、初始资源估计及配置命令。
-- `audits/optimization_a17_slot_queue_20260911/`：单次派发、真实进程/环境核验与阶段衔接回执；
-  socket为 `/tmp/specembedding-a17-slot-20260911-1010/tmux.sock`，session `slot`、pane `%0`。
-- `audits/optimization_a17_completion_queue_20260911/`：`manifest.json`、`launch.json` 与
-  `runtime_verification.json` 记录独立CPU完成审计等待器；仅在原入口/trainer成功结束且
-  全部阶段完成后审计一次，不自动重试或晋升。
-- `audits/optimization_a17_training_checks_20260911/corrected/receipt.json`：实际32负例合成训练及审计检查。
-  初次夹具错误共用baseline selection，被审计拒绝；修正夹具后通过，生产训练及审计未放宽，
-  原始 `initial/` 工件保留。
-- `audits/negative_budget_gap_20260911/receipt.json` 与 `verification.json`：全量预算诊断及独立复核。
-
-完整运行轨迹保留在原始工件中，本卡不追加逐epoch记录。
+以下准备、诊断与衔接路径相对外部项目根`/data1/zyl/SpecEmbedding/`：
+全量预检与资源估计：`audits/optimization_a17_a04_20260911/`；预算诊断：`audits/negative_budget_gap_20260911/receipt.json`、同目录`verification.json`。
+检查夹具曾错误共用baseline selection，修正后通过；原始`audits/optimization_a17_training_checks_20260911/initial/`与`corrected/receipt.json`保留，生产协议未放宽。
+单次部署和完成审计原始回执分别在`audits/optimization_a17_slot_queue_20260911/`、`audits/optimization_a17_completion_queue_20260911/`。
+历史检查、修复与完整指纹清单见[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。
+完整轨迹和原始工件保留，本卡只展示选中结果。

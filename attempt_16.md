@@ -1,8 +1,28 @@
 # A16：训练期用加合物条件峰分布辅助监督分子嵌入
 
-- 状态：**已完成，未晋升**。完整训练、独立验证审计、严格权重重载和最终决定均已完成，
-  保留A12为incumbent；本轮相对重新编码的A04五项指标均退步。完整轨迹保留于原始工件。
-- 唯一主要假设：在现有对比目标之外，让正例分子的共享嵌入结合观测加合物预测峰分布，
+## 最佳结果与决定
+
+状态：**已完成，未晋升，保留A12**。训练共24轮，按原patience5早停；
+按既定Top-1优先、MRR破同分选中epoch19，完整训练与独立完成审计通过。
+
+以下为MassSpecGym v1.5、Mass自然候选、二维身份、seed42、19,423条有效验证query结果。
+各指标来自同一选中checkpoint；比较值取本次运行重新编码的A04，不混用其他run或epoch。
+
+| 对象 | Top-1 (%) | Top-5 (%) | Top-10 (%) | Top-20 (%) | MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 本轮A04对照 | 17.1446 | 39.8033 | 53.1226 | 66.7611 | 0.286705 |
+| A16选中模型（epoch19） | 15.3220 | 38.6604 | 52.6850 | 66.0969 | 0.271078 |
+
+五项均退步超容差，全部Pareto候选未通过，未晋升，保留A12。谱预测辅助头没有改善本轮检索，辅助loss不作为收益证据；此结果不否定谱预测监督整体，更不是GLACIER的机制消融。不自动扫描λ或改变目标。决定文件另列A12跨run背景，未在本轮重编码，不能代替fresh A04比较。
+
+晋升沿用各Top-k 0.2个百分点、MRR 0.002的原容差与整体改善规则，未因局部收益放宽。
+这是单seed验证结果，未使用test；反复验证集选模存在选择偏差，不作显著性、泛化或SOTA结论。
+累计逐轮同步墙钟4.888小时，含数据加载、训练、验证及保存，
+不含准备、排队、parent编码及独立审计；峰值PyTorch allocated约3.705 GiB，详见原始资源文件。
+
+## 假设
+
+在现有对比目标之外，让正例分子的共享嵌入结合观测加合物预测峰分布，
   可能使分子表示包含更多与碎裂相关的信息，从而提高完整验证Top-1，并兼顾Top-k/MRR。
 
 ## 为什么考虑这项实验
@@ -24,24 +44,13 @@
 相较继续增加通用注意力组件，本方案更直接研究分子结构与观测谱之间的联系，值得先
 评估可行性；证据仍弱于A12的本地监督方向和A13的可用字段/外部消融支持。
 
-## 完整训练输入证据与设计修订
+## 完整训练输入依据
 
-2026-09-11完整读取194,119条训练query，包含7,301,230个原始峰及22,742个按当前训练
-定义计算的二维分子身份；峰m/z最大2954.380615，每query峰数中位数20、最大299。
-分箱范围和成本仅根据train决定，未分析val/test谱值或据其选择范围。
-
-0.1 Da分箱、同bin线性强度求和并L2归一化后，同二维身份的谱图平均余弦为0.480512；
-相同身份/加合物配对为0.569742（8,603,910个有序非自身配对），跨加合物配对为
-0.062613（1,837,120对）。组间组成不同，这些是描述性统计，不是加合物的因果收益、
-预测准确率上限或本地检索成绩。它们支持在预测目标中区分不同离子形式；train的两类
-加合物均完整可用。碰撞能量字段缺失92,510条，且原数值单位尚未统一，本轮先不使用。
-
-据此，在A16尚未实现/派发前，将原无条件草案显式修订为**只在训练辅助头输入加合物**。
-这是一个完整条件辅助目标的假设，不能把将来的差异单独归因于谱预测或加合物；A04的
-谱图塔和独立分子编码保持原样，不启用或继承A13未晋升的谱图FiLM分支。
-
-输入诊断曾误用TSV原始身份字段，已按训练源码从SMILES计算二维身份另存r2，并与完整
-train逐条复核；原诊断与拒绝回执保留。此修正不改变训练数据或协议，来源见阶段计划。
+全量train诊断覆盖194,119条query与22,742个按训练定义计算的二维身份；原始峰最大m/z
+为2954.380615，分箱范围仅据train决定。0.1 Da目标下同身份/同加合物谱更相似，
+但测量及结构组成混杂，不能作为加合物的因果收益或预测上界；碰撞能量缺失且单位未统一。
+因此在实现前将草案固定为训练辅助头接收加合物的完整条件目标，不启用A13谱图FiLM。
+输入统计、初次身份字段修正与独立复核集中于[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)的A16依据记录；原工件保留。
 
 ## 登记的单一组件设计
 
@@ -90,7 +99,7 @@ SpecEmbedding质谱预训练共享结构不改，本卡不增加外部配对数�
 
 ## 缓存与成本
 
-新目标缓存放在外部项目根`/data1/${USER}/SpecEmbedding/`内独立版本目录，优先保存稀疏
+新目标缓存放在外部项目根`/data1/zyl/SpecEmbedding/`内独立版本目录，优先保存稀疏
 bin/强度，避免按所有query持久化稠密目标。来源至少绑定完整train文件、原始query索引、
 分箱边界/溢出策略、强度变换与构造代码；目标不可从验证/测试或预测embedding生成。
 构造参数变化即停用失效版本，确认无活跃引用后按授权清理载荷并保留来源记录。
@@ -112,67 +121,29 @@ bin/强度，避免按所有query持久化稠密目标。来源至少绑定完�
 若完整目标不能可靠绑定、异质条件使监督意义不足、预测头超出本机预算，或准备成本
 显著高于现有更有证据的方案，则延后，记录具体原因后再决定是否恢复。
 
-## 实际运行与审计衔接
+## 统计文件与日志
 
-固定源码为 `/data1/${USER}/repos/SpecEmbedding-opt-a16-20260911/`，commit
-`db5d9c4828e8c89823300cb278886e0d37195bb7`，完整模型共11,000,760参数。
-GPU子进程显式映射物理GPU1为cuda:0，可写缓存和临时根独立位于外部根的
-`runtime/a16_20260911/`；训练期间不改源码、配置或原输入。
-准入保持10,000 MiB、利用率仅记录、连续120秒及最后复查，不据低利用率判断无人使用。
+运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a16_20260911_topk256/`。
+以下路径以该根为基准；外部审计路径另注明。
 
-完成审计等待器绑定实际原入口和trainer身份，只在两者正常结束且全部阶段完成后运行
-一次CPU审计；失败保留工件并停止，不自动重试或晋升。生命周期检查与真实未完成拒绝
-探测已通过，独立进程、环境与固定输入回执见下列队列目录；这仅证明等待器部署正确。
-审计使用同一固定源码与 `runtime/a16_completion_20260911/` 私有运行目录。
-完整训练与独立审计已结束，最终决定仅依据下节同一选中checkpoint的完整验证结果。
+| 内容 | 路径 |
+| --- | --- |
+| 最佳轮、完整轨迹及checkpoint指纹 | `alignment42_topk256/alignment_selection.json`（`stages.stage2`） |
+| 本轮重新编码的parent指标 | `baseline_validation/metrics.json` |
+| 原始训练日志 | `alignment42_topk256/align_train.log` |
+| 逐轮耗时、显存及样本计数 | `alignment42_topk256/resources/` |
+| 完整验证分数及自然负例证据 | `alignment42_topk256/validation_retrieval/`、`alignment42_topk256/candidate_training/` |
+| 选中权重 | `alignment42_topk256/best_model_stage2.pth` |
+| 配置、输入、命令及终态 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log` |
 
-目标缓存为 `spectrum_target_cache/massspecgym_v15_a16_20260911_topk256/`，
-覆盖194,119条train与22,742个二维身份，包含6,117,788个非零bin；完整来源绑定和
-标量重放已完成。保留所有query和原始峰，不复用学习embedding。
+固定训练源码：`/data1/zyl/repos/SpecEmbedding-opt-a16-20260911/`，commit `db5d9c4`。
+独立完成审计：[receipt.json](/data1/zyl/SpecEmbedding/audits/optimization_a16_20260911/receipt.json)，
+独立复核见同目录`verification.json`；最终决定：[decision.json](/data1/zyl/SpecEmbedding/audits/optimization_a16_decision_20260911/decision.json)。
 
-## 最终结果与决定
-
-MassSpecGym v1.5、Mass自然候选、二维身份、seed42，完整有效验证集19,423条。
-训练按原patience5在24轮正常早停；按Top-1优先、MRR破同分选中 **epoch19**。
-下表所有A16指标均来自该同一checkpoint；parent列为本次运行重新编码的A04，经独立审计
-逐query重算，不使用其他run的parent数字。
-
-| 指标 | A16 epoch19 | 本轮fresh A04 | 相对parent |
-| --- | ---: | ---: | ---: |
-| Top-1 | 15.3220% | 17.1446% | −1.8226个百分点 |
-| Top-5 | 38.6604% | 39.8033% | −1.1430个百分点 |
-| Top-10 | 52.6850% | 53.1226% | −0.4376个百分点 |
-| Top-20 | 66.0969% | 66.7611% | −0.6642个百分点 |
-| MRR | 0.271078 | 0.286705 | −0.015627 |
-
-五项退步均超过既定容差；全部保留的Pareto候选也未通过晋升条件，**本配置不晋升，保留A12**。
-最终决定另外列出相对已审计A12的同协议背景比较，该A12没有在本run重新编码，不能替代
-上表的主要parent比较。此结果否定本次轻量条件辅助头配置的晋升，不证明谱预测监督普遍
-无效，不推断GLACIER方法的原因；不自动扫描λ、改变辅助目标或放宽验收条件。未使用test。
-
-最终决定脚本初次对MRR做精确等号核对，原输出与审计重算相差约1.11e-16；按已有1e-12
-审计精度核对后统一使用重算值，晋升规则未变。初次脚本、数值证据与修正回执保留于
-`audits/optimization_a16_decision_checks_20260911/receipt.json`，未改训练或审计原工件。
-
-## 工件与完整轨迹
-
-外部项目根为 `/data1/${USER}/SpecEmbedding`；以下 `RUN` 指实际运行根
-`experiments/massspecgym_v15_opt_a16_20260911_topk256/`，其余路径相对该外部根。
-
-- 配置与输入：`RUN/inputs_and_commands.json`、`RUN/runtime_params.yaml`。
-- 选优与模型：`RUN/alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`（同目录）。
-- 本轮重新编码的 parent：`RUN/baseline_validation/metrics.json`。
-- 完整训练日志：`RUN/alignment42_topk256/align_train.log`。
-- 逐轮完整统计、分数与采样：`RUN/alignment42_topk256/validation_retrieval/`、`candidate_training/`（同目录）。
-- 实际资源：`RUN/alignment42_topk256/resources/`。
-- 运行阶段：`RUN/status.json`、`RUN/runner.log`。
-- 完成审计：`audits/optimization_a16_20260911/receipt.json`、`verification.json`（同目录）。
-- 最终决定：`audits/optimization_a16_decision_20260911/decision.json`。
-- 辅助损失、消费目标及梯度统计：`RUN/alignment42_topk256/spectrum_auxiliary/`。
-- 全量预检：`audits/optimization_a16_a04_20260911/receipt.json`。
-- 单次训练衔接：`audits/optimization_a16_slot_queue_20260911/`。
-- 完成审计等待：`audits/optimization_a16_completion_queue_20260911/manifest.json`、`launch.json`、`runtime_verification.json`（同目录）。
-- 目标缓存审计：`spectrum_target_cache/massspecgym_v15_a16_20260911_topk256/manifest.json`、`audit.json`（同目录）。
-
-上述选优、完成审计和最终决定均已生成并核验。其他历史实现检查、输入修正与回执引用见
-[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)；全部原始工件保留。
+以下准备、诊断与衔接路径相对外部项目根`/data1/zyl/SpecEmbedding/`：
+目标缓存及审计：`spectrum_target_cache/massspecgym_v15_a16_20260911_topk256/manifest.json`、同目录`audit.json`；目标覆盖194,119条train、22,742个二维身份及6,117,788个非零bin。
+辅助loss与梯度原始统计：`alignment42_topk256/spectrum_auxiliary/`（相对RUN）。准备及绑定：`audits/optimization_a16_a04_20260911/`。
+决定验证器曾因MRR约1.11e-16的求和差异停止，按既有审计精度修正；原脚本与说明在`audits/optimization_a16_decision_checks_20260911/receipt.json`，训练及晋升标准未变。
+单次部署和完成审计原始回执分别在`audits/optimization_a16_slot_queue_20260911/`、`audits/optimization_a16_completion_queue_20260911/`。
+历史检查、修复与完整指纹清单见[阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。
+完整轨迹和原始工件保留，本卡只展示选中结果。

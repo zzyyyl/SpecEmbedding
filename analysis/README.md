@@ -8,6 +8,7 @@
 | v1.5 全量迁移 | 原矩阵已按用户要求中断，已有部分全量结果；转为单 baseline 优化，论文更新暂停 | [执行计划](../docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)、[数据泄露与准确率排查报告](../docs/massspecgym_data_leakage_report_zh.md)、[身份转换修复](massspecgym_v15_inchi_fix.md) |
 | v1.5 单 baseline 优化 | 全量单seed迭代中，已完成尝试和后续预登记分别记录；Top-k/MRR 的 SOTA 目标未完成 | [逐轮状态](../attempts.md)、[实验卡与决策索引](massspecgym_optimization.md) |
 | 2026-09-12 受控优化批次 | 竞争性假设、原文检索与可证伪诊断；本批最多新增两项正式尝试 | [集中证据与决策](optimization_batch_20260912.md) |
+| v1.5 测量条件分组补测 | 固定选中模型、完整test与全部预定子集，Mass/Formula分开；实现与补测准备中 | [口径与交付索引](grouped_test_evaluation_v15_20260912.md) |
 | Mentor 主矩阵与 relative 消融 | 36 个主运行、30 个消融；alignment 42--44，reranker 42--44；训练 cap=20,000、top-40，训练 forcing=true，val/test=false | [运行/哈希索引](../reproducibility/mentor2026_experiment_index.json)、[主矩阵](mentor2026_experiments/alignment_summary/manifest.json)、[消融](mentor2026_experiments/ablation_summary/manifest.json) |
 | 无 forcing 方法 pilot | pre-overlap-clean alignment；5,000 query、3 epochs、top-256；先单 seed，再三 reranker seeds | [单 seed](transfer2026_scholargpt_method/pilot-results.md)、[第二阶段报告](transfer2026_scholargpt_review/second_stage_report.md)、[manifest](transfer2026_scholargpt_review/second_stage_manifest.json) |
 | 旧 Transformer 跨 alignment | 固定旧 top-40 协议，Pointwise/Transformer 描述性对比 | [报告](transfer2026_alignment_multiseed/report.md)、[manifest](transfer2026_alignment_multiseed/analysis_manifest.json) |
