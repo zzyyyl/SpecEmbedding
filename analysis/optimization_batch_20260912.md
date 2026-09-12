@@ -109,6 +109,22 @@ D04多正例log(m)下界不是冲突证据；在没有固定训练输入的分�
 不是删减后宣称GraphGPS/虚拟节点复现；本轮失败只否定这个具体实现与假设。
 无外部权重/输入元数据，原图构造保持，局部层间反馈是唯一主要改动。
 
+**P6：[Contrastive Learning with Hard Negative Samples](https://arxiv.org/pdf/2010.04592v2)，
+arXiv v2，2021-01-24，正文注明ICLR 2021。**
+本轮补充实际阅读§3.1、§6.1/6.2和Figure 4：负例分布按`exp(beta·similarity)`倾斜，
+并处理潜在同类负例；STL10同框架四格消融分离难度与去偏，大beta也可退步。
+这些是图像自监督、400轮及下游线性分类证据，不能外推为Mass检索收益。
+官方[HCL](https://github.com/joshr17/HCL)的
+[image/main.py::criterion](https://github.com/joshr17/HCL/blob/main/image/main.py#L25-L51)
+已核验：对已有batch负例做依赖当前分数的重加权，并非刷新全库再抽样；
+因此不能用其“无额外编码”成本代替D33，或将本地混合采样称为HCL复现。
+
+本地D31的问题包含均匀16负例未覆盖模型混淆项；只重加权已抽到的样本不能增加其
+候选支持集，且本地已按已知二维身份排除正例，无依据照搬潜在类别先验校正。
+P6补充H1的风险边界，不改变当前优先级：不预设越难越好、不增加负例预算或同时改loss。
+若另试重加权，须先有共享训练输入上的梯度证据，并明确区别于A21；当前不新增尝试。
+原文保存为`2010.04592v2_Hard_Negative_Samples.pdf`，来源与SHA见相邻`.source.json`。
+
 补充线索：MS2-SMILES AlignNet目前**仅摘要可核验**，不引用消融或据此启动；
 MIST/FLARE涉及子分子式或附加预训练条件，现有D14/D18/R14已记录本地输入差异，
 不重复做不可供本轮决策的报告。GLACIER沿用用户给定的方法启发，不重审其复现细节。
