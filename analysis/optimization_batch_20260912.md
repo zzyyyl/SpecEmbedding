@@ -386,7 +386,10 @@ guard阻挡原因与真实GPU利用率/显存分别记录，不伪造遥测。�
 小池没有因此丢query。pool载荷771,133,740字节，诊断进程最大RSS约3.75 GiB。
 工件为`audits/model_score_pool_cost_20260913/receipt.json`、`engineering_pool.pkl`及
 `all_query_sample_epoch23.npz`；工程池绑定A12 epoch22，仅用于机械可行性核验，禁止当作A22训练池。
-独立读回回执写入同目录`verification.json`；实际4-worker训练接入仍须验收。
+独立读回已通过，同目录`verification_r2.json`的SHA-256为
+`495b610e057eea96d2b3e4b9d4d4758ba8d807912fef339363c47f9666124754`；实际4-worker训练接入仍须验收。
+首次只读验证因在query循环内重复加载完整NPZ而主动中断，说明保存在
+`verification_interruption.json`；修正为一次载入后重做，不改变模型、采样器或已有工件。
 
 刷新加构建/存取约665.38秒，每5轮摊销约18.89%的原epoch时间。这支持准备H1受控检验，
 不证明5轮最优或检索会改善。第二项参数及反证条件已固定于[A22卡](../attempt_22.md)，

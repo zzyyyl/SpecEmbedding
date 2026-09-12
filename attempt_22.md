@@ -106,5 +106,5 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 | 完成审计与决定 | 完成后在外部项目根`audits/`独立创建并回填；当前不存在 |
 
 已有工程证据：`audits/train_candidate_refresh_feasibility_20260912/gpu_verification.json`、
-`audits/model_score_pool_cost_20260913/receipt.json`，独立读回回执写入同目录`verification.json`；均为工程诊断，
+`audits/model_score_pool_cost_20260913/receipt.json`及独立读回`verification_r2.json`；均为工程诊断，
 不是A22模型工件。采样器实现提交`fbd6ef9`，根代理53项CPU回归及Ruff通过；训练接入仍待验收。
