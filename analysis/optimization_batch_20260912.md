@@ -259,7 +259,7 @@ train库得到约175.33秒的**条件下界**，缺少启动前段、训练图�
 
 ### D33预登记：完整训练池刷新成本
 
-状态：**准备方案已固定；新增入口尚未实现，CPU准备与GPU测量均未派发**。
+状态：**CPU入口已审核并冻结，完整train图构建/审计正在运行；GPU测量入口实现中，尚未派发**。
 这是D32之后的工程可行性诊断，不新增模型attempt。它回答“在不缩减训练候选和查询的
 条件下，模型分数负例所需刷新能否承担”，不根据训练集检索分数选择模型或证明收益。
 
@@ -272,7 +272,8 @@ train库得到约175.33秒的**条件下界**，缺少启动前段、训练图�
 
 后续GPU测量以已审计A12选中权重为固定工程参照，按其自身配置构造，保持完整train
 查询与自然候选。模型仅处于eval/no-grad模式，分子float32嵌入驻留CPU或外部存储，
-按固定配置分块编码与评分；不更新参数、不替换原训练增强、不输出候选库外分子。
+固定分子batch1024、谱图batch128、数据workers4，沿用A12已有完整验证编码设置；
+不更新参数、不替换原训练增强、不输出候选库外分子。
 测量完整分子编码、谱编码、候选评分、传输/存储及峰值显存，保存模型/输入/源码指纹
 和完整计数。固定图缓存可跨权重复用，学习嵌入必须绑定本次checkpoint，不能混称为
 跨轮永久有效缓存。入口及必要验证完成后才单次派发；使用显式CUDA、既有准入条件、
@@ -287,7 +288,16 @@ train库得到约175.33秒的**条件下界**，缺少启动前段、训练图�
 计划工件位于外部项目根`audits/train_candidate_refresh_feasibility_20260912/`，
 固定图缓存为`graph_cache/massspecgym_v15_train_candidates_20260912_topk256/`，
 私有runtime为`runtime/train_candidate_refresh_feasibility_20260912/`。
-这些目录尚未创建；CPU准备回执、GPU测量回执与最终模型决定须分别标记，不互相代替。
+上述CPU目录已创建；运行固定源码为`/data1/zyl/repos/SpecEmbedding-train-refresh-20260912/`，
+commit `811af1230ea46fcc40aa8377f7ec85a7ce34334a`，运行中不修改。
+新增入口及共享候选/图缓存共52项CPU检查通过，包含真实构建到完整张量审计、坏图失败
+保留和输入/源码变化拒绝；检查日志与JUnit位于`audits/d33_cpu_checks_20260912/`。
+实际命令和进程/隔离环境分别记录在诊断根的`cpu_launch.json`、`cpu_dispatch.json`；
+`cpu_prepare.log`保存完整轨迹，原shell退出后生成`cpu_exit.json`。
+CPU完成须同时具备exit_code0、图缓存内`preparation.json`完成状态、`manifest.json`和
+`audit.json`及稳定来源绑定；当前仍待完成，不能把测试通过、进程存活或部分构图写成可用缓存。
+`preparation.json`内elapsed_seconds不含初始指纹设置，整体命令墙钟另由退出回执起止时间记录。
+CPU准备回执、GPU测量回执与最终模型决定分别标记，不互相代替。
 
 ### A14完成结果与机制判断
 
