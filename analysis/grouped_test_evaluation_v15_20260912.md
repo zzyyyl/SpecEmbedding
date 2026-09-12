@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；完整元数据、Mass/Formula测试输入、历史权重库存、固定分子输入缓存全量审计和CPU汇总已完成，预测接入与补测待完成，尚无本项目新测试结果**。
+状态：**执行中；完整元数据与固定输入审计、历史模型构造检查、预测及CPU汇总入口实现已完成，正式补测待完成，尚无本项目新测试结果**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -175,5 +175,37 @@ Mass/Formula两个完整test rerank缓存。每个含17,556条query，原始候�
 因此它不能直接替代统一主评价；早期r4也按本次统一流程重新编码，原缓存仍保留为历史
 工件。不将数值路径差异断言为模型准确率差异，也不以旧局部排名冒充二维身份新审计。
 
+## 预测入口实现与模型构造核验
+
+实现提交`a6ada3d`增加`preflight`、`predict`和`audit`：按各checkpoint自身完整配置严格
+构造双塔，绑定参数文件、选优文件、输入、缓存、模型来源和evaluator；保存源候选位置、
+float32分数、预测mask、二维正例mask和逐query失败原因，CPU审计重新计算排名与分组。
+实际CE/仪器及加合物条件根据模型配置和固定清单独立复核。中途失败保留已产生的分数与
+全部query，返回非零；来源变化的工件隔离，CPU能复算不代表具备正式结果资格。
+没有CPU回退、缩小batch自动重试或既有输出覆盖。
+
+七个相关测试模块共123项通过，覆盖并列与完整分母、第二个谱图batch失败后保留此前
+结果、条件重放、来源隔离及CUDA计时API；Ruff、compileall与`git diff --check`通过。
+另对库存中的17个尝试及r4 parent逐一执行CPU严格构造与权重加载，18个均通过；未进行
+模型forward，也没有生成可执行测试freeze或读取测试成绩。回执集中于外部评价根的
+`model_construction_audit/{summary.json,protocol.json,models/}`；主代理复核了51个绑定
+文件的实际SHA。该检查不替代正式GPU执行前的完整输入预检和运行后审计。
+
+先完成本批train/val决定，再准备不可变的`selection-freeze`：使用
+`model_choices_frozen_before_test`状态、`test_used_for_selection: false`，列出允许的
+checkpoint SHA及每个对应的selection路径/SHA，并绑定独立最终决定文件的路径/SHA。
+仅从`--params`读取`retrieval_validation`设置；不使用命令行覆盖batch或workers。
+对每个模型和候选类型使用全新输出目录，GINE提供图缓存，指纹模型提供自身构造参数
+匹配的指纹缓存，融合模型同时提供二者。例如固定源码中的入口支持：
+
+```bash
+python grouped_retrieval_evaluation.py preflight --checkpoint SELECTED_CHECKPOINT --input FIXED_INPUT_DIR --manifest QUERY_MANIFEST --selection-freeze FROZEN_CHOICES --params PINNED_PARAMS --graph-cache FIXED_GRAPH_CACHE --output NEW_PREFLIGHT_DIR
+SPECEMBEDDING_REQUIRE_CUDA=1 python grouped_retrieval_evaluation.py predict --checkpoint SELECTED_CHECKPOINT --input FIXED_INPUT_DIR --manifest QUERY_MANIFEST --selection-freeze FROZEN_CHOICES --params PINNED_PARAMS --graph-cache FIXED_GRAPH_CACHE --device cuda:0 --output NEW_PREDICTION_DIR
+python grouped_retrieval_evaluation.py audit --prediction NEW_PREDICTION_DIR --input FIXED_INPUT_DIR --manifest QUERY_MANIFEST --output NEW_AUDIT_DIR
+```
+
+以上展示参数接口；正式运行仍由既有GPU准入与每卡任务限制安排，包在外部独立runtime
+的`run_with_storage.py`中，从固定源码运行。完成两类候选的逐query审计后，再使用
+上文`summarize`和`compare`生成完整报告，不把命令就绪或CPU构造通过写成补测完成。
 预测生成、独立模型测试审计及最终收益/退化分析尚未完成。当前批次模型决定冻结之前
 不生成或查看测试组成绩；下一步使用上述共享清单和缓存逐项补测已冻结的模型。
