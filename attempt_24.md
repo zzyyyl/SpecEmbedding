@@ -25,6 +25,9 @@ A24尚未完成最终checkpoint选优及模型审计。
 其checkpoint SHA为`dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`。
 A24重新随机初始化双塔；A12权重仅用于fresh评价，不写入A24初始模型。
 A12原按完整有效val选优，A24按simulation有效val选优；这种选择口径差异须随比较披露。
+本轮fresh A12已与历史epoch22分数的同query投影复核，各项Top-k一致；固定A12的
+simulation验证组指标低于其补集，详见[集中诊断](analysis/research_generalization_20260913.md#simulation子集与条件建模仅固定元数据和验证诊断范围)。
+这不改变本轮对照或验收标准，也不是A24收益的证据。
 
 主要问题：限定在测量条件较一致的simulation数据上训练，能否改善该子集的分子检索？
 该字段全部且仅对应原CE已知、Orbitrap/QTOF、`[M+H]+`；并非仅按加合物过滤，也不是
