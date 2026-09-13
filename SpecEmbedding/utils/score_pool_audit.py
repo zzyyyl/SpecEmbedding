@@ -158,6 +158,38 @@ def _state_logit_scale(state_dict: Mapping[str, Any]) -> float:
     return float(scale.item())
 
 
+def _scale_matches_state(state_scale: float, recorded_scale: Any) -> bool:
+    """Accept one float32 ULP of CPU/GPU exp variation, and reject other drift.
+
+    Refresh receipts record the device-side float32 ``exp(logit_scale)`` while
+    the independent audit recomputes it with the CPU torch kernel.  The A22
+    epoch-20 receipt differs by exactly one positive float32 ULP.  Requiring a
+    canonical float32 JSON value and a distance of at most one ULP preserves
+    the source-state binding without turning the check into a broad tolerance.
+    """
+
+    if isinstance(recorded_scale, bool) or not isinstance(recorded_scale, (int, float, np.integer, np.floating)):
+        return False
+    try:
+        recorded = float(recorded_scale)
+    except (TypeError, ValueError):
+        return False
+    if (not math.isfinite(recorded) or recorded <= 0 or recorded > 100
+            or not math.isfinite(float(state_scale)) or state_scale <= 0 or state_scale > 100):
+        return False
+    recorded32 = np.float32(recorded)
+    state32 = np.float32(state_scale)
+    # A legitimate receipt is serialized from a float32 scalar.  Reject a
+    # decimal perturbation that merely happens to fall inside the ULP window.
+    if float(recorded32) != recorded:
+        return False
+    if not np.isfinite(recorded32) or not np.isfinite(state32):
+        return False
+    recorded_bits = int(np.asarray(recorded32).view(np.uint32).item())
+    state_bits = int(np.asarray(state32).view(np.uint32).item())
+    return abs(recorded_bits - state_bits) <= 1
+
+
 def _read_array_record(
     record: Any,
     name: str,
@@ -427,7 +459,7 @@ def _audit_refreshes(
                  and _canonical_state_sha(state_payload["state_dict"]) == source_sha,
                  "Source model-state snapshot does not match its canonical tensor SHA")
         state_scale = _state_logit_scale(state_payload["state_dict"])
-        _require(math.isclose(state_scale, float(attempt.get("score_scale")), rel_tol=0.0, abs_tol=1e-6),
+        _require(_scale_matches_state(state_scale, attempt.get("score_scale")),
                  "Source model-state logit_scale differs from the recorded score scale")
         for name, expected in {
             "source_epoch": expected_source,
