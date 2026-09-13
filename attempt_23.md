@@ -2,10 +2,11 @@
 
 ## 状态与结果
 
-状态：**实现及完整输入预检通过，待单次派发，未训练；暂无最终结果**。
+状态：**正式流程已单次派发，尚未完成训练及审计；暂无最终结果**。
 用户优先要求的[A24 simulation专项](attempt_24.md)已完成且未晋升。
 本项实现经独立审核和主机CPU回归后，以`481f35d`提交并推送；真实完整输入预检已通过，
-单次派发请求已准备，尚未启动训练。预检不替代实际逐轮计数、选优及完成审计。
+已核验控制器及真实入口进程、独立运行环境，完成数据与验证索引导入后进入fresh A12重编码。
+各GPU阶段分别等待既定准入；派发与基线重编码均不替代实际训练计数、选优及完成审计。
 本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
 已重新核验A12 parent与本地依据，不继承A24的子集设置。incumbent仍为A12。
 
@@ -126,7 +127,7 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 | raw/mean来源 | `alignment42_topk256/weight_averaging/stage2/`，保留逐轮原state、均值与来源回执 |
 | 配置与完整输入准备 | 外部项目根`audits/optimization_a23_preparation_20260914/`，含`source_params.yaml`与预检回执 |
 | 实现验收 | 外部项目根`audits/optimization_a23_acceptance_20260914/receipt.json`，绑定代码及原始测试工件 |
-| 单次派发与退出 | 外部项目根`audits/optimization_a23_launch_20260914/`，含请求、控制器与实际进程/退出回执；准备请求不代表已派发 |
+| 单次派发与退出 | 外部项目根`audits/optimization_a23_launch_20260914/`，保留`request.json`、`dispatch.lock`、`process.json`、`controller.log`及退出后生成的`exit.json` |
 | 完成审计、机制诊断与决定 | 外部项目根`audits/optimization_a23_20260914/`，验收前不预填完成状态 |
 
 已生成的只读审查草稿为外部项目根
