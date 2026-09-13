@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；完整元数据与固定输入审计、历史模型构造检查、预测及CPU汇总入口实现已完成，正式补测待完成，尚无本项目新测试结果**。
+状态：**执行中；21个模型的测试选优清单已冻结，补测批次已启动并完成首项CPU预检，正在后台等待GPU；预测、测试审计与最终分组结果尚未完成**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -11,8 +11,9 @@
 基线与改进模型共用同一test清单、Mass/Formula候选、二维身份、去重/并列规则和evaluator。
 主要比较保留各实验原parent；共同A12比较另标背景，不能把不同parent混为同一对照。
 
-当前受控批次继续仅凭训练/验证证据决定第二项、超参数、CE处理及checkpoint；本批
-尝试决定和选优冻结后才生成并查看测试分组成绩。不按epoch运行测试或用测试组成绩晋升。
+当前受控批次A14/A22已仅凭训练/验证证据完成模型、超参数、CE处理与checkpoint的最终
+决定，两项均未晋升；批次决定提交为`ee343b9`。测试选择清单在该决定后冻结，才启动
+补测。不按epoch运行测试或用测试组成绩晋升，也不据测试分组得分选择后续设置。
 未晋升但有合格权重的前序尝试也纳入清单，不只保留表现好的模型。单seed结果不证明
 显著性或SOTA，反复验证集选模的边界保持。
 
@@ -165,8 +166,12 @@ Mass的8个无效源条目随重复测量形成31个query加权候选条目，�
 epoch16及其完成审计、最终不晋升决定；从相同固定评价源码完成CPU严格构造与加载。
 该增补SHA-256为`3c1dd30d35af1c43a862d772a1a162929e6cc98716ea0731bfa1cba93469d767`，
 原库存和A14增补均保留；使用时合并两份增补并解除A20待完成项。
-目前为19个已完成尝试及另一个早期r4 parent；A11/A15延后，新登记A22准备中。
-所有入库模型的tokenizer均为max_len100；没有执行forward或生成测试freeze。
+`model_inventory_addendum_a22_20260913/addendum.json`进一步补入[A22](../attempt_22.md)选中
+epoch28及其恢复审计、最终未晋升决定，SHA-256为
+`74be3707fd6dc5d752c8c27368daca0e576ef5bfa2200e0038cc8471b6d71d17`。
+该增补重新核验82项模型来源工件绑定，从相同预测源码完成A22严格CPU构造；未执行forward。
+目前为20个已完成尝试及早期r4 parent，共21个模型；A11/A15延后，无可补测训练结果。
+全部tokenizer均为max_len100；完整冻结清单与校验回执见下节，不覆盖上述历史库存。
 
 `r4_alignment_scope_audit/receipt.json`核对了r4原固定源码、配置、数据指纹、20轮原始
 train194,119/val19,423日志及选优文件，保留当时按验证contrastive loss选出的epoch15。
@@ -201,16 +206,16 @@ float32分数、预测mask、二维正例mask和逐query失败原因，CPU审计
 没有CPU回退、缩小batch自动重试或既有输出覆盖。
 正式预测的独立源码已准备在`/data1/zyl/repos/SpecEmbedding-grouped-predict-20260912/`，
 detached HEAD为`a6ada3dffb815feedc393fc90d5f74bdbef64511`，准备后工作树干净。
-这里只准备固定源码，尚未派发预测或创建新的GPU等待器。
+该固定源码由下述独立批次入口调用；保持源码与配置不变。
 
 七个相关测试模块共123项通过，覆盖并列与完整分母、第二个谱图batch失败后保留此前
 结果、条件重放、来源隔离及CUDA计时API；Ruff、compileall与`git diff --check`通过。
 另对库存中的17个尝试及r4 parent逐一执行CPU严格构造与权重加载，18个均通过；未进行
-模型forward，也没有生成可执行测试freeze或读取测试成绩。回执集中于外部评价根的
+模型forward，该次构造检查未生成测试freeze或读取测试成绩。回执集中于外部评价根的
 `model_construction_audit/{summary.json,protocol.json,models/}`；主代理复核了51个绑定
 文件的实际SHA。该检查不替代正式GPU执行前的完整输入预检和运行后审计。
 
-先完成本批train/val决定，再准备不可变的`selection-freeze`：使用
+本批train/val决定已完成，不可变的`selection-freeze`已通过21个模型的逐项校验：使用
 `model_choices_frozen_before_test`状态、`test_used_for_selection: false`，列出允许的
 checkpoint SHA及每个对应的selection路径/SHA，并绑定独立最终决定文件的路径/SHA。
 仅从`--params`读取`retrieval_validation`设置；不使用命令行覆盖batch或workers。
@@ -226,5 +231,46 @@ python grouped_retrieval_evaluation.py audit --prediction NEW_PREDICTION_DIR --i
 以上展示参数接口；正式运行仍由既有GPU准入与每卡任务限制安排，包在外部独立runtime
 的`run_with_storage.py`中，从固定源码运行。完成两类候选的逐query审计后，再使用
 上文`summarize`和`compare`生成完整报告，不把命令就绪或CPU构造通过写成补测完成。
-预测生成、独立模型测试审计及最终收益/退化分析尚未完成。当前批次模型决定冻结之前
-不生成或查看测试组成绩；下一步使用上述共享清单和缓存逐项补测已冻结的模型。
+预测生成、独立模型测试审计及最终收益/退化分析尚未完成。测试组成绩仅用于已冻结模型
+的完整描述与公平比较；不改变本批最终决定或指导下一批模型选择。
+
+## 已冻结批次与运行入口
+
+`metadata/selection_freeze.json`绑定21个唯一checkpoint与各自selection，状态为
+`model_choices_frozen_before_test`，`test_used_for_selection: false`；决定文件为
+`/data1/zyl/SpecEmbedding/audits/optimization_batch_decision_20260913/decision.json`。
+`metadata/frozen_model_inventory.json`保存合并库存及原parent映射；
+`metadata/selection_freeze_verification.json`记录实际预测入口逐模型校验通过。
+冻结清单SHA-256为`b2ea75e8af4d105243071a170751082de909d4d445bda3baff033ba64eedaeae`。
+
+[`run_grouped_retrieval_batch.py`](../run_grouped_retrieval_batch.py)及公共实现
+[`grouped_retrieval_batch.py`](../SpecEmbedding/utils/grouped_retrieval_batch.py)提交为`238ccaa`，
+运行副本`/data1/zyl/repos/SpecEmbedding-grouped-batch-20260913/`固定在该提交。
+批次按不可变`metadata/batch_plan_20260913.json`执行21模型×Mass/Formula，共42次预测，
+逐项先CPU预检，再GPU推理、独立CPU审计；每模型两类完成后汇总，最后完成20项原parent
+配对比较。A06提供指纹缓存，A09提供图及指纹缓存，其余GINE模型只提供图缓存。
+主预测统一使用固定参数中的分子batch512、谱图batch128、workers4，不通过CLI覆盖。
+
+新批次入口的41项相关回归检查、Ruff、compile及diff检查通过，回执集中于
+`/data1/zyl/SpecEmbedding/audits/grouped_batch_acceptance_20260913/`。
+`metadata/batch_plan_verification_20260913.json`再次核对全部来源绑定、输出隔离及固定
+源码，状态为`complete_batch_plan_validation_no_dispatch`；这些均不代表测试成绩。
+计划SHA-256为`718d33a2f8b462b6b2da6e58dfb26addcefba454f35aaab2ed670b2952749d2b`。
+
+正式控制器由`run_with_storage.py`在独立tmux server中后台运行；每次GPU阶段重新等待
+物理GPU0/1中任一卡空闲显存至少10,000 MiB，利用率仅记录，30秒轮询、连续120秒并在
+派发前复查，按UUID映射到显式`cuda:0`。各阶段串行，本批同时至多占用一张GPU；
+既有项目GPU任务冲突在启动前核查，其他用户任务保持不动。该规则不保证算力独占。
+首次r4/Mass预检已通过全部17,556条query核验；随后进入GPU准入等待，尚无预测结果。
+不复用已有输出、不自动重试；失败保留日志、状态和锁，先诊断再决定恢复方式。
+
+集中运行与结果入口（下列相对路径均位于外部评价根`evaluations/grouped_v15_20260912/`）：
+
+- `batch_launch_20260913/{launch.py,launch.json,dispatch_request.json,host_preflight.json,child_launch.json,runner.log}`：固定源码、实际命令、资源与进程身份；退出后生成`exit.json`。
+- `batch_20260913/status.json`及`logs/`：阶段状态和完整原始日志；等待不等于预测已启动。
+- `batch_20260913/models/<model>/{mass,formula}/{preflight,prediction,audit}/`：逐模型逐候选的预检、分数/逐query证据及独立重放审计。
+- `batch_20260913/models/<model>/summary/`：完成后生成`report.md`、`metrics.json`、`mass_queries.jsonl`、`formula_queries.jsonl`及回执。
+- `batch_20260913/comparisons/<model>__vs__<parent>/paired_changes.json`：完成后生成同query收益/退步配对结果。
+- 控制器runtime为`/data1/zyl/SpecEmbedding/runtime/grouped_batch_controller_20260913/`，各子阶段runtime为独立的`grouped_batch_stages_20260913/`；只读输入缓存共享，学习嵌入与输出按模型隔离。
+
+当前无完整或分组测试指标表，待对应预测及审计完成后回填，不以缺少结果挑选性排除模型或查询。
