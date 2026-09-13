@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；A12/A24独立分组测试后台已派发，验证决定已冻结；原21模型队列保留修复和冻结准备、继续延后，尚无最终分组结果**。
+状态：**执行中；A12完整Mass/Formula测试与分组审计已完成，A24剩余评价后台执行中；验证决定已冻结，原21模型队列继续延后**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -90,7 +90,7 @@ Mass称为质量候选检索，Formula明确称formula-conditioned retrieval。�
 详细实现以对应源文件为准，本项目继续复用自己的完整清单和统一evaluator。
 
 本项目输出统一位于`/data1/zyl/SpecEmbedding/`下新版本评价目录。实际清单、脚本、
-完整/分组指标表、逐query记录、独立审计及运行成本在生成后回填；目前不预填成绩。
+完整/分组指标表、逐query记录、独立审计及运行成本集中于本文末的独立补测入口。
 
 ## 已固定的元数据清单与CPU入口
 
@@ -231,7 +231,7 @@ python grouped_retrieval_evaluation.py audit --prediction NEW_PREDICTION_DIR --i
 以上展示参数接口；正式运行仍由既有GPU准入与每卡任务限制安排，包在外部独立runtime
 的`run_with_storage.py`中，从固定源码运行。完成两类候选的逐query审计后，再使用
 上文`summarize`和`compare`生成完整报告，不把命令就绪或CPU构造通过写成补测完成。
-预测生成、独立模型测试审计及最终收益/退化分析尚未完成。测试组成绩仅用于已冻结模型
+原21模型批次的预测、独立测试审计与配对分析尚未完成；A12独立补测结果见本文末。测试组成绩仅用于已冻结模型
 的完整描述与公平比较；不改变本批最终决定或指导下一批模型选择。
 
 ## 已冻结批次与运行入口
@@ -291,7 +291,7 @@ CPU预检和GPU准入通过，但预测器读取清单中不存在的`smiles`字
 预测/分组输出及错误绑定拒绝已覆盖，主代理另运行19项目标回归、Ruff及diff检查通过。
 新固定源码和r2恢复准备已保留，按用户要求先完成A24，暂不派发原42项队列。
 本次失败目录、锁和退出回执不变，不重发原命令。
-尚无成功预测或新测试成绩；任何新GPU派发前仍需重新核验本项目各阶段的资源占用。
+该原批次尚无成功预测或新测试成绩；任何新GPU派发前仍需重新核验本项目各阶段的资源占用。
 
 集中运行与结果入口（下列相对路径均位于外部评价根`evaluations/grouped_v15_20260912/`）：
 
@@ -303,7 +303,7 @@ CPU预检和GPU准入通过，但预测器读取清单中不存在的`smiles`字
 - 控制器runtime为`/data1/zyl/SpecEmbedding/runtime/grouped_recovery_controller_20260913/`，各子阶段runtime为独立的`grouped_recovery_20260913/`；只读输入缓存共享，学习嵌入与输出按模型隔离。
 - 原`batch_launch_20260913/`和`batch_20260913/`保留失败回执、日志及锁，不用于恢复结果。
 
-当前无完整或分组测试指标表，待对应预测及审计完成后回填，不以缺少结果挑选性排除模型或查询。
+该原批次尚无完整或分组测试指标表，不以缺少结果挑选性排除模型或查询；A12独立结果见下节。
 
 r2恢复准备位于同一外部评价根：`metadata/batch_recovery_plan_20260913_r2.json`及
 `batch_recovery_launch_20260913_r2/`。predictor固定为
@@ -327,19 +327,56 @@ controller和新batch尚未启动，恢复时重新核验资源、源码和原�
 17,556条test入口。新旧profile分别冻结，双方使用同一evaluator、候选输入和图缓存。
 
 本项复用上述已审计`inputs_r3`、query manifest与Mass/Formula图缓存，保存独立学习表示
-和输出。A12/A24在物理GPU1/0各自独立准入后并行评价；每卡仅本项一个GPU阶段，
-各自Mass/Formula顺序执行，独立固定配置和短外部runtime，失败不覆盖或自动重试。
+和输出。A12已完成Mass/Formula预测、独立CPU重放和分组汇总。A24剩余阶段使用
+GPU0/1候选池逐阶段准入，每卡最多一个本项目GPU阶段；其Mass/Formula顺序执行，
+独立固定配置和短外部runtime，保持10,000MiB门槛、120秒连续满足及最终复查。
 两模型均报告完整test及全部预定条件组，simulation9,954条为A24预登记主子集，
 CE缺失不自动计失败。原21模型freeze和r2恢复计划不混入A24、也不重复派发。
-控制器已单次后台派发，两模型完整Mass预检均通过；A12已进入预测阶段，A24等待GPU0。
-当前版本按指定卡等待，不自动迁移。预测完成、独立重放及最终分组报告分别核验，
-不把阶段进程存在写成完整测试完成。实际命令与关键输入均由不可变请求绑定。
+原控制器在A12完成、A24尚未开始任何预测时停止，原退出和无模型子进程核验见
+`launch/stop_waiting_a24.json`。新控制器只续接A24及配对比较，复用A12已完成报告，
+新输出为`a24_r2/`，不覆盖原目录或删除锁；实际命令与关键输入仍绑定原不可变请求。
 
 集中入口（相对新评价根）：
 
 - `launch/{controller.py,build_request.py,request.json,review.json,check_only.json}`：外部固定编排脚本、完整命令及审核回执；实际模型/evaluator仍来自上述固定源码。
 - `launch/{dispatch_request.json,dispatch_receipt.json,identity.json,wrapper.log,exit.json}`：独立tmux派发、身份及最终退出；tmux返回成功不等于预测成功。
-- `run/status.json`、`run/logs/`、`run/exits/`：各路阶段状态、独立原始日志与退出回执；总单次锁保留。
-- `{a12,a24}/{mass,formula}/{preflight,prediction,audit}/`：完整预检、逐query分数/记录与独立CPU重放。
-- `{a12,a24}/report/`、`a12_vs_a24_compare/`：完成后生成完整/分组指标及同query配对变化。
-- 控制器runtime为外部项目根`rt/g24c/`，15个子阶段分别为`rt/g240/`至`rt/g2414/`；两路不复用可写缓存或日志。
+- `run/status.json`、`run/logs/`、`run/exits/`：原控制器阶段快照和退出回执；终态结合停止回执，不改写旧快照。
+- `launch_r2/{controller.py,dispatch_request.json,dispatch_receipt.json,status.json,runner.log,exit.json}`及`logs/`、`exits/`：当前A24续接的命令、状态和回执；单次锁保留。
+- `{a12,a24_r2}/{mass,formula}/{preflight,prediction,audit}/`：完整预检、逐query分数/记录与独立CPU重放；原`a24/mass/preflight/`保留。
+- `a12/report/`：已完成报告；`a24_r2/report/`、`a12_vs_a24_compare_r2/`：剩余评价完成后生成A24报告及同query配对变化。
+- 原控制器runtime为外部项目根`rt/g24c/`，原阶段为`rt/g240/`至`rt/g2414/`；新A24八阶段为`rt/g24r0/`至`rt/g24r7/`，可写缓存和日志均不复用。
+
+### A12已完成的完整测试与固定分组
+
+A12为seed42、原完整验证选中的epoch22。以下均为**测试集**结果，R为Recall；
+Formula是formula-conditioned retrieval。所有非空组的目标覆盖率和有效候选预测覆盖率
+均为100%，执行失败和无法评价query均为0；Mass原无效图造成31个候选条目排除，
+保留原始分母及源候选覆盖统计，不能把报告四舍五入的100.00%视为所有源条目都可预测。
+原始CE缺失7,394条均保留；本模型未使用CE/仪器输入，实际值来源记为`unused_by_model`。
+
+| 分组 | N | Mass R@1 / R@5 / R@20（%） | Mass MRR | Formula R@1 / R@5 / R@20（%） | Formula MRR |
+| --- | ---: | --- | ---: | --- | ---: |
+| 完整test | 17,556 | 15.53 / 37.76 / 65.14 | 0.271398 | 12.79 / 29.78 / 55.63 | 0.220396 |
+| simulation=True | 9,954 | 12.91 / 34.60 / 61.54 | 0.243031 | 8.36 / 26.86 / 53.44 | 0.181990 |
+| simulation=False | 7,602 | 18.96 / 41.91 / 69.85 | 0.308541 | 18.59 / 33.60 / 58.51 | 0.270684 |
+| 原CE已知 × [M+H]+ | 9,957 | 12.91 / 34.59 / 61.53 | 0.242967 | 8.36 / 26.86 / 53.42 | 0.181940 |
+| 原CE已知 × [M+Na]+ | 205 | 6.34 / 32.68 / 74.15 | 0.198777 | 6.83 / 21.95 / 52.20 | 0.165176 |
+| 原CE缺失 × [M+H]+ | 4,109 | 21.10 / 45.92 / 69.14 | 0.332889 | 20.69 / 36.16 / 61.55 | 0.293251 |
+| 原CE缺失 × [M+Na]+ | 3,285 | 17.08 / 37.50 / 70.50 | 0.285191 | 16.71 / 31.14 / 55.16 | 0.249276 |
+| 仪器缺失 | 409 | 19.07 / 46.70 / 77.51 | 0.323936 | 16.14 / 32.27 / 59.90 | 0.254049 |
+| Orbitrap | 14,723 | 16.00 / 38.13 / 64.84 | 0.275232 | 13.71 / 30.60 / 56.02 | 0.228968 |
+| QTOF | 2,424 | 12.09 / 34.03 / 64.89 | 0.239248 | 6.60 / 24.38 / 52.56 | 0.162652 |
+
+simulation二分和CE×加合物四分分别互斥且各自合计17,556，无重复或遗漏；仪器视图
+另外列出，不与这些行求总和。其他仪器组为0条，原报告保留该空组。
+主代理已重新校验报告文件SHA，并从逐query排名独立复算全部非空组的Top-1/5/10/20和MRR。
+完整精度、Top-10、覆盖计数和失败原因见
+[完整报告](/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a12/report/report.md)、
+[机器可读指标](/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a12/report/metrics.json)；
+同目录`mass_queries.jsonl`、`formula_queries.jsonl`、`query_manifest.json`和`receipt.json`
+保存逐query交付及来源。Mass/Formula实际forward分别128.76/112.47秒，峰值CUDA reserved
+约1.01/0.80GiB；这是预测阶段测量，不含排队、预检、CPU审计或训练成本。
+
+A12在simulation群体的描述性指标低于其补集，但群体组成、候选难度等同时不同，
+不能归因为CE或加合物。A24的收益/退步须待同清单配对完成后回答；不根据这些test
+分组修改A24已冻结决定，也不据此选择A23/A25的设置。

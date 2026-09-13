@@ -124,8 +124,10 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 独立controller/阶段runtime分别为外部项目根内`rt/a24_c/`、`rt/a24_s/`。
 实现验收回执见`audits/optimization_a24_code_review_20260913_r2/implementation_validation.json`；
 历史失败与复测回执保留于原工件；实现检查不代表模型收益或模型完成审计。
-训练与验证审计工件已生成；A12/A24的完整Mass测试预检均通过，后台分别运行各自
-GPU评价流程，独立重放与最终分组结果仍待完成；实时阶段见评价根`run/status.json`。
+训练与验证审计工件已生成；A12完整Mass/Formula测试与分组审计已完成，A24的剩余
+评价和配对比较仍在后台执行，实时阶段见评价根`launch_r2/status.json`。
+原等待控制器在A24尚未开始预测时已停止，续接使用GPU0/1候选池及新输出目录，
+停止核验与原锁保留；不重复A12预测，详见分组评价集中记录。
 
 | 内容 | 位置 |
 | --- | --- |
@@ -137,7 +139,7 @@ GPU评价流程，独立重放与最终分组结果仍待完成；实时阶段�
 | 完整轨迹及资源 | `alignment42_topk256/align_train.log`、`resources/`、`candidate_training/`、`validation_retrieval/` |
 | 完成验证审计 | 外部项目根`audits/optimization_a24_simulation_20260913/receipt.json` |
 | 测试前验证决定及独立复核 | 外部项目根`audits/optimization_a24_simulation_decision_20260914/decision.json`、`independent_review.json` |
-| 固定完整test/各子集交付 | 外部项目根`evaluations/grouped_a12_a24_20260914_topk256/`；`metadata/`分别绑定A12旧profile和A24 schema2，不覆盖原21模型冻结计划 |
+| 固定完整test/各子集交付 | 外部项目根`evaluations/grouped_a12_a24_20260914_topk256/`；A12完成报告为`a12/report/`，A24续接为`a24_r2/`，最终配对为`a12_vs_a24_compare_r2/`；`metadata/`分别冻结两模型，不覆盖原21模型计划 |
 
 已有CPU准备证据位于上述准备根的`identity_aware_v2/`（完整原始记录绑定、计数和
 六条排除映射）及`coder_profile_v2/candidate_v2_acceptance.json`（完整子集的候选身份与
