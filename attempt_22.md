@@ -2,9 +2,32 @@
 
 ## 状态与结果
 
-状态：**训练已正常早停，后置审计数值故障已修复，独立完成审计中；暂无最终结果**。
+状态：**已完成训练、独立完成审计、机制诊断及最终决定；未晋升，保留A12**。
 本项为[受控优化批次](analysis/optimization_batch_20260912.md)的第二项，也是本批最后一项
-新增正式模型尝试；A14已完成未晋升，既有A20收尾不计入新增名额。不据实现完成预填收益。
+新增正式模型尝试；A14亦未晋升，既有A20收尾不计入新增名额。本批结束，不追加第三项。
+
+固定seed42，完整有效验证集19,423条、Mass自然候选、二维InChIKey与既定图排除/并列
+规则；按Top-1优先、MRR破同分选中**epoch28**，正常早停于33轮。下表全部来自同一
+选中checkpoint，与本run重新编码的A12比较；不是test结果，也不拼接其它epoch最高值。
+
+| 指标 | 本轮fresh A12 | A22 epoch28 | 变化 |
+| --- | ---: | ---: | ---: |
+| Top-1 | 17.3351% | 18.9260% | +1.5909个百分点 |
+| Top-5 | 40.6992% | 38.8251% | −1.8741个百分点 |
+| Top-10 | 55.6196% | 49.7040% | −5.9157个百分点 |
+| Top-20 | 67.5642% | 62.6525% | −4.9117个百分点 |
+| MRR | 0.292384 | 0.292857 | +0.000472 |
+
+Top-1改善、MRR小幅提高，但Top-5/10/20退步超容差，全部五个保留Pareto候选也未通过
+既定整体晋升规则。完整33轮计数、刷新池、采样、验证轨迹和选优已审计；原runner的
+后置审计故障记录保留，独立恢复完成回执另存，不把原失败状态改写为正常结束。
+
+机制判断：高分负例关注确实增强，但预登记的整体检索改善预测未成立。固定来源分数上，
+混合采样的实际负例分区覆盖为26.3023%，同预算均匀为6.7491%；完整验证Top-1净增309条，
+Top-20净失954条。二维目标身份等权后Top-1反而下降0.8475个百分点，提示收益与结构
+频次/组成有关，尚不能证明其因果原因。详细定义和完整迁移见
+[本批完成判断](analysis/optimization_batch_20260912.md#a22完成结果与本批决定)。
+停止本配置的比例、预算和刷新周期扫描；不据本次失败否定所有模型分数负例方法。
 
 ## Parent、唯一假设与执行理由
 
@@ -81,10 +104,14 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 身份池与state每次刷新独立保存，不跨权重复用。构造参数或来源变化停用旧缓存并重建，
 保留活跃引用与原工件。全部可写cache/runtime/输出在`/data1/zyl/SpecEmbedding/`。
 
-当前实测刷新＋构建/保存/加载约665.38秒；每5轮摊销约133.08秒，相对A12原完整epoch
-均值704.50秒约18.89%。不含本轮额外独立审计、进程初始化或共享主机变化，不能保证
-同等训练时长。若同A12的27轮停止，原epoch时间约5.28小时，5次刷新约再0.92小时；
-只是成本情景，不预定早停轮数。CPU诊断进程峰值RSS约3.75 GiB，pool载荷约735.4 MiB；
+本轮实际33轮累计23,473.94秒（6.52小时），含数据加载、训练、六次刷新、验证及保存；
+不含排队、输入准备、fresh parent评价与独立后置审计。模型9,046,985参数，逐epoch
+PyTorch峰值allocated约3.65 GiB、reserved约8.54 GiB；不是整机显存或独占资源测量。
+恢复完成审计另用27.71分钟；随后独立工件重哈希与机制诊断合计10.22分钟。
+
+启动前工程测量的刷新＋构建/保存/加载为665.38秒，每5轮摊销相对A12原完整epoch约
+18.89%；这是当时的成本依据，不是本轮实际训练耗时或提速结论。
+CPU工程诊断进程峰值RSS约3.75 GiB，pool载荷约735.4 MiB；
 4个fork worker已对完整工程pool重放，采样结果与单进程参考逐条一致，含启停约7.38秒；
 这是纯采样测量，不含图/谱增强或模型计算；真实跨轮worker接线另通过合成CPU验证。
 刷新峰值reserved
@@ -101,14 +128,16 @@ D33的A12分数和工程pool不能作为本轮训练池。当前scale只在身�
 固定源码为`/data1/zyl/repos/SpecEmbedding-opt-a22-20260913/`，
 detached commit `9f7d4fad8db694569b1ae2fd59d4e74aad49d873`。
 
-| 内容 | 正式run内路径（选优文件已保存，完成审计尚未通过） |
+| 内容 | 正式run内路径（外部审计/决定另列） |
 | --- | --- |
 | 配置与派发 | `runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log` |
 | 同一选中模型 | `alignment42_topk256/best_model_stage2.pth`、同目录`alignment_selection.json` |
 | fresh parent | `baseline_validation/metrics.json` |
 | 完整轨迹 | `alignment42_topk256/align_train.log`、同目录`resources/`、`candidate_training/`、`validation_retrieval/` |
 | 刷新来源与pool | `score_pool_refresh/source_epoch005_epochs006-010/`及后续各固定区间；源state、完整bank/分数/mask、query映射、pool与安装回执 |
-| 完成审计与决定 | 外部项目根`audits/optimization_a22_recovery_20260913/`保存独立恢复审计；完成回执与最终决定仍待 |
+| 完成审计 | 外部项目根`audits/optimization_a22_recovery_20260913/receipt.json`及`verification.json` |
+| 机制诊断 | 外部项目根`audits/optimization_a22_mechanism_20260913/results/`下`partition/`与`migration/`的`summary.json`及逐query NPZ |
+| 最终决定 | 外部项目根`audits/optimization_a22_decision_20260913/decision.json`；绑定上述审计、诊断、同一checkpoint与fresh parent |
 
 已有工程证据：`audits/train_candidate_refresh_feasibility_20260912/gpu_verification.json`、
 `audits/model_score_pool_cost_20260913/receipt.json`及独立读回`verification_r2.json`；均为工程诊断，
@@ -124,16 +153,12 @@ fork训练/spawn刷新四worker跨轮重放、CPU回归及静态检查；既有�
 及`cpu_inputs/verification.json`，覆盖194,119条train与19,423条val，来源指纹一致；
 预检不是正式训练或模型收益。
 
-正式入口已完成fresh parent评价及A22训练，使用物理GPU1、逻辑`cuda:0`。
-私有socket为`/tmp/specembedding-opt-a22-20260913-0400/tmux.sock`，
-session `a22`。准确命令、源码/环境与原进程身份集中于准备目录的`formal_launch.py`、
-`formal_tmux_dispatch.json`、`formal_launch.json`及`formal_launch_verification.json`；
-训练设备、源配置与已观察轮次的全量计数核验见`formal_training_verification.json`。
-原训练正常早停且保存选优与权重，随后入口CPU审计在源模型`logit_scale`一致性检查失败；
-`formal_exit.json`与`formal_launcher.log`保留失败返回及完整栈，原进程均已退出。
-本次基础设施故障不等于失败模型，也不改变训练设置；`949b095`修复跨设备float32尺度
-比较，`7431e2e`增加显式只读恢复审计。原训练源码、工件和失败状态均保留；独立完整
-审计已启动，晋升决定仍待。原因、验收及工件绑定集中于
+准确命令、环境与原进程身份集中于准备目录的`formal_launch.py`、`formal_tmux_dispatch.json`、
+`formal_launch.json`及`formal_launch_verification.json`；原进程均已退出。
+`formal_exit.json`与`formal_launcher.log`保留原后置审计失败返回及完整栈。
+`949b095`修复跨设备float32尺度比较，`7431e2e`增加显式只读恢复审计；修复不改变训练
+设置，原训练源码、工件和失败状态均保留。独立完成审计及349项工件指纹读回均通过；
+仅重放保存分数和采样，不声称重新执行模型forward。原因、验收及绑定集中于
 [后置审计修复](analysis/optimization_batch_20260912.md#a22后置审计修复)。
-预登记机制诊断的CPU入口已实现并验收（`da8ae0f`），实现证据集中于
-[固定诊断读法](analysis/optimization_batch_20260912.md#a22机制诊断的固定读法)；尚未执行本轮正式诊断。
+预登记机制诊断的CPU入口（`da8ae0f`）已完成本轮执行；实现证据与结果边界集中于
+[固定诊断读法](analysis/optimization_batch_20260912.md#a22机制诊断的固定读法)。
