@@ -2,11 +2,12 @@
 
 ## 状态与结果
 
-状态：**正式流程已单次派发，尚未完成训练及审计；暂无最终结果**。
+状态：**正式训练中，尚未完成最终选优及审计；暂无最终结果**。
 用户优先要求的[A24 simulation专项](attempt_24.md)已完成且未晋升。
 本项实现经独立审核和主机CPU回归后，以`481f35d`提交并推送；真实完整输入预检已通过，
-已核验控制器及真实入口进程、独立运行环境，完成数据与验证索引导入后进入fresh A12重编码。
-各GPU阶段分别等待既定准入；派发与基线重编码均不替代实际训练计数、选优及完成审计。
+fresh A12重编码已完成，正式训练已启动；实际训练进程绑定固定源码、独立runtime与GPU0 UUID。
+CPU独立重放与启动回执的两组完整state指纹及参数名指纹一致，确认seed42从头初始化。
+启动核验不替代逐轮完整训练计数、最终选优及完成审计；各GPU阶段分别执行既定准入。
 本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
 已重新核验A12 parent与本地依据，不继承A24的子集设置。incumbent仍为A12。
 
@@ -113,10 +114,10 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 
 ## 集中工件入口
 
-计划正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a23_20260914_topk256/`。
+实际正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a23_20260914_topk256/`。
 固定源码：`/data1/zyl/repos/SpecEmbedding-a23-weightavg-20260914/`，detached
 `481f35d7dde9da2fdbff4bcfd1c46e2f8354f3d2`；独立runtime为外部项目根`rt/a23f0/`。
-配置与实现验收回执已生成；下表中的训练、选优与完成审计仍为**预登记去向**。
+配置、启动核验与fresh parent工件已生成；训练轨迹仍在写入，最终选优与完成审计尚未完成。
 
 | 内容 | 计划位置 |
 | --- | --- |
@@ -128,6 +129,7 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 | 配置与完整输入准备 | 外部项目根`audits/optimization_a23_preparation_20260914/`，含`source_params.yaml`与预检回执 |
 | 实现验收 | 外部项目根`audits/optimization_a23_acceptance_20260914/receipt.json`，绑定代码及原始测试工件 |
 | 单次派发与退出 | 外部项目根`audits/optimization_a23_launch_20260914/`，保留`request.json`、`dispatch.lock`、`process.json`、`controller.log`及退出后生成的`exit.json` |
+| 初始化及设备复核 | 同一launch目录`initialization_replay_review.json`，绑定原初始化回执、CPU重放指纹与训练进程身份 |
 | 完成审计、机制诊断与决定 | 外部项目根`audits/optimization_a23_20260914/`，验收前不预填完成状态 |
 
 已生成的只读审查草稿为外部项目根
@@ -135,4 +137,4 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 其中RNG probe没有模型forward或训练，只检查随机状态语义，不代表本地模型收益。
 
 文献与前置诊断集中于[本批证据](analysis/research_generalization_20260913.md)，不重复复制
-逐轮分数或进度。当前准备状态不改变论文计划，论文更新保持暂停。
+逐轮分数或进度。当前训练不改变论文计划，论文更新保持暂停。
