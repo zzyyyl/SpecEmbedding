@@ -2,20 +2,17 @@
 
 ## 状态与结果
 
-状态：**独立实现审核与验收准备中，未训练；暂无最终结果**。
-2026-09-13用户要求先完成[A24 simulation专项](attempt_24.md)，再继续其他任务。
-优先执行的A24已完成且未晋升。本项实现正在独立源码中审核；完整验收与正式输入准备尚未完成，
-不派发训练，不改动A24固定源码或评价进程。
-七个初版实现文件已逐字节归档至外部项目根
-`audits/optimization_a23_deferred_20260913/`，`receipt.json`绑定文件SHA及原tracked patch；
-对应Git stash对象为`f478cb7b959daecf26b1f659780e857a4aefa1ec`。主工作树不保留这些
-未审核代码，A24在独立源码中开发；恢复本项时先审核归档，不直接覆盖后续主线。
+状态：**实现及完整输入预检通过，待单次派发，未训练；暂无最终结果**。
+用户优先要求的[A24 simulation专项](attempt_24.md)已完成且未晋升。
+本项实现经独立审核和主机CPU回归后，以`481f35d`提交并推送；真实完整输入预检已通过，
+单次派发请求已准备，尚未启动训练。预检不替代实际逐轮计数、选优及完成审计。
 本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
-恢复前重新核验优先级、parent与资源，不自动衔接到A24后。A14/A22旧批次已经关闭，incumbent仍为A12。
+已重新核验A12 parent与本地依据，不继承A24的子集设置。incumbent仍为A12。
 
-原实现的只读审查指出：尚缺完整排名重放、mean state与选优快照直接绑定、
-初始化回执及孤儿工件拒绝。对应补齐和CPU回归是正式运行的前置条件，不能把归档
-文件哈希一致当作实现验收。审查回执见下方集中入口。
+原审查要求的完整排名重放、mean state与选优快照绑定、初始化回执及孤儿工件拒绝已补齐。
+共享DataLoader随机流保持原推进，CPU初始化重放不触碰CUDA，均值验证仅保护模型所用设备。
+验收及两条沙箱IPC阻塞测试的退出与主机重测证据集中于下方回执；既有文档路径审计失败保留，
+本次没有新增代码路径违规。初版归档继续保留于`audits/optimization_a23_deferred_20260913/`。
 
 沿用MassSpecGym v1.5、官方structure-disjoint划分、Mass自然候选、二维InChIKey与
 既定候选/并列规则，seed42；完整train194,119条，val19,429条保留六项排除后19,423条。
@@ -107,15 +104,18 @@ A12原27轮训练/验证/保存累计约5.28小时，仅作规划参照，不是
 约173MiB，另需float64累加空间；独立均值模型GPU参数约34.5MiB，均为载荷估算，
 不替代峰值显存或墙钟实测。原A12峰值allocated约3.665GiB，仍执行既定准入复查。
 
-准备独立固定源码、配置、输出及runtime，A23仅等待物理GPU0，UUID显露后使用显式
-cuda:0；分组补测新队列仅用物理GPU1。每卡最多一个本项目GPU阶段，10,000MiB空闲、
+已固定独立源码与配置；A23仅等待物理GPU0，通过已有单卡pool只显露该GPU的UUID，使用显式
+cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填满双卡新增模型尝试。
+每卡最多一个本项目GPU阶段，10,000MiB空闲、
 利用率仅记录、30秒轮询、连续120秒和派发前复查；无资源时等待，不改batch或训练量。
 正式派发前须核验完整输入、parent、模块来源与环境，不能编辑活跃固定源码或共享环境。
 
 ## 集中工件入口
 
-计划正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a23_20260913_topk256/`。
-以下是预登记去向，**尚非已生成或通过的工件**；固定源码commit和实际路径于准备完成后回填。
+计划正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a23_20260914_topk256/`。
+固定源码：`/data1/zyl/repos/SpecEmbedding-a23-weightavg-20260914/`，detached
+`481f35d7dde9da2fdbff4bcfd1c46e2f8354f3d2`；独立runtime为外部项目根`rt/a23f0/`。
+配置与实现验收回执已生成；下表中的训练、选优与完成审计仍为**预登记去向**。
 
 | 内容 | 计划位置 |
 | --- | --- |
@@ -123,9 +123,11 @@ cuda:0；分组补测新队列仅用物理GPU1。每卡最多一个本项目GPU�
 | 同一选中模型 | `alignment42_topk256/best_model_stage2.pth`与`alignment_selection.json` |
 | fresh parent | `baseline_validation/metrics.json` |
 | 原始轨迹 | `alignment42_topk256/align_train.log`、`resources/`、`candidate_training/`、`validation_retrieval/` |
-| raw/mean来源 | 正式run内均值审计目录，具体布局由已测试入口绑定，不删除原state |
-| 完整输入准备 | 外部项目根`audits/optimization_a23_preparation_20260913/` |
-| 完成审计、机制诊断与决定 | 外部项目根`audits/optimization_a23_20260913/`，验收前不预填完成状态 |
+| raw/mean来源 | `alignment42_topk256/weight_averaging/stage2/`，保留逐轮原state、均值与来源回执 |
+| 配置与完整输入准备 | 外部项目根`audits/optimization_a23_preparation_20260914/`，含`source_params.yaml`与预检回执 |
+| 实现验收 | 外部项目根`audits/optimization_a23_acceptance_20260914/receipt.json`，绑定代码及原始测试工件 |
+| 单次派发与退出 | 外部项目根`audits/optimization_a23_launch_20260914/`，含请求、控制器与实际进程/退出回执；准备请求不代表已派发 |
+| 完成审计、机制诊断与决定 | 外部项目根`audits/optimization_a23_20260914/`，验收前不预填完成状态 |
 
 已生成的只读审查草稿为外部项目根
 `audits/optimization_a23_review_20260914/read_only_review.json`，绑定原归档与所读主线文件SHA；
