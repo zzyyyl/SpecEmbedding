@@ -5,6 +5,10 @@
 状态：**按用户优先级延后，未训练；暂无最终结果**。
 2026-09-13用户要求先完成[A24 simulation专项](attempt_24.md)，再继续其他任务。
 本项初版实现和CPU测试已保留，完整审核与正式输入准备尚未完成，不派发训练。
+七个初版实现文件已逐字节归档至外部项目根
+`audits/optimization_a23_deferred_20260913/`，`receipt.json`绑定文件SHA及原tracked patch；
+对应Git stash对象为`f478cb7b959daecf26b1f659780e857a4aefa1ec`。主工作树不保留这些
+未审核代码，A24在独立源码中开发；恢复本项时先审核归档，不直接覆盖后续主线。
 本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
 恢复前重新核验优先级、parent与资源，不自动衔接到A24后。A14/A22旧批次已经关闭，incumbent仍为A12。
 
