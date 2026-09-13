@@ -1,5 +1,6 @@
 """Full validation retrieval with explicit candidate order, 2D labels and fresh embeddings."""
 
+import hashlib
 import json
 import logging
 import multiprocessing
@@ -21,6 +22,19 @@ from SpecEmbedding.utils.spectrum_controls import ControlledValidationSpectra
 
 PROTOCOL = "v1.5 source candidate order; 2D InChIKey; audited graph exclusions; torchmetrics 1.8.2 CPU argsort descending"
 SCHEMA_VERSION = 1
+
+
+def tensor_sha256(value) -> str:
+    tensor = torch.as_tensor(value).detach().cpu().contiguous()
+    digest = hashlib.sha256()
+    digest.update(str(tensor.dtype).encode("ascii"))
+    digest.update(repr(tuple(tensor.shape)).encode("ascii"))
+    digest.update(tensor.reshape(-1).view(torch.uint8).numpy().tobytes())
+    return digest.hexdigest()
+
+
+# Kept as a private alias for older callers in archived validation utilities.
+_tensor_sha256 = tensor_sha256
 
 
 def build_validation_index(raw, candidates, exclusions, rejections, tokenizer_config, *, workers=1):
@@ -230,10 +244,12 @@ def retrieval_metrics(scores, positive, valid, top_k=(1, 5, 10, 20)):
 
 class AlignmentRetrievalValidator:
     def __init__(self, index, settings, output_dir=None, *, spectrum_control=None, control_settings=None, graph_cache=None,
-                 spectrum_metadata=None):
+                 spectrum_metadata=None, index_binding=None):
         self.index = index
         self.settings = settings
         self.output_dir = Path(output_dir) if output_dir is not None else None
+        self.index_binding = None if index_binding is None else dict(index_binding)
+        self._model_state_binding = None
         if graph_cache is not None and graph_cache.manifest['provenance']['dataset_manifest_sha256'] != index.get('dataset_manifest_sha256'):
             raise ValueError('Validation graph cache belongs to a different dataset')
         self.molecules = StrictValidationMolecules(index['mol_smiles'], graph_cache)
@@ -258,6 +274,14 @@ class AlignmentRetrievalValidator:
             self.spectra = AdductValidationSpectra(self.spectra, index, spectrum_metadata)
             self.spectrum_metadata_fingerprint = spectrum_metadata.provenance
 
+    def bind_model_state(self, state_sha256, *, checkpoint_kind, epoch, artifact):
+        if not isinstance(state_sha256, str) or len(state_sha256) != 64:
+            raise ValueError("Retrieval model-state binding must be a SHA-256 string")
+        self._model_state_binding = {
+            "state_tensor_sha256": state_sha256, "checkpoint_kind": checkpoint_kind,
+            "epoch": epoch, "artifact": artifact,
+        }
+
     def molecule_loader(self, generator):
         return DataLoader(self.molecules, batch_size=self.settings.mol_batch_size,
                           num_workers=self.settings.num_workers, shuffle=False, collate_fn=mol_collate_fn,
@@ -269,6 +293,10 @@ class AlignmentRetrievalValidator:
             extra['validation_graph_cache'] = self.graph_cache_fingerprint
         if self.spectrum_metadata_fingerprint is not None:
             extra['spectrum_metadata'] = self.spectrum_metadata_fingerprint
+        if self.index_binding is not None:
+            extra["validation_index_binding"] = self.index_binding
+        if self._model_state_binding is not None:
+            extra["model_state_binding"] = dict(self._model_state_binding)
         return extra
 
     @torch.inference_mode()
@@ -319,6 +347,15 @@ class AlignmentRetrievalValidator:
             self.output_dir.mkdir(parents=True, exist_ok=True)
             path = self.output_dir / f"{stage}_epoch{epoch:03d}.pt"
             extra = self.snapshot_metadata()
+            if self.index_binding is not None or self._model_state_binding is not None:
+                extra["retrieval_binding"] = {
+                    "queries": len(index["raw_query_indices"]),
+                    "raw_query_indices_sha256": tensor_sha256(index["raw_query_indices"]),
+                    "candidate_indices_sha256": tensor_sha256(index["candidate_indices"]),
+                    "positive_mask_sha256": tensor_sha256(index["positive_mask"]),
+                    "scores_sha256": tensor_sha256(all_scores),
+                    "ranks_sha256": tensor_sha256(ranks),
+                }
             with path.open("xb") as handle:
                 torch.save({"metrics": metrics, "ranks": ranks, "scores": all_scores,
                             "raw_query_indices": index["raw_query_indices"], "protocol": PROTOCOL, **extra}, handle)

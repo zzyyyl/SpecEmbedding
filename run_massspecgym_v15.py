@@ -462,7 +462,8 @@ def preflight(args):
             inputs.update({f'prepared_pretraining_{name}': {'path': str(Path(plan['directory']) / name), 'sha256': digest}
                            for name, digest in plan['prepared_bundle']['sha256'].items()})
     return {**extra, "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-            "runtime_versions": {"python": sys.version, **{name: version(name) for name in ("torch", "torch-geometric", "rdkit", "matchms")}},
+            "runtime_versions": {"python": sys.version, **{name: version(name) for name in (
+                "torch", "torchmetrics", "torch-geometric", "rdkit", "matchms")}},
             "source_config": str(source_config), "source_config_sha256": sha256_file(source_config),
             "runtime_config": runtime_config, "inputs": inputs, "device": args.device, "gpu": args.gpu,
             "stages": commands(args, baseline_model_type=extra.get('checkpoint_model', {}).get('model_type', 'gine')),

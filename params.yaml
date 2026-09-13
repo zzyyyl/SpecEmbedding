@@ -139,6 +139,10 @@ train:
     weight_decay: 0.0001 # 1e-4
     patience: 5
     num_workers: 4
+    weight_averaging:
+      enabled: false # A23 requires an explicit independent formal-run opt-in
+      stage: stage2
+      window_size: 5 # fixed: epoch e uses max(1,e-4)..e
     candidate_supervision:
       enabled: false # optimization runner must opt in with audited prepared training candidates
       negative_count: 16 # proposed trial setting; all training queries are still visited

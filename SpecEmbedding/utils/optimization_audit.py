@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+import sys
 from importlib.metadata import version
 from pathlib import Path
 
@@ -23,6 +24,12 @@ from SpecEmbedding.utils.training_resources import audit_resource_profiles
 METRICS = ("top1", "top5", "top10", "top20", "mrr")
 TOLERANCE = {key: .002 for key in METRICS}  # Top-k: 0.2 percentage points; MRR: 0.002 raw.
 LEGACY_A01_COMMIT = "cba38a459fe438d29bc21bd19c54995f8d7e298e"
+A12_CHECKPOINT_SHA256 = "dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584"
+A12_SELECTION_SHA256 = "28082f2aa9962420ea74cf9542a861449ffd7343dcc633181cd0505c465155af"
+A12_AUDIT_SHA256 = "c6c5f8fcec134060328f8790ce7af912c613143d184731348607a37159b0fb6c"
+A12_DECISION_SHA256 = "d1b0b1107dbb1dba9e2aaf766923f536b8e852addd2baca17f4439907add08dc"
+EXPECTED_FULL_COUNTS = {"train": 194119, "val": 19429, "test": 17556}
+EXPECTED_EXCLUSIONS = [7686, 7687, 7688, 8464, 8465, 8466]
 
 
 def require(condition, message):
@@ -429,4 +436,325 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
                           "Comparison tolerances are engineering decisions, not statistical significance.",
                           "Loss-based selection is compared within the observed trajectory, not a counterfactual rerun.",
                           "Incumbent eligibility is advisory; no checkpoint, queue or paper is changed."])
+    return report
+
+
+def _audit_weight_averaged_snapshot(path, index, expected_index, state_sha, *, kind, epoch, artifact):
+    """Check the saved mean validation payload and every binding it carries."""
+
+    from SpecEmbedding.utils.retrieval_validation import tensor_sha256
+
+    payload = torch.load(path, map_location="cpu", weights_only=False)
+    require(isinstance(payload, dict), f"Validation artifact is not a mapping: {path}")
+    require(payload.get("protocol") == index["protocol"] == PROTOCOL,
+            f"Validation protocol mismatch: {path}")
+    require(payload.get("validation_index_binding") == expected_index,
+            f"Validation index binding mismatch: {path}")
+    expected_model_binding = {
+        "state_tensor_sha256": state_sha,
+        "checkpoint_kind": kind,
+        "epoch": epoch,
+        "artifact": artifact,
+    }
+    require(payload.get("model_state_binding") == expected_model_binding,
+            f"Mean model-state binding mismatch: {path}")
+    raw_query_indices = payload.get("raw_query_indices")
+    scores, ranks = payload.get("scores"), payload.get("ranks")
+    require(list(raw_query_indices) == list(index["raw_query_indices"]),
+            f"Validation query order mismatch: {path}")
+    require(isinstance(scores, torch.Tensor) and isinstance(ranks, torch.Tensor)
+            and scores.dtype == torch.float32 and ranks.dtype == torch.int64
+            and tuple(scores.shape) == tuple(index["candidate_indices"].shape)
+            and tuple(ranks.shape) == (len(index["raw_query_indices"]),),
+            f"Validation score/rank shape mismatch: {path}")
+    retrieval = payload.get("retrieval_binding")
+    require(isinstance(retrieval, dict)
+            and retrieval.get("queries") == len(index["raw_query_indices"])
+            and retrieval.get("raw_query_indices_sha256") == tensor_sha256(raw_query_indices)
+            and retrieval.get("raw_query_indices_sha256") == tensor_sha256(index["raw_query_indices"])
+            and retrieval.get("candidate_indices_sha256") == tensor_sha256(index["candidate_indices"])
+            and retrieval.get("positive_mask_sha256") == tensor_sha256(index["positive_mask"])
+            and retrieval.get("scores_sha256") == tensor_sha256(scores)
+            and retrieval.get("ranks_sha256") == tensor_sha256(ranks),
+            f"Validation retrieval binding mismatch: {path}")
+    require(payload.get("metrics", {}).get("queries") == len(index["raw_query_indices"]),
+            f"Validation metric query count mismatch: {path}")
+    return payload
+
+
+def _verify_weight_averaged_selected_checkpoint(path, expected_state_sha, expected_file_sha):
+    """Load the real selected checkpoint; self-reported mean digests are insufficient."""
+
+    from SpecEmbedding.utils.weight_averaging import state_tensor_sha256
+
+    path = Path(path)
+    require(sha256_file(path) == expected_file_sha, "Selected checkpoint file fingerprint mismatch")
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    require(isinstance(state, dict) and state_tensor_sha256(state) == expected_state_sha,
+            "Selected checkpoint is not the recorded fixed-window mean state")
+    return state
+
+
+def audit_weight_averaged_optimization_run(run):
+    """Audit a completed A23 full run and its fixed rolling mean contract.
+
+    The ordinary optimization audit remains the source of truth for the run
+    contract, candidate replay, trajectory, selected checkpoint, validation
+    index and resources.  This wrapper adds only the A23-specific evidence:
+    the five-state window, the independently expected model parameter set,
+    and a CPU reconstruction of the seed-42 fresh initialization.
+    """
+
+    run = Path(run).resolve()
+    report = audit_optimization_run(run)
+    require(report.get("state") == "complete_validation_audit"
+            and report.get("test_evaluated_by_this_audit") is False,
+            "Underlying optimization audit is incomplete or outside validation scope")
+    bridge_path = run / "a23_bridge_preflight.json"
+    require(bridge_path.is_file(), "A23 formal run has no bridge-level preflight receipt")
+    bridge = json.loads(bridge_path.read_text(encoding="utf-8"))
+    parent = bridge.get("parent")
+    require(isinstance(parent, dict)
+            and isinstance(parent.get("root"), str)
+            and isinstance(parent.get("selection"), str)
+            and parent.get("selection_sha256") == A12_SELECTION_SHA256
+            and isinstance(parent.get("checkpoint"), str)
+            and parent.get("checkpoint_sha256") == A12_CHECKPOINT_SHA256
+            and isinstance(parent.get("a12_audit"), str)
+            and parent.get("a12_audit_sha256") == A12_AUDIT_SHA256
+            and isinstance(parent.get("a12_decision"), str)
+            and parent.get("a12_decision_sha256") == A12_DECISION_SHA256,
+            "A23 bridge does not bind the exact audited A12 parent")
+    parent_root = Path(parent["root"]).resolve()
+    parent_selection_path = Path(parent["selection"]).resolve()
+    parent_checkpoint_path = Path(parent["checkpoint"]).resolve()
+    parent_audit_path = Path(parent["a12_audit"]).resolve()
+    parent_decision_path = Path(parent["a12_decision"]).resolve()
+    require(parent_selection_path.is_file() and parent_checkpoint_path.is_file()
+            and parent_audit_path.is_file() and parent_decision_path.is_file()
+            and sha256_file(parent_audit_path) == A12_AUDIT_SHA256
+            and sha256_file(parent_decision_path) == A12_DECISION_SHA256,
+            "Pinned A12 audit or decision fingerprint changed")
+    a12_audit = json.loads(parent_audit_path.read_text(encoding="utf-8"))
+    a12_decision = json.loads(parent_decision_path.read_text(encoding="utf-8"))
+    a12_final = a12_decision.get("decisions", {}).get("a12", {})
+    require(a12_audit.get("run") == str(parent_root)
+            and a12_audit.get("state") == "complete_validation_audit"
+            and a12_audit.get("selected_epoch") == 22
+            and a12_audit.get("full_epoch_counts") == {"train": 194119, "val": 19423}
+            and a12_audit.get("test_evaluated_by_this_audit") is False
+            and a12_final.get("promoted") is True
+            and a12_final.get("run") == str(parent_root)
+            and a12_final.get("selected_epoch") == 22
+            and a12_final.get("checkpoint_sha256") == A12_CHECKPOINT_SHA256
+            and a12_final.get("selection_sha256") == A12_SELECTION_SHA256
+            and a12_final.get("audit") == str(parent_audit_path)
+            and a12_final.get("audit_sha256") == A12_AUDIT_SHA256
+            and a12_final.get("test_used") is False,
+            "Pinned A12 audit/decision is incomplete or out of scope")
+    manifest_path = run / "inputs_and_commands.json"
+    runtime_path = run / "runtime_params.yaml"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    runtime = yaml.safe_load(runtime_path.read_text(encoding="utf-8"))
+    require(manifest.get("runtime_config") == runtime,
+            "A23 runtime configuration differs from the formal child manifest")
+    runtime_versions = manifest.get("runtime_versions", {})
+    require(runtime_versions.get("python") == sys.version,
+            "A23 runtime Python version differs from its formal receipt")
+    for package in ("torch", "torchmetrics", "torch-geometric", "rdkit", "matchms"):
+        require(runtime_versions.get(package) == version(package),
+                f"A23 runtime package version differs: {package}")
+    baseline_input = manifest.get("inputs", {}).get("baseline_checkpoint")
+    require(baseline_input == {
+        "path": str(parent_checkpoint_path),
+        "sha256": A12_CHECKPOINT_SHA256,
+    }, "A23 child manifest does not bind the selected A12 checkpoint")
+    parent_selection = json.loads(parent_selection_path.read_text(encoding="utf-8"))
+    require(parent_selection.get("checkpoint_sha256") == A12_CHECKPOINT_SHA256
+            and parent_selection.get("selection_sha256", A12_SELECTION_SHA256) == A12_SELECTION_SHA256,
+            "A12 selected parent receipt is not the pinned selection")
+    require(parent_selection_path.parent == parent_root / "alignment42_topk256"
+            and sha256_file(parent_selection_path) == A12_SELECTION_SHA256
+            and sha256_file(parent_checkpoint_path) == A12_CHECKPOINT_SHA256,
+            "A12 selected parent artifact changed after bridge preflight")
+    settings = runtime.get("train", {}).get("align")
+    require(isinstance(settings, dict), "A23 runtime has no alignment training configuration")
+    require(runtime.get("fulltrain", {}).get("expected_counts") == EXPECTED_FULL_COUNTS
+            and runtime.get("fulltrain", {}).get("exclude_val_query_indices") == EXPECTED_EXCLUSIONS
+            and runtime.get("fulltrain", {}).get("v15", {}).get("alignment_seed") == 42,
+            "A23 runtime is not the original full v1.5 protocol")
+    simulation_subset = runtime.get("simulation_subset")
+    require(not (isinstance(simulation_subset, dict) and simulation_subset.get("enabled", False)),
+            "A23 formal audit cannot accept a simulation subset")
+    candidate_settings = settings.get("candidate_supervision")
+    require(candidate_settings == {
+        "enabled": True, "negative_count": 16, "loss_weight": 2,
+        "pool_cache_size": 128, "graph_cache_size": 10000,
+    }, "A23 candidate CE settings differ from audited A12")
+    require(settings.get("batch_size") == 128 and settings.get("batching") == "mass_blocks"
+            and settings.get("mass_block_size") == 32 and settings.get("epochs_stage2") == 100
+            and settings.get("patience") == 5 and settings.get("lr") == 1e-4
+            and settings.get("weight_decay") == 1e-4 and settings.get("num_workers") == 4
+            and settings.get("metric_for_best") == "validation_top1_then_mrr",
+            "A23 runtime changed the registered full-training recipe")
+    selection_path = run / "alignment42_topk256" / "alignment_selection.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    require(selection.get("training_config") == runtime.get("train", {}).get("align")
+            and selection.get("model_config") == runtime.get("model"),
+            "A23 selection does not bind the actual formal runtime recipe")
+    config_snapshot = selection.get("config_snapshot")
+    require(isinstance(config_snapshot, dict)
+            and config_snapshot.get("augmentation") == runtime.get("augmentation")
+            and config_snapshot.get("data", {}).get("tokenizer") == runtime.get("data", {}).get("tokenizer"),
+            "A23 selection snapshot changed augmentation or tokenizer inputs")
+    a12_runtime_path = parent_root / "runtime_params.yaml"
+    require(a12_runtime_path.is_file(), "A12 parent runtime configuration is missing")
+    a12_runtime = yaml.safe_load(a12_runtime_path.read_text(encoding="utf-8"))
+    require(runtime.get("model") == a12_runtime.get("model")
+            and runtime.get("augmentation") == a12_runtime.get("augmentation")
+            and runtime.get("data", {}).get("tokenizer") == a12_runtime.get("data", {}).get("tokenizer"),
+            "A23 changed the audited A12 model, augmentation, or tokenizer recipe")
+    require(selection.get("model_config") == parent_selection.get("model_config"),
+            "A23 selected model differs from the pinned A12 model")
+    a12_settings = dict(a12_runtime["train"]["align"])
+    current_settings = dict(runtime["train"]["align"])
+    current_settings.pop("weight_averaging", None)
+    for recipe in (a12_settings, current_settings):
+        if isinstance(recipe.get("score_pool_training"), dict) and not recipe["score_pool_training"].get("enabled", False):
+            recipe.pop("score_pool_training")
+    require(current_settings == a12_settings,
+            "A23 changed an A12 scientific alignment setting beyond fixed averaging")
+    fulltrain = selection.get("fulltrain_audit")
+    require(isinstance(fulltrain, dict)
+            and fulltrain.get("formal_fulltrain") is True
+            and fulltrain.get("formal_profile") is not True
+            and fulltrain.get("simulation_subset") is None
+            and fulltrain.get("expected_epoch_counts") == {"train": 194119, "val": 19423},
+            "A23 selection is not the original full-training protocol")
+    index_path = run / "validation" / "mass_val_topk256.pt"
+    index_binding = selection.get("validation_index")
+    require(index_binding == {"path": str(index_path), "sha256": sha256_file(index_path)},
+            "A23 selected validation index binding is stale")
+    index = load_validation_index(index_path, run / "data" / "MassSpecGym", EXPECTED_FULL_COUNTS,
+                                  EXPECTED_EXCLUSIONS, runtime["data"]["tokenizer"])
+    stage = selection.get("stages", {}).get("stage2")
+    require(isinstance(stage, dict), "A23 selection has no stage2 summary")
+    settings = selection.get("training_config")
+    require(isinstance(settings, dict), "A23 selection has no training configuration")
+    require(settings.get("metric_for_best") == "validation_top1_then_mrr",
+            "A23 selection is not retrieval-selected")
+    require(settings.get("epochs_stage2") == 100 and settings.get("patience") == 5
+            and stage.get("configured_epochs") == 100 and stage.get("patience") == 5,
+            "A23 stage does not bind the registered 100-epoch/patience-5 rule")
+    averaging = settings.get("weight_averaging")
+    require(averaging == {"enabled": True, "stage": "stage2", "window_size": 5},
+            "A23 selection does not bind the fixed stage2 five-epoch policy")
+    summary = stage.get("weight_averaging")
+    require(isinstance(summary, dict) and summary.get("enabled") is True
+            and summary.get("stage") == "stage2" and summary.get("window_size") == 5,
+            "A23 stage summary has no fixed-window receipt")
+    require(selection.get("data_loader_rng") == {
+        "train_seed": 42, "validation_seed": 42, "shared_generator": True,
+        "validation_advances_shared_stream": True,
+    }, "A23 shared DataLoader generator binding is missing or changed")
+
+    from SpecEmbedding.utils.weight_averaging import (
+        audit_weight_averaging,
+        parameter_names_sha256,
+        replay_a23_initialization,
+    )
+
+    init_path = run / "alignment42_topk256" / "initialization_receipt.json"
+    initialization = json.loads(init_path.read_text(encoding="utf-8"))
+    require(initialization.get("state") == "complete_random_initialization_audit"
+            and initialization.get("protocol") == "full_v15"
+            and initialization.get("formal_fulltrain") is True
+            and initialization.get("formal_profile") is False
+            and initialization.get("simulation_profile") is None
+            and initialization.get("parent_checkpoint") is None
+            and initialization.get("parent_selection") is None
+            and initialization.get("inherited_weights") is False
+            and initialization.get("pretrained_spec") is None
+            and initialization.get("loaded_checkpoint_paths") == []
+            and initialization.get("initialization_sources") == [],
+            "A23 initialization receipt is not an independent fresh full-protocol start")
+    require(initialization.get("seed") == 42
+            and initialization.get("model_config") == selection.get("model_config"),
+            "A23 initialization model or seed differs from selected runtime")
+    replay = replay_a23_initialization(selection["model_config"], seed=42)
+    for key in ("state_dict_sha256", "state_tensor_sha256", "parameter_names", "parameter_names_sha256"):
+        require(initialization.get(key) == replay[key],
+                f"A23 initialization {key} cannot be reproduced from seed/config")
+    require(initialization.get("construction") == replay["construction"],
+            "A23 initialization construction order changed")
+    require(initialization.get("parameter_names_sha256") == parameter_names_sha256(replay["parameter_names"]),
+            "A23 initialization parameter-name digest is invalid")
+    binding = selection.get("initialization")
+    require(isinstance(binding, dict)
+            and binding.get("path") == str(init_path.resolve())
+            and binding.get("sha256") == sha256_file(init_path)
+            and binding.get("state_dict_sha256") == initialization["state_dict_sha256"]
+            and binding.get("state_tensor_sha256") == initialization["state_tensor_sha256"]
+            and binding.get("parameter_names") == initialization["parameter_names"]
+            and binding.get("parameter_names_sha256") == initialization["parameter_names_sha256"],
+            "A23 selection does not bind its initialization receipt")
+
+    stop_epoch = stage.get("stop_epoch")
+    require(type(stop_epoch) is int and stop_epoch > 0, "A23 stage has no completed epoch count")
+    state_audit = audit_weight_averaging(
+        run / "alignment42_topk256" / "weight_averaging" / "stage2",
+        expected_epochs=stop_epoch,
+        expected_parameter_names=replay["parameter_names"],
+    )
+    require(type(stage.get("best_epoch")) is int and 1 <= stage["best_epoch"] <= stop_epoch,
+            "A23 selected epoch is outside the audited weight-averaging trajectory")
+    selected_mean_sha = state_audit["records"][stage["best_epoch"] - 1]["mean_state_tensor_sha256"]
+    _verify_weight_averaged_selected_checkpoint(
+        run / "alignment42_topk256" / "best_model_stage2.pth",
+        selected_mean_sha,
+        selection.get("checkpoint_sha256"),
+    )
+    history = stage.get("retrieval_history")
+    require(isinstance(history, list) and len(history) == stop_epoch,
+            "A23 retrieval trajectory is incomplete")
+    for epoch, row in enumerate(history, 1):
+        require(row.get("checkpoint_kind") == "fixed_window_mean"
+                and row.get("weight_averaging_epoch") == epoch
+                and row.get("selection_state_tensor_sha256") == state_audit["records"][epoch - 1]["mean_state_tensor_sha256"],
+                f"A23 epoch {epoch} does not select the recorded mean state")
+        expected_artifact = f"validation_retrieval/stage2_epoch{epoch:03d}.pt"
+        require(row.get("mean_validation_artifact") == expected_artifact
+                and row.get("validation_artifact") == expected_artifact,
+                f"A23 epoch {epoch} validation is not bound to its mean artifact")
+        _audit_weight_averaged_snapshot(
+            run / "alignment42_topk256" / expected_artifact,
+            index,
+            index_binding,
+            state_audit["records"][epoch - 1]["mean_state_tensor_sha256"],
+            kind="fixed_window_mean",
+            epoch=epoch,
+            artifact=expected_artifact,
+        )
+    require(stage.get("best_state_tensor_sha256") == state_audit["records"][stage["best_epoch"] - 1]["mean_state_tensor_sha256"],
+            "A23 selected checkpoint is not the selected mean state")
+    wa_root = run / "alignment42_topk256" / "weight_averaging" / "stage2"
+    report["artifact_sha256"].update({
+        str(path): sha256_file(path)
+        for path in sorted(wa_root.iterdir()) if path.is_file()
+    })
+    report["artifact_sha256"][str(init_path)] = sha256_file(init_path)
+    report["artifact_sha256"][str(bridge_path)] = sha256_file(bridge_path)
+    report.update({
+        "state": "complete_weight_averaged_validation_audit",
+        "scope": "full_v15_weight_averaged",
+        "weight_averaging": state_audit,
+        "initialization_replay": {
+            "seed": 42,
+            "state_dict_sha256": replay["state_dict_sha256"],
+            "state_tensor_sha256": replay["state_tensor_sha256"],
+            "parameter_names_sha256": replay["parameter_names_sha256"],
+            "parameter_count": len(replay["parameter_names"]),
+        },
+        "test_evaluated_by_this_audit": False,
+    })
     return report

@@ -74,6 +74,12 @@ from SpecEmbedding.utils.spectrum_pretraining import (
     read_pretraining_bundle,
 )
 from SpecEmbedding.utils.spectrum_targets import SpectrumTargetCache, load_spectrum_target_cache
+from SpecEmbedding.utils.weight_averaging import (
+    canonical_state_dict_sha256,
+    parameter_names_sha256,
+    state_tensor_sha256,
+    validate_weight_averaging_settings,
+)
 from train import add_base_argument, get_classified_data
 
 
@@ -159,10 +165,31 @@ def train_align(
 ):
     if seed < 0:
         raise ValueError("seed must be a non-negative integer")
+    configured_weight_averaging = getattr(config.train.align, "weight_averaging", None)
+    weight_averaging = validate_weight_averaging_settings(
+        configured_weight_averaging.to_dict() if configured_weight_averaging is not None else None
+    )
+    if weight_averaging["enabled"]:
+        audit = (selection_metadata or {}).get("fulltrain_audit", {})
+        simulation_settings = getattr(config, "simulation_subset", None)
+        simulation_enabled = bool(simulation_settings and simulation_settings.to_dict().get("enabled", False))
+        if (not formal_fulltrain or retrieval_validator is None or spec_encoder is not None
+                or getattr(config.model, "type", "gine") != "gine"
+                or audit.get("formal_fulltrain") is not True or audit.get("formal_profile") is True
+                or audit.get("simulation_subset") is not None
+                or simulation_enabled):
+            raise ValueError("A23 weight averaging requires the original fresh full GINE protocol")
     candidate_settings = config.train.align.candidate_supervision.to_dict()
     validate_candidate_settings(candidate_settings)
     score_pool_settings = _score_pool_settings()
     score_pool_enabled = bool(score_pool_settings and score_pool_settings["enabled"])
+    if weight_averaging["enabled"] and (
+        not candidate_settings["enabled"] or candidate_settings["negative_count"] != 16
+        or candidate_settings["loss_weight"] != 2 or score_pool_enabled
+        or config.train.align.batch_size != 128 or config.train.align.batching != "mass_blocks"
+        or config.train.align.mass_block_size != 32
+    ):
+        raise ValueError("A23 weight averaging requires the audited natural candidate recipe")
     if score_pool_enabled and score_pool_inputs is None:
         raise ValueError("Enabled score-pool training requires a verified score-pool input receipt")
     if not score_pool_enabled and score_pool_inputs is not None:
@@ -332,7 +359,8 @@ def train_align(
     if score_pool_enabled:
         score_pool_spectrum_dataset, _ = build_score_pool_spectrum_dataset(train_dataset, score_pool_inputs)
 
-    # 为了确保可复现性，设置 Generator 和 worker_init_fn
+    # Preserve the original single explicit generator: validation iteration is
+    # part of the established stream and must advance it normally.
     g = torch.Generator()
     g.manual_seed(seed)
 
@@ -414,23 +442,60 @@ def train_align(
     profile_initialization = bool(
         selection_metadata and selection_metadata.get("fulltrain_audit", {}).get("formal_profile") is True
     )
-    if profile_initialization:
-        initial_state_sha256 = _state_dict_sha256(model.state_dict())
-        initial_payload = {
-            "state": "complete_random_initialization_audit",
-            "profile": selection_metadata["fulltrain_audit"]["profile"],
-            "seed": seed,
-            "parent_checkpoint": None,
-            "inherited_weights": False,
-            "state_dict_sha256": initial_state_sha256,
-            "model_type": getattr(config.model, "type", "gine"),
-            "construction": ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"],
-            "construction_order_note": (
-                "This records the train_align construction order (molecular encoder, then spectrum encoder); "
-                "formal checkpoint-loader construction order is not a training-order claim."
-            ),
-            "model_config": config.model.to_dict(),
-        }
+    random_initialization_audit = profile_initialization or (
+        weight_averaging["enabled"] and formal_fulltrain and not has_pretrained_spec
+    )
+    if random_initialization_audit:
+        model_parameter_names = [name for name, _ in model.named_parameters()]
+        profile = selection_metadata.get("fulltrain_audit", {}).get("profile") if selection_metadata else None
+        if profile_initialization:
+            # Keep the A24 receipt schema and digest byte-for-byte compatible;
+            # the new A23 receipt is opt-in on the original full protocol.
+            initial_state_sha256 = _state_dict_sha256(model.state_dict())
+            initial_payload = {
+                "state": "complete_random_initialization_audit",
+                "profile": profile,
+                "seed": seed,
+                "parent_checkpoint": None,
+                "inherited_weights": False,
+                "state_dict_sha256": initial_state_sha256,
+                "model_type": getattr(config.model, "type", "gine"),
+                "construction": ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"],
+                "construction_order_note": (
+                    "This records the train_align construction order (molecular encoder, then spectrum encoder); "
+                    "formal checkpoint-loader construction order is not a training-order claim."
+                ),
+                "model_config": config.model.to_dict(),
+            }
+        else:
+            initial_state_sha256 = canonical_state_dict_sha256(model.state_dict())
+            initial_tensor_sha256 = state_tensor_sha256(model.state_dict())
+            initial_payload = {
+                "state": "complete_random_initialization_audit",
+                "protocol": "full_v15",
+                "profile": None,
+                "formal_fulltrain": True,
+                "formal_profile": False,
+                "simulation_profile": None,
+                "seed": seed,
+                "parent_checkpoint": None,
+                "parent_selection": None,
+                "inherited_weights": False,
+                "pretrained_spec": None,
+                "loaded_checkpoint_paths": [],
+                "initialization_sources": [],
+                "state_dict_sha256": initial_state_sha256,
+                "state_tensor_sha256": initial_tensor_sha256,
+                "parameter_names": model_parameter_names,
+                "parameter_names_sha256": parameter_names_sha256(model_parameter_names),
+                "model_type": getattr(config.model, "type", "gine"),
+                "construction": ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"],
+                "construction_order_note": (
+                    "This records the train_align construction order (molecular encoder, then spectrum encoder); "
+                    "formal checkpoint-loader construction order is not a training-order claim."
+                ),
+                "model_config": config.model.to_dict(),
+            }
         initialization_path = Path(save_dir) / "initialization_receipt.json"
         if initialization_path.exists():
             raise FileExistsError(f"A24 initialization receipt already exists: {initialization_path}")
@@ -443,6 +508,10 @@ def train_align(
             "state_dict_sha256": initial_state_sha256,
             "seed": seed,
         }
+        if not profile_initialization:
+            selection_metadata["initialization"]["state_tensor_sha256"] = initial_tensor_sha256
+            selection_metadata["initialization"]["parameter_names"] = model_parameter_names
+            selection_metadata["initialization"]["parameter_names_sha256"] = parameter_names_sha256(model_parameter_names)
     initialization_receipt = initialization_arguments = None
     if spectrum_initialization is not None:
         # Copy after the original GINE-first construction. Leave has_pretrained_spec
@@ -462,14 +531,19 @@ def train_align(
         score_pool_refresher = _build_score_pool_refresher(
             score_pool_inputs, spectrum_dataset=score_pool_spectrum_dataset,
             device=device, formal_fulltrain=formal_fulltrain)
+    trainer_options = {
+        "save_dir": save_dir,
+        "retrieval_validator": retrieval_validator,
+        "record_resources": formal_fulltrain,
+    }
+    if weight_averaging["enabled"]:
+        trainer_options["weight_averaging"] = weight_averaging
     trainer = trainer_class(
         model,
         train_loader,
         val_loader,
         device,
-        save_dir=save_dir,
-        retrieval_validator=retrieval_validator,
-        record_resources=formal_fulltrain,
+        **trainer_options,
         **({"candidate_loss_weight": candidate_settings["loss_weight"]} if candidate_settings["enabled"] else {}),
         **({'partition_correction': candidate_settings['partition_correction']}
            if 'partition_correction' in candidate_settings else {}),
@@ -563,6 +637,13 @@ def train_align(
         "rdkit_version": rdBase.rdkitVersion,
         "device": str(device),
     }
+    if weight_averaging["enabled"]:
+        selection_summary["data_loader_rng"] = {
+            "train_seed": seed,
+            "validation_seed": seed,
+            "shared_generator": True,
+            "validation_advances_shared_stream": True,
+        }
     if metadata_receipts is not None:
         selection_summary['spectrum_metadata'] = metadata_receipts
     if spectrum_targets is not None:
@@ -617,6 +698,12 @@ def _run_simulation_profile(args, parser):
 
     if args.formal_fulltrain:
         parser.error("A24 uses --simulation-profile as its explicit profile selector; omit --formal-fulltrain")
+    averaging = validate_weight_averaging_settings(
+        getattr(config.train.align, "weight_averaging", None).to_dict()
+        if getattr(config.train.align, "weight_averaging", None) is not None else None
+    )
+    if averaging["enabled"]:
+        parser.error("A23 weight averaging is reserved for the complete full-training protocol")
     if args.dataset_type != "massspecgym" or args.pretrained_spec or args.tokenset_cache:
         parser.error("A24 requires MassSpecGym random initialization and forbids legacy weights/caches")
     if args.spectrum_initialization or args.spectrum_metadata_cache or args.spectrum_target_cache:
@@ -871,6 +958,27 @@ def main():
     if args.simulation_profile:
         _run_simulation_profile(args, parser)
         return
+    weight_averaging = validate_weight_averaging_settings(
+        getattr(config.train.align, "weight_averaging", None).to_dict()
+        if getattr(config.train.align, "weight_averaging", None) is not None else None
+    )
+    if weight_averaging["enabled"] and (
+        not args.formal_fulltrain or args.validation_index is None or args.pretrained_spec
+        or not args.candidate_training_input
+        or args.tokenset_cache or args.score_pool_training_input or args.score_pool_refresh_root
+        or args.spectrum_initialization or args.spectrum_metadata_cache or args.spectrum_target_cache
+        or getattr(config.model, "type", "gine") != "gine"
+        or set(config.model.to_dict()) - {"type", "spec_encoder", "mol_encoder", "align"}
+        or auxiliary_model_settings(config.model.to_dict()) is not None
+        or adduct_model_settings(config.model.to_dict()) is not None
+        or not config.train.align.candidate_supervision.enabled
+        or config.train.align.candidate_supervision.negative_count != 16
+        or config.train.align.candidate_supervision.loss_weight != 2
+        or config.train.align.batch_size != 128
+        or config.train.align.batching != "mass_blocks"
+        or config.train.align.mass_block_size != 32
+    ):
+        parser.error("A23 weight averaging requires the original fresh formal GINE full protocol")
     if config.to_dict().get("simulation_subset", {}).get("enabled"):
         parser.error("A simulation subset runtime requires the explicit --simulation-profile entry point")
     if args.score_pool_training_input is not None:
@@ -1034,9 +1142,13 @@ def main():
                 **metadata_extra,
                 **({} if fingerprint_model else {'graph_cache': graph_cache}))
         else:
+            validator_kwargs = {"graph_cache": graph_cache, **metadata_extra}
+            if weight_averaging["enabled"]:
+                validator_kwargs["index_binding"] = {
+                    "path": str(args.validation_index.resolve()), "sha256": sha256_file(args.validation_index),
+                }
             retrieval_validator = AlignmentRetrievalValidator(index, config.retrieval_validation,
-                                                            save_path / "validation_retrieval", graph_cache=graph_cache,
-                                                            **metadata_extra)
+                                                            save_path / "validation_retrieval", **validator_kwargs)
 
     fulltrain_audit = None
     if args.formal_fulltrain:

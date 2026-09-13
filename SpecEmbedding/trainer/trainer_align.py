@@ -13,6 +13,12 @@ from SpecEmbedding.data.datasets_adduct import AdductAlignmentBatch, forward_ali
 from SpecEmbedding.loss_align import ContrastiveAlignmentLoss
 from SpecEmbedding.models_align import SpecMolAlignModel
 from SpecEmbedding.utils.training_resources import EpochResources
+from SpecEmbedding.utils.weight_averaging import (
+    EpochWeightAverager,
+    preserve_process_state,
+    state_tensor_sha256,
+    validate_weight_averaging_settings,
+)
 
 
 class TrainerAlign:
@@ -26,6 +32,7 @@ class TrainerAlign:
         save_dir: str = "./checkpoints",
         retrieval_validator=None,
         record_resources=False,
+        weight_averaging=None,
     ):
         self.model = model.to(device)
         self.train_loader = train_loader
@@ -38,8 +45,15 @@ class TrainerAlign:
         self.epoch_counts = []
         self.retrieval_validator = retrieval_validator
         self.record_resources = record_resources
+        self.weight_averaging = validate_weight_averaging_settings(weight_averaging)
         
         os.makedirs(self.save_dir, exist_ok=True)
+
+    @staticmethod
+    def _bind_validator_state(validator, state_sha, *, kind, epoch, artifact):
+        binder = getattr(validator, "bind_model_state", None)
+        if binder is not None:
+            binder(state_sha, checkpoint_kind=kind, epoch=epoch, artifact=artifact)
 
     def training_batch_loss(self, batch):
         (f_spec, f_mol, scale), labels, count = forward_alignment_batch(self.model, batch, self.device)
@@ -129,6 +143,12 @@ class TrainerAlign:
         retrieval_history = []
         frontier = []
         resource_profiles = []
+        averager = None
+        weight_averaging = validate_weight_averaging_settings(getattr(self, "weight_averaging", None))
+        if weight_averaging["enabled"]:
+            if stage_name != weight_averaging["stage"]:
+                raise ValueError("A23 weight averaging is bound to stage2")
+            averager = EpochWeightAverager(self.model, self.save_dir, stage_name, weight_averaging["window_size"])
         
         for epoch in range(1, epochs + 1):
             stop_epoch = epoch
@@ -136,12 +156,39 @@ class TrainerAlign:
             train_loss = self.train_epoch(optimizer, epoch, stage_name)
             if resources is not None:
                 resources.phase("train")
-            val_loss = self.validate(epoch, stage_name)
-            if resources is not None:
-                resources.phase("contrastive_validation")
+            averaged_epoch = None
+            selection_state = self.model.state_dict()
+            selection_kind = "student"
+            if averager is not None:
+                averaged_epoch = averager.capture(epoch)
+                selection_state = averaged_epoch.state_dict
+                selection_kind = "fixed_window_mean"
+            selection_sha = state_tensor_sha256(selection_state) if averager is not None else None
+            artifact = f"validation_retrieval/{stage_name}_epoch{epoch:03d}.pt" if averager is not None else None
+            if averager is not None:
+                self._bind_validator_state(validator, selection_sha, kind=selection_kind, epoch=epoch, artifact=artifact)
+            if averaged_epoch is not None:
+                student_model = self.model
+                evaluation_model = deepcopy(student_model)
+                evaluation_model.load_state_dict(selection_state, strict=True)
+                try:
+                    with preserve_process_state(student_model):
+                        self.model = evaluation_model
+                        val_loss = self.validate(epoch, stage_name)
+                        if resources is not None:
+                            resources.phase("contrastive_validation")
+                        retrieval = validator(evaluation_model, self.device, epoch, stage_name) if validator is not None else None
+                finally:
+                    self.model = student_model
+                student_model.eval()
+                del evaluation_model
+            else:
+                val_loss = self.validate(epoch, stage_name)
+                if resources is not None:
+                    resources.phase("contrastive_validation")
+                retrieval = validator(self.model, self.device, epoch, stage_name) if validator is not None else None
             if not math.isfinite(train_loss) or not math.isfinite(val_loss):
                 raise RuntimeError("Non-finite alignment epoch loss; refusing checkpoint selection")
-            retrieval = validator(self.model, self.device, epoch, stage_name) if validator is not None else None
             if resources is not None:
                 resources.phase("retrieval_validation")
             if retrieval is not None:
@@ -149,13 +196,18 @@ class TrainerAlign:
                 if any(not math.isfinite(retrieval[key]) or not 0 <= retrieval[key] <= 1 for key in metrics):
                     raise RuntimeError("Invalid retrieval metrics; refusing checkpoint selection")
                 record = {"epoch": epoch, "train_loss": train_loss, "val_loss": val_loss, **retrieval}
+                if averaged_epoch is not None:
+                    record.update(checkpoint_kind=selection_kind, selection_state_tensor_sha256=selection_sha,
+                                  validation_artifact=artifact)
+                    record["weight_averaging_epoch"] = averaged_epoch.epoch
+                    record["mean_validation_artifact"] = artifact
                 vector = tuple(retrieval[key] for key in metrics)
                 dominated = any(all(item["metrics"][key] >= retrieval[key] for key in metrics) for item in frontier)
                 if not dominated:
                     frontier = [item for item in frontier if not all(retrieval[key] >= item["metrics"][key] for key in metrics)]
                     # Keep earlier candidate files as provenance even when they leave the frontier.
                     candidate_path = Path(self.save_dir) / f"candidate_{stage_name}_epoch{epoch:03d}.pth"
-                    torch.save(self.model.state_dict(), candidate_path)
+                    torch.save(selection_state, candidate_path)
                     frontier.append({"epoch": epoch, "checkpoint": candidate_path.name,
                                      "metrics": dict(zip(metrics, vector, strict=True))})
                     record["candidate_checkpoint"] = candidate_path.name
@@ -172,7 +224,7 @@ class TrainerAlign:
                 best_val_loss = val_loss
                 best_retrieval = retrieval
                 best_epoch = epoch
-                best_model_state = deepcopy(self.model.state_dict())
+                best_model_state = deepcopy(selection_state)
                 patience_counter = 0 # reset patience
                 
                 save_path = os.path.join(self.save_dir, f"best_model_{stage_name.replace(' ', '_')}.pth")
@@ -213,6 +265,11 @@ class TrainerAlign:
         if validator is not None:
             self.stage_summaries[stage_name].update(best_retrieval=best_retrieval,
                                                    retrieval_history=retrieval_history, pareto_frontier=frontier)
+        if averager is not None:
+            self.stage_summaries[stage_name]["best_state_tensor_sha256"] = (
+                None if best_model_state is None else state_tensor_sha256(best_model_state)
+            )
+            self.stage_summaries[stage_name]["weight_averaging"] = averager.summary()
         if record_resources:
             self.stage_summaries[stage_name]["resource_profiles"] = resource_profiles
             
