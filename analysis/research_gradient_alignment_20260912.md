@@ -151,7 +151,7 @@ Wang等《Training Dense Retrievers with Multiple Positive Passages》，本轮�
 PDF SHA为`dc845cbd2946f709e2ae189d78ddfa47cc4a7889560e57729f30d1c24439371e`；
 来源及官方commit见同名`.source.json`。v1网页也已读取，新增结论以v2原文和固定代码为准。
 
-## 固定梯度观察（CPU输入准备中，GPU未派发）
+## 固定梯度观察（CPU输入已核验，GPU未派发）
 
 以下范围与判读规则在真实梯度观测前固定；准备通过后保存单次派发回执。实现阶段不
 增加batch、不读取val/test、不试探更高学习率或更新参数。首轮仅执行eval模式；训练
@@ -266,7 +266,10 @@ A04/A12 的结果支持自然候选 CE 对 Mass 检索有用；A12 的权重 2 �
 compileall、`git diff --check`通过；回执及JUnit集中于
 `/data1/zyl/SpecEmbedding/audits/h2_gradient_acceptance_20260913/`。
 
-CPU准备已单次派发且核验原进程启动，尚未完成输入验收。集中工件入口：
+CPU准备正常退出，用时88.84秒；原controller/child均已退出。独立CPU复核通过：
+194119条完整来源顺序为无遗漏排列，8个固定位置对应1024条不重复训练query，每条
+16个不同二维身份自然负例且排除正例。61份绑定文件的SHA、有限float32谱图数组与
+manifest/receipt一致；没有使用验证或测试记录。集中工件入口：
 
 - 固定源码：`/data1/zyl/repos/SpecEmbedding-h2-gradient-20260913`，detached
   `82a0e23cbb1887fecfabfd04fbe5b49d8be59c0a`；不修改活跃源码。
@@ -275,10 +278,14 @@ CPU准备已单次派发且核验原进程启动，尚未完成输入验收。�
   `ab22350144e3afe4e09c7d266117901b0a35a86f7c6e496ec6edb39f46ffba07`。
   同目录`runtime_params.yaml`为原A12配置的逐字节副本；`dispatch_request.json`、
   `dispatch_receipt.json`、`dispatch.lock.json`、`child_launch.json`记录单次启动，
-  `prepare.log`保留轨迹，`exit.json`在原controller结束后记录进程退出状态。
+  `prepare.log`保留轨迹，`exit.json`记录`returncode=0`。
 - 输入输出根：`/data1/zyl/SpecEmbedding/audits/h2_gradient_inputs_20260913/`；
-  成功时须核验`manifest.json`、8个batch工件及`receipt.json`，不能仅凭目录存在判断完成。
+  `manifest.json` SHA为`5407ff39fe134f1f8e06c097bb5edc4b5fbd6da251120d9617a3745eb06d3e0b`，
+  同目录保留8个batch工件、完整来源顺序和`receipt.json`。
+- 独立复核：`/data1/zyl/SpecEmbedding/audits/h2_gradient_input_verification_20260913/verification.json`，
+  SHA为`4080a8465ffeaca06287e1fcdc76b2380dc0c92f48d8485e2b3194a9251c63e4`；
+  逐批统计集中于此，不把重复身份数量本身当作损失有害的证据。
 - 独立runtime：`/data1/zyl/SpecEmbedding/runtime/h2_gradient_preparation_20260913/`。
 
-等待由指定`gpt-5.6-luna/low`子代理只读跟随原进程；不重发命令或删除锁。
-这一步没有GPU、模型forward、参数更新或正式训练，故不新增attempt条目。
+CPU等待已由指定`gpt-5.6-luna/low`子代理完成，原GPU补测等待流程继续保留；不重发
+命令或删除锁。GPU诊断尚未派发，没有模型forward、参数更新或正式训练，不新增attempt条目。
