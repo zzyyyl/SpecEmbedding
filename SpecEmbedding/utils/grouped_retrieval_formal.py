@@ -41,6 +41,7 @@ FREEZE_STATE = 'model_choices_frozen_before_test'
 FORMAL_SCHEMA_VERSION = 1
 _FORMAL_SOURCE_MODULES = (
     'SpecEmbedding.utils.formal_alignment',
+    'SpecEmbedding.utils.simulation_subset',
     'SpecEmbedding.models',
     'SpecEmbedding.models_align',
     'SpecEmbedding.models_fingerprint',
@@ -87,6 +88,40 @@ def _freeze_models(freeze):
     return rows
 
 
+_LEGACY_FREEZE_FIELDS = {'state', 'test_used_for_selection', 'allowed_checkpoint_sha256',
+                         'models', 'decision_file'}
+_PROFILE_FREEZE_FIELDS = _LEGACY_FREEZE_FIELDS | {'schema_version', 'training_profile'}
+
+
+def _load_simulation_profile(selection):
+    """Load and source-verify the profile explicitly embedded in an A24 selection."""
+    binding = selection.get('simulation_subset')
+    if binding is None:
+        return None
+    required = {'manifest_path', 'manifest_sha256', 'original_validation_exclusions',
+                'raw_query_indices', 'test_scope'}
+    if not isinstance(binding, dict) or set(binding) != required:
+        raise ValueError('Simulation profile selection binding is incomplete')
+    if (not isinstance(binding['manifest_path'], str)
+            or not isinstance(binding['manifest_sha256'], str)
+            or len(binding['manifest_sha256']) != 64
+            or set(binding['manifest_sha256']) - set('0123456789abcdef')):
+        raise ValueError('Simulation profile selection path or SHA-256 is malformed')
+    path = Path(binding['manifest_path']).resolve()
+    if not path.is_file():
+        raise ValueError(f'Simulation profile manifest does not exist: {path}')
+    observed_sha = sha256_file(path)
+    if binding['manifest_sha256'] != observed_sha:
+        raise ValueError('Simulation profile manifest SHA-256 changed')
+    from SpecEmbedding.utils.simulation_subset import validate_profile_manifest
+    manifest = validate_profile_manifest(_read_json(path), require_sources=True)
+    if (binding['original_validation_exclusions'] != manifest['original_validation_exclusions']
+            or binding['raw_query_indices'] != manifest['raw_query_indices']
+            or binding['test_scope'] != manifest['test_scope']):
+        raise ValueError('Simulation profile selection binding differs from its manifest')
+    return {'path': str(path), 'sha256': observed_sha, 'profile': manifest['profile'], 'manifest': manifest}
+
+
 def validate_selection_freeze(path, *, checkpoint_sha256, selection_path, model_config=None):
     """Validate the explicit before-test checkpoint/model decision receipt."""
     path = Path(path).resolve()
@@ -94,18 +129,42 @@ def validate_selection_freeze(path, *, checkpoint_sha256, selection_path, model_
         raise ValueError(f'Selection-freeze JSON does not exist: {path}')
     freeze_sha = sha256_file(path)
     freeze = _read_json(path)
-    if (set(freeze) != {'state', 'test_used_for_selection', 'allowed_checkpoint_sha256', 'models', 'decision_file'}
-            or freeze.get('state') != FREEZE_STATE or freeze.get('test_used_for_selection') is not False):
+    selection_path = Path(selection_path).resolve()
+    if not selection_path.is_file():
+        raise ValueError('Checkpoint alignment_selection.json is missing')
+    selection_payload = _read_json(selection_path)
+    if not isinstance(selection_payload, dict):
+        raise ValueError('Checkpoint alignment_selection.json must contain an object')
+    has_profile = selection_payload.get('simulation_subset') is not None
+    profile_freeze = set(freeze) == _PROFILE_FREEZE_FIELDS and freeze.get('schema_version') == 2
+    if set(freeze) == _LEGACY_FREEZE_FIELDS:
+        if has_profile:
+            raise ValueError('A24 checkpoint requires a profile-bound selection freeze')
+    elif not profile_freeze:
+        raise ValueError('Selection freeze schema is unknown or has unbound profile fields')
+    elif not has_profile:
+        raise ValueError('Profile-bound selection freeze requires an A24 checkpoint selection')
+    if (freeze.get('state') != FREEZE_STATE or freeze.get('test_used_for_selection') is not False):
         raise ValueError('Selection freeze must state model_choices_frozen_before_test and test_used_for_selection=false')
     _required_sha(checkpoint_sha256, 'Checkpoint SHA-256 is required for selection freeze validation')
     allowed = freeze.get('allowed_checkpoint_sha256')
     if (not isinstance(allowed, list) or not allowed or any(not _valid_sha(item) for item in allowed)
             or len(allowed) != len(set(allowed)) or checkpoint_sha256 not in allowed):
         raise ValueError('Checkpoint SHA-256 is not in the selection-freeze allowlist')
-    selection_path = Path(selection_path).resolve()
-    if not selection_path.is_file():
-        raise ValueError('Checkpoint alignment_selection.json is missing')
     selection_sha = sha256_file(selection_path)
+    profile_receipt = None
+    if profile_freeze:
+        profile_entry = freeze.get('training_profile')
+        if not isinstance(profile_entry, dict) or set(profile_entry) != {'path', 'sha256', 'profile'}:
+            raise ValueError('Profile-bound selection freeze requires a training_profile path and SHA-256')
+        profile_path = _path_from_record(profile_entry, path.parent)
+        if not profile_path.is_file():
+            raise ValueError('Selection-freeze training profile is missing')
+        profile = _load_simulation_profile(selection_payload)
+        if (profile_path != Path(profile['path']) or profile_entry['sha256'] != profile['sha256']
+                or profile_entry['profile'] != profile['profile']):
+            raise ValueError('Selection-freeze profile binding differs from checkpoint selection')
+        profile_receipt = {'path': profile['path'], 'sha256': profile['sha256'], 'profile': profile['profile']}
     model_rows = _freeze_models(freeze)
     allowed_set = set(allowed)
     row_set = set()
@@ -150,12 +209,15 @@ def validate_selection_freeze(path, *, checkpoint_sha256, selection_path, model_
     if not _valid_sha(decision['sha256']) or decision_sha != decision['sha256']:
         raise ValueError('Selection decision file SHA-256 is missing or changed')
     decision_receipt = {'path': str(decision_path), 'sha256': decision_sha}
-    return {
+    receipt = {
         'path': str(path), 'sha256': freeze_sha, 'state': freeze['state'],
         'test_used_for_selection': False, 'checkpoint_sha256': checkpoint_sha256,
         'selection': {'path': str(selection_path), 'sha256': selection_sha},
         'decision': decision_receipt, 'model_count': len(model_rows),
-    }, freeze
+    }
+    if profile_receipt is not None:
+        receipt.update(schema_version=2, training_profile=profile_receipt)
+    return receipt, freeze
 
 
 def formal_source_provenance():
@@ -200,22 +262,41 @@ def _selection_protocol(index, manifest, selection):
     expected_epoch = audit.get('expected_epoch_counts')
     exclusions = selection.get('exclude_val_query_indices')
     official = manifest.get('split_counts')
-    fixed_exclusions = [7686, 7687, 7688, 8464, 8465, 8466]
     if (not isinstance(expected_epoch, dict) or set(expected_epoch) != {'train', 'val'}
             or any(type(value) is not int or value < 0 for value in expected_epoch.values())
-            or exclusions != fixed_exclusions):
-        raise ValueError('Formal checkpoint has incomplete full-training count/exclusion protocol')
-    expected_counts = ({'train': official['train'], 'val': official['val'] - len(fixed_exclusions)}
-                       if isinstance(official, dict) and set(official) == {'train', 'val', 'test'}
-                       else None)
-    if (expected_counts is None or any(type(value) is not int or value < 0 for value in official.values())
-            or official['test'] != len(index['sequences'])
-            or expected_epoch != expected_counts):
+            or not isinstance(exclusions, list) or any(type(value) is not int or value < 0 for value in exclusions)):
+        raise ValueError('Formal checkpoint has incomplete training count/exclusion protocol')
+    if (not isinstance(official, dict) or set(official) != {'train', 'val', 'test'}
+            or any(type(value) is not int or value < 0 for value in official.values())
+            or official['test'] != len(index['sequences'])):
         raise ValueError('Formal checkpoint counts differ from the official test/index protocol')
+
+    simulation_profile = _load_simulation_profile(selection)
+    if simulation_profile is None:
+        fixed_exclusions = [7686, 7687, 7688, 8464, 8465, 8466]
+        if exclusions != fixed_exclusions:
+            raise ValueError('Formal checkpoint has incomplete full-training count/exclusion protocol')
+        expected_counts = {'train': official['train'], 'val': official['val'] - len(fixed_exclusions)}
+    else:
+        profile = simulation_profile['manifest']
+        source_manifest = profile.get('source_inventory', {}).get('dataset_manifest', {})
+        test_scope = profile.get('test_scope', {})
+        expected_counts = {
+            'train': profile['eligible_counts']['train'], 'val': profile['eligible_counts']['val']}
+        if (source_manifest.get('sha256') != index['dataset_manifest_sha256']
+                or profile['split_counts'] != official
+                or test_scope.get('full_test_evaluator_required') is not True
+                or test_scope.get('full_official_test_raw_query_count') != len(index['sequences'])
+                or profile['eligible_counts'].get('test_simulation') != 9954
+                or selection.get('exclude_val_query_indices') != []):
+            raise ValueError('Simulation profile is not bound to the complete official test protocol')
+    if expected_epoch != expected_counts:
+        raise ValueError('Formal checkpoint counts differ from the official training protocol')
     return {'dataset_outputs': index['dataset_outputs'],
             'dataset_manifest_sha256': index['dataset_manifest_sha256'],
             'tokenizer_config': index['tokenizer_config'],
-            'expected_counts': expected_counts, 'exclusions': fixed_exclusions}
+            'expected_counts': expected_counts, 'exclusions': exclusions,
+            'simulation_profile': simulation_profile}
 
 
 def _cache_receipt_on_disk(receipt, *, dataset_manifest_sha256):
@@ -313,7 +394,8 @@ def _cache_bindings(caches):
 
 
 def _binding_fingerprints(index_path, manifest_path, input_receipt, checkpoint, selection_path,
-                          freeze_path, *, settings_receipt, caches, source, evaluator):
+                          freeze_path, *, settings_receipt, caches, source, evaluator,
+                          simulation_profile=None):
     index_path, manifest_path = Path(index_path), Path(manifest_path)
     receipt_path = index_path.parent / 'receipt.json'
     params_path = Path(settings_receipt['path']).resolve()
@@ -348,6 +430,19 @@ def _binding_fingerprints(index_path, manifest_path, input_receipt, checkpoint, 
         'cache_sources': _cache_bindings(caches),
         'model_source': copy.deepcopy(source), 'evaluator': copy.deepcopy(evaluator),
     }
+    if simulation_profile is not None:
+        profile_path = Path(simulation_profile['path']).resolve()
+        if (not profile_path.is_file()
+                or sha256_file(profile_path) != simulation_profile['sha256']):
+            raise ValueError('Simulation profile changed during formal prediction')
+        from SpecEmbedding.utils.simulation_subset import validate_profile_manifest
+        manifest = validate_profile_manifest(_read_json(profile_path), require_sources=True)
+        if manifest['profile'] != simulation_profile['profile']:
+            raise ValueError('Simulation profile identifier changed during formal prediction')
+        result['simulation_profile'] = {
+            'path': str(profile_path), 'sha256': simulation_profile['sha256'],
+            'profile': simulation_profile['profile'],
+        }
     return result
 
 
@@ -388,7 +483,8 @@ def _load_runtime(checkpoint, input_dir, manifest_path, freeze_path, *, device, 
         raise ValueError('Formal model/evaluator source changed during model/input loading')
     binding = _binding_fingerprints(
         index_path, manifest_path, input_receipt, checkpoint, selection_path, freeze_path,
-        settings_receipt=settings_receipt, caches=caches, source=source, evaluator=evaluator)
+        settings_receipt=settings_receipt, caches=caches, source=source, evaluator=evaluator,
+        simulation_profile=protocol.get('simulation_profile'))
     return {
         'model': model, 'model_config': copy.deepcopy(formal_receipt['model_config']),
         'model_kind': formal_receipt['model_type'], 'final_dim': formal_receipt['model_config']['align']['final_dim'],
@@ -397,6 +493,7 @@ def _load_runtime(checkpoint, input_dir, manifest_path, freeze_path, *, device, 
         'input_receipt': input_receipt, 'index_path': index_path, 'manifest_path': manifest_path,
         'caches': caches, 'binding': binding, 'adduct_settings': formal_receipt['model_config']['spec_encoder'].get('adduct_conditioning'),
         'source': source, 'evaluator': evaluator,
+        'simulation_profile': protocol.get('simulation_profile'),
         'settings': settings, 'settings_receipt': settings_receipt,
     }
 
@@ -455,7 +552,8 @@ def preflight_formal_prediction(checkpoint, input_dir, manifest_path, selection_
             runtime['index_path'], runtime['manifest_path'], runtime['input_receipt'], checkpoint,
             Path(checkpoint).resolve().parent / 'alignment_selection.json', selection_freeze,
             settings_receipt=runtime['settings_receipt'], caches=runtime['caches'],
-            source=formal_source_provenance(), evaluator=evaluator_provenance())
+            source=formal_source_provenance(), evaluator=evaluator_provenance(),
+            simulation_profile=runtime.get('simulation_profile'))
         if after != runtime['binding']:
             raise ValueError('Formal preflight sources changed during verification')
     except Exception as exc:
@@ -468,6 +566,7 @@ def preflight_formal_prediction(checkpoint, input_dir, manifest_path, selection_
         'candidate_type': runtime['index']['candidate_type'], 'queries': len(runtime['manifest']['queries']),
         'checkpoint_sha256': runtime['checkpoint_sha256'], 'model_type': runtime['model_kind'],
         'model_config': runtime['model_config'], 'formal_receipt': runtime['formal_receipt'],
+        'simulation_profile': runtime.get('simulation_profile'),
         'selection_freeze': runtime['freeze_receipt'], 'input_receipt': runtime['input_receipt'],
         'binding': runtime['binding'], 'source': runtime['source'], 'evaluator': runtime['evaluator'],
         'cache_receipts': {key: value for key, value in runtime['caches'].items() if key.endswith('receipt')},
@@ -540,7 +639,8 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
             runtime['index_path'], runtime['manifest_path'], runtime['input_receipt'], checkpoint,
             Path(checkpoint).resolve().parent / 'alignment_selection.json', selection_freeze,
             settings_receipt=runtime['settings_receipt'], caches=runtime['caches'],
-            source=formal_source_provenance(), evaluator=evaluator_provenance())
+            source=formal_source_provenance(), evaluator=evaluator_provenance(),
+            simulation_profile=runtime.get('simulation_profile'))
         if current_binding != runtime['binding']:
             binding_error = RuntimeError('Formal source, evaluator, or fixed cache binding changed during model prediction')
             result['execution_error'] = {'stage': 'post_forward_binding', 'type': type(binding_error).__name__,

@@ -108,6 +108,26 @@ def _build_score_pool_refresher(score_pool_inputs, *, spectrum_dataset, device, 
         ) from error
 
 
+def _state_dict_sha256(state_dict):
+    """Hash a complete tensor state without changing device, dtype, or RNG."""
+
+    digest = hashlib.sha256()
+    for name in sorted(state_dict):
+        value = state_dict[name]
+        if not isinstance(value, torch.Tensor):
+            raise TypeError(f"Model state entry is not a tensor: {name}")
+        tensor = value.detach().cpu().contiguous()
+        digest.update(name.encode("utf-8"))
+        digest.update(str(tensor.dtype).encode("ascii"))
+        digest.update(json.dumps(list(tensor.shape), separators=(",", ":")).encode("ascii"))
+        # Scalar parameters (for example logit_scale) have no dimension and
+        # cannot be viewed directly as uint8.  Flattening preserves the exact
+        # bytes for scalars, vectors, and tensors while keeping this digest
+        # independent of the caller's device and RNG state.
+        digest.update(tensor.reshape(-1).view(torch.uint8).numpy().tobytes())
+    return digest.hexdigest()
+
+
 def train_align(
     train_data: dict,
     train_keys: list,
@@ -388,9 +408,41 @@ def train_align(
             final_dim=config.model.align.final_dim,
             dropout_rate=config.model.align.dropout_rate,
             tau=config.model.align.tau
-        )
+    )
     if auxiliary_settings is not None:
         attach_spectrum_auxiliary(model, auxiliary_settings)
+    profile_initialization = bool(
+        selection_metadata and selection_metadata.get("fulltrain_audit", {}).get("formal_profile") is True
+    )
+    if profile_initialization:
+        initial_state_sha256 = _state_dict_sha256(model.state_dict())
+        initial_payload = {
+            "state": "complete_random_initialization_audit",
+            "profile": selection_metadata["fulltrain_audit"]["profile"],
+            "seed": seed,
+            "parent_checkpoint": None,
+            "inherited_weights": False,
+            "state_dict_sha256": initial_state_sha256,
+            "model_type": getattr(config.model, "type", "gine"),
+            "construction": ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"],
+            "construction_order_note": (
+                "This records the train_align construction order (molecular encoder, then spectrum encoder); "
+                "formal checkpoint-loader construction order is not a training-order claim."
+            ),
+            "model_config": config.model.to_dict(),
+        }
+        initialization_path = Path(save_dir) / "initialization_receipt.json"
+        if initialization_path.exists():
+            raise FileExistsError(f"A24 initialization receipt already exists: {initialization_path}")
+        initialization_path.write_text(
+            json.dumps(initial_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        selection_metadata["initialization"] = {
+            "path": str(initialization_path.resolve()),
+            "sha256": sha256_file(initialization_path),
+            "state_dict_sha256": initial_state_sha256,
+            "seed": seed,
+        }
     initialization_receipt = initialization_arguments = None
     if spectrum_initialization is not None:
         # Copy after the original GINE-first construction. Leave has_pretrained_spec
@@ -492,6 +544,13 @@ def train_align(
     with best_checkpoint.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             checkpoint_digest.update(chunk)
+    if profile_initialization:
+        for summary in trainer.stage_summaries.values():
+            summary.update(
+                formal_profile=True,
+                formal_fulltrain=False,
+                training_scope="simulation_true_eligible_subset",
+            )
     selection_summary = {
         **(selection_metadata or {}),
         "checkpoint": str(best_checkpoint.resolve()),
@@ -533,6 +592,234 @@ def train_align(
     logging.info("\nTwo-stage training completed successfully.")
     return model
 
+
+def _run_simulation_profile(args, parser):
+    """Run the explicit A24 profile after its immutable CPU bindings pass.
+
+    ``formal_fulltrain=True`` below selects the existing complete-spectrum
+    training mechanics (fresh graphs, mass blocks, and candidate checks).  The
+    selection metadata keeps ``formal_fulltrain=False`` because this profile is
+    an explicitly registered simulation=True eligible subset.  The profile
+    manifest is mandatory, so the legacy fulltrain loader cannot consume this
+    runtime configuration accidentally.
+    """
+
+    from SpecEmbedding.data.tokenizer import Tokenizer
+    from SpecEmbedding.utils.simulation_subset import (
+        PROFILE,
+        classify_simulation_records,
+        load_profile_records,
+        load_simulation_training_candidates,
+        load_simulation_validation_index,
+        validate_a12_recipe,
+        validate_profile_manifest,
+    )
+
+    if args.formal_fulltrain:
+        parser.error("A24 uses --simulation-profile as its explicit profile selector; omit --formal-fulltrain")
+    if args.dataset_type != "massspecgym" or args.pretrained_spec or args.tokenset_cache:
+        parser.error("A24 requires MassSpecGym random initialization and forbids legacy weights/caches")
+    if args.spectrum_initialization or args.spectrum_metadata_cache or args.spectrum_target_cache:
+        parser.error("A24 cannot combine clean initialization, adduct, or auxiliary inputs")
+    if args.score_pool_training_input or args.score_pool_refresh_root:
+        parser.error("A24 cannot combine score-pool training")
+    if args.validation_index is None or args.candidate_training_input is None:
+        parser.error("A24 requires its profile validation index and candidate receipt")
+    if args.exclude_val_query_indices:
+        parser.error("A24 stores the six original exclusions in its profile; local exclusions must be empty")
+    if not args.device.startswith("cuda:") or os.environ.get("SPECEMBEDDING_REQUIRE_CUDA") != "1":
+        parser.error("A24 requires the strict GPU runner with explicit cuda:N")
+
+    manifest_path = args.simulation_profile.resolve()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    validate_profile_manifest(manifest, require_sources=True)
+    if manifest["profile"] != PROFILE or Path(manifest["output_root"]).resolve() != manifest_path.parent:
+        parser.error("A24 profile manifest is not bound to its output root")
+    profile_config = config.to_dict()
+    validate_a12_recipe(profile_config, profile_runtime=True)
+    profile_settings = profile_config.get("simulation_subset", {})
+    if (profile_settings.get("enabled") is not True or profile_settings.get("profile") != PROFILE
+            or profile_settings.get("formal_profile") is not True
+            or profile_settings.get("formal_fulltrain") is not False
+            or profile_settings.get("training_scope") != "simulation_true_eligible_subset"):
+        parser.error("Runtime configuration is not explicitly bound to the A24 subset profile")
+    expected_counts = {"train": 99341, "val": 9728, "test": 17556}
+    if profile_config.get("fulltrain", {}).get("expected_counts") != expected_counts:
+        parser.error("A24 runtime counts differ from the subset profile")
+    if profile_config.get("fulltrain", {}).get("exclude_val_query_indices") != []:
+        parser.error("A24 runtime must use the already filtered validation view")
+    if args.seed != 42 or profile_config.get("general", {}).get("seed") != 42:
+        parser.error("A24 is pinned to the audited A12 seed 42")
+    if args.device != profile_config.get("general", {}).get("device"):
+        parser.error("A24 launch device differs from the bound runtime configuration")
+    if args.batch_size != config.train.align.batch_size or args.lr != config.train.align.lr:
+        parser.error("A24 command hyperparameters differ from the bound runtime configuration")
+
+    candidate_receipt = json.loads(args.candidate_training_input.read_text(encoding="utf-8"))
+    candidate_settings = config.train.align.candidate_supervision.to_dict()
+    training_candidates, expected_receipt = load_simulation_training_candidates(
+        manifest, candidate_settings, pool_cache_size=int(candidate_settings["pool_cache_size"])
+    )
+    if candidate_receipt != expected_receipt:
+        parser.error("A24 candidate training receipt differs from its immutable CPU reconstruction")
+    records = load_profile_records(manifest, verify_binding=True)
+    validation_index = load_simulation_validation_index(args.validation_index, manifest)
+    if validation_index["raw_query_indices"] != manifest["raw_query_indices"]["val"]:
+        parser.error("A24 validation index lost original raw query indices")
+    if validation_index["excluded_query_indices"] != manifest["original_validation_exclusions"]:
+        parser.error("A24 validation index lost the original exclusion audit")
+
+    if Path(args.save_dir).exists():
+        parser.error("A24 alignment output must be a new directory")
+    save_path = Path(args.save_dir).resolve()
+    save_path.mkdir(parents=True, exist_ok=False)
+    setup_logging(save_path / "align_train.log")
+    startup_logging(args)
+    set_seed(args.seed)
+    tokenizer = Tokenizer(**config.data.tokenizer.to_dict())
+    train_classified = classify_simulation_records(
+        records["train"], records["raw_query_indices"]["train"], tokenizer
+    )
+    val_classified = classify_simulation_records(
+        records["val"], records["raw_query_indices"]["val"], tokenizer
+    )
+    if train_classified["count"] != 99341 or val_classified["count"] != 9728:
+        raise ValueError("A24 tokenized query coverage differs from its immutable profile")
+
+    graph_cache = None
+    graph_receipt = None
+    graph_source_index_path = None
+    if args.validation_graph_cache:
+        # The cache was audited against the complete A12 validation index.
+        # The A24 index retains that molecule inventory but projects only the
+        # 9,728 query rows, so the cache provenance must keep the full-index
+        # SHA rather than silently rebinding it to the subset file.
+        graph_source_index_path = Path(manifest["full_validation_index"]["path"]).resolve()
+        full_index = torch.load(graph_source_index_path, map_location="cpu", weights_only=False)
+        if (full_index.get("mol_smiles") != validation_index.get("mol_smiles")
+                or full_index.get("mol_identity_2d") != validation_index.get("mol_identity_2d")):
+            raise ValueError("A24 validation projection changed the complete molecule inventory")
+        graph_cache, graph_receipt = load_validation_graph_cache(
+            graph_source_index_path, validation_index, args.validation_graph_cache
+        )
+
+    validator = AlignmentRetrievalValidator(
+        validation_index,
+        config.retrieval_validation,
+        save_path / "validation_retrieval",
+        graph_cache=graph_cache,
+    )
+    full_dataset_manifest = json.loads(
+        Path(manifest["source_inventory"]["dataset_manifest"]["path"]).read_text(encoding="utf-8")
+    )
+    fulltrain_audit = {
+        "formal_fulltrain": False,
+        "formal_profile": True,
+        "profile": PROFILE,
+        "training_scope": "simulation_true_eligible_subset",
+        "dataset_version": manifest["dataset_version"],
+        "dataset_manifest_sha256": manifest["source_inventory"]["dataset_manifest"]["sha256"],
+        "input_outputs": full_dataset_manifest["outputs"],
+        "expected_epoch_counts": {"train": 99341, "val": 9728},
+        "validation_exclusion_report": {
+            "query_indices": list(manifest["original_validation_exclusions"]),
+            "eligible_source_query_indices": manifest["raw_query_indices"]["val"],
+            "policy": "original raw validation indices excluded before simulation=True filtering; no local remapping",
+        },
+        "label_identity": "2D InChIKey connectivity",
+        "simulation_subset": {
+            "profile": PROFILE,
+            "manifest_binding_sha256": manifest["binding_sha256"],
+            "train_raw_query_indices_sha256": manifest["raw_query_indices_sha256"]["train"],
+            "val_raw_query_indices_sha256": manifest["raw_query_indices_sha256"]["val"],
+            "test_raw_query_indices_sha256": manifest["raw_query_indices_sha256"]["test"],
+            "full_test_query_count": 17556,
+            "primary_test_simulation_true_query_count": 9954,
+        },
+    }
+    selection_metadata = {
+        "dataset_type": "massspecgym",
+        "candidate_training_input": {
+            "path": str(args.candidate_training_input.resolve()),
+            "sha256": sha256_file(args.candidate_training_input),
+        },
+        "validation_index": {
+            "path": str(args.validation_index.resolve()),
+            "sha256": sha256_file(args.validation_index),
+        },
+        "validation_graph_cache": graph_receipt,
+        "data_path": str(Path(args.data_path).resolve()),
+        "seed": args.seed,
+        "exclude_val_query_indices": [],
+        "validation_exclusion_report": fulltrain_audit["validation_exclusion_report"],
+        "fulltrain_audit": fulltrain_audit,
+        "simulation_subset": {
+            "manifest_path": str(manifest_path),
+            "manifest_sha256": sha256_file(manifest_path),
+            "original_validation_exclusions": manifest["original_validation_exclusions"],
+            "raw_query_indices": manifest["raw_query_indices"],
+            "test_scope": manifest["test_scope"],
+        },
+    }
+    final_model = train_align(
+        train_data=train_classified["data"],
+        train_keys=train_classified["keys"],
+        val_data=val_classified["data"],
+        val_keys=val_classified["keys"],
+        spec_encoder=None,
+        batch_size=config.train.align.batch_size,
+        lr=config.train.align.lr,
+        save_dir=save_path,
+        graph_cache_size=config.train.align.graph_cache_size,
+        mol_norm_type=config.model.mol_encoder.norm_type,
+        mol_norm_eps=config.model.mol_encoder.norm_eps,
+        device=args.device,
+        selection_metadata=selection_metadata,
+        seed=args.seed,
+        formal_fulltrain=True,
+        retrieval_validator=validator,
+        training_candidates=training_candidates,
+        candidate_input_receipt=candidate_receipt,
+    )
+    if args.validation_graph_cache:
+        _, final_graph_receipt = load_validation_graph_cache(
+            graph_source_index_path, validation_index, args.validation_graph_cache
+        )
+        if final_graph_receipt != graph_receipt:
+            raise ValueError("A24 validation graph cache changed during training")
+    torch.save(final_model.state_dict(), save_path / "final_aligned_model.pth")
+    selection_path = save_path / "alignment_selection.json"
+    checkpoint_path = save_path / "best_model_stage2.pth"
+    if not selection_path.is_file() or not checkpoint_path.is_file():
+        raise RuntimeError("A24 alignment completed without its selected checkpoint/audit")
+    initialization_path = save_path / "initialization_receipt.json"
+    if not initialization_path.is_file():
+        raise RuntimeError("A24 alignment completed without its random-initialization audit")
+    receipt = {
+        "state": "complete_a24_alignment_pending_test",
+        "formal_profile": True,
+        "formal_fulltrain": False,
+        "training_scope": "simulation_true_eligible_subset",
+        "profile": PROFILE,
+        "profile_manifest_sha256": sha256_file(manifest_path),
+        "selection_sha256": sha256_file(selection_path),
+        "checkpoint": str(checkpoint_path.resolve()),
+        "checkpoint_sha256": sha256_file(checkpoint_path),
+        "initialization": {
+            "path": str(initialization_path.resolve()),
+            "sha256": sha256_file(initialization_path),
+            "state_dict_sha256": json.loads(initialization_path.read_text(encoding="utf-8"))["state_dict_sha256"],
+        },
+        "test_started": False,
+        "formal_audit_pending": True,
+        "decision_pending": True,
+        "full_test_evaluator_required": True,
+        "primary_test_simulation_true_queries": 9954,
+    }
+    with (save_path / "simulation_profile_receipt.json").open("x", encoding="utf-8") as handle:
+        json.dump(receipt, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
 def main():
     parser = argparse.ArgumentParser(description="Two-Stage Cross-Modal Alignment Training for SpecEmbedding")
     add_base_argument(parser)
@@ -546,6 +833,8 @@ def main():
     parser.add_argument('--spectrum-initialization', type=Path,
                         help='Independently audited clean pretraining directory; retains joint stage2 settings')
     parser.add_argument("--formal-fulltrain", action="store_true", help="Audited v1.5, fresh all-spectrum tokenization, strict CUDA, no old weights or caches")
+    parser.add_argument("--simulation-profile", type=Path,
+                        help="Explicit immutable profile manifest for a registered non-fulltrain subset")
     parser.add_argument("--validation-index", type=Path, help="Audited full Mass validation candidate/identity index for retrieval checkpoint selection")
     parser.add_argument("--validation-graph-cache", type=Path, help="Fully audited fixed input graphs; embeddings remain fresh")
     parser.add_argument("--candidate-training-input", type=Path,
@@ -579,6 +868,11 @@ def main():
     )
 
     args = parser.parse_args()
+    if args.simulation_profile:
+        _run_simulation_profile(args, parser)
+        return
+    if config.to_dict().get("simulation_subset", {}).get("enabled"):
+        parser.error("A simulation subset runtime requires the explicit --simulation-profile entry point")
     if args.score_pool_training_input is not None:
         args.score_pool_training_input = args.score_pool_training_input.expanduser().resolve()
     if args.score_pool_refresh_root is not None:

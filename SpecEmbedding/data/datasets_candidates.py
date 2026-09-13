@@ -64,16 +64,22 @@ class CandidateAlignDataset(Dataset):
         for raw_index, row in enumerate(metadata["query_target_rows"]):
             by_identity[metadata["target_identity_2d"][row]].append(raw_index)
         mapping = []
+        source_raw_query_indices = np.asarray(metadata["raw_query_indices"], dtype=np.int64)
+        if source_raw_query_indices.ndim != 1 or len(source_raw_query_indices) != len(candidates):
+            raise ValueError("Candidate input does not provide one original raw query index per query")
+        if len(np.unique(source_raw_query_indices)) != len(source_raw_query_indices):
+            raise ValueError("Candidate input raw query indices are duplicated")
         for identity, offset in base._spectrum_indices:
             if identity not in by_identity or offset >= len(by_identity[identity]):
                 raise ValueError("Tokenized identity grouping differs from the complete source query order")
-            raw_index = by_identity[identity][offset]
-            row = int(metadata["query_target_rows"][raw_index])
+            local_index = by_identity[identity][offset]
+            raw_index = int(source_raw_query_indices[local_index])
+            row = int(metadata["query_target_rows"][local_index])
             if base._data[identity][offset]["smiles"] != metadata["target_smiles"][row]:
                 raise ValueError("Tokenized target SMILES differs from the candidate query mapping")
             mapping.append(raw_index)
         self.raw_query_indices = np.asarray(mapping, dtype=np.int64)
-        if not np.array_equal(np.sort(self.raw_query_indices), np.arange(len(candidates))):
+        if not np.array_equal(np.sort(self.raw_query_indices), np.sort(source_raw_query_indices)):
             raise ValueError("Tokenized data duplicated or lost raw training queries")
         self.raw_query_indices.setflags(write=False)
         self.provenance = {**candidates.provenance, "negative_count": self.negative_count, "seed": self.seed,

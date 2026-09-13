@@ -43,6 +43,11 @@ class CandidateTrainerAlign(TrainerAlign):
             raise ValueError("Recreate candidate workers each epoch so they receive the current sampling epoch")
         if self.train_loader.drop_last:
             raise ValueError("Candidate training cannot drop the final query batch")
+        candidates = self.train_loader.dataset.candidates
+        raw_indices = np.asarray(candidates.metadata["raw_query_indices"], dtype=np.int64)
+        if raw_indices.ndim != 1 or len(raw_indices) != len(self.train_loader.dataset):
+            raise ValueError("Candidate metadata does not provide a complete original query mapping")
+        self._raw_to_local_position = {int(raw): position for position, raw in enumerate(raw_indices)}
         self.candidate_loss_weight = float(candidate_loss_weight)
         self.candidate_epoch_audits = []
         if partition_correction not in (None, PARTITION_CORRECTION):
@@ -53,6 +58,14 @@ class CandidateTrainerAlign(TrainerAlign):
             self.partition_binding = population_binding(populations)
             self.partition_population = torch.from_numpy(populations.copy())
 
+    def _local_positions(self, raw_query_indices):
+        """Translate preserved source IDs to the compact epoch coverage array."""
+        try:
+            return torch.tensor([self._raw_to_local_position[int(raw)] for raw in raw_query_indices.tolist()],
+                                dtype=torch.long)
+        except KeyError as error:
+            raise ValueError("Candidate batch contains a query outside its bound source subset") from error
+
     def additional_training_loss(self, batch, f_positive, base_loss, candidate_loss):
         """An explicitly configured training-only objective may reuse positive embeddings."""
         return None
@@ -62,9 +75,9 @@ class CandidateTrainerAlign(TrainerAlign):
             raise ValueError("Candidate trainer received an ordinary or malformed batch")
         n = batch.anchor[0].shape[0]
         raw = batch.raw_query_indices
-        if (raw.dtype != torch.long or raw.ndim != 1 or len(raw) != n or raw.device.type != "cpu"
-                or raw.min() < 0 or raw.max() >= len(self._candidate_seen)):
+        if raw.dtype != torch.long or raw.ndim != 1 or len(raw) != n or raw.device.type != "cpu" or raw.min() < 0:
             raise ValueError("Candidate batch has invalid original query indices")
+        local = self._local_positions(raw)
         metadata = getattr(self.train_loader.dataset, 'spectrum_metadata', None)
         if metadata is not None:
             validate_bound_adducts(metadata, raw, batch.adduct_ids)
@@ -79,7 +92,7 @@ class CandidateTrainerAlign(TrainerAlign):
             raise ValueError("Encoded negative graphs and source metadata differ")
         population = None
         if self.partition_population is not None:
-            population = self.partition_population[raw]
+            population = self.partition_population[local]
             expected = population.clamp(max=self.train_loader.dataset.negative_count)
             if not torch.equal(batch.negative_ptr[1:] - batch.negative_ptr[:-1], expected):
                 raise ValueError('Candidate sample does not cover its registered uniform negative budget')
@@ -87,11 +100,11 @@ class CandidateTrainerAlign(TrainerAlign):
         candidate_loss = candidate_alignment_loss(f_spec, f_positive, f_negative, batch.negative_ptr, scale,
                                                   **({'negative_population': population} if population is not None else {}))
         base_loss = self.criterion(f_spec, f_positive, scale, labels)
-        self._candidate_seen.index_add_(0, raw, torch.ones_like(raw))
+        self._candidate_seen.index_add_(0, local, torch.ones_like(local))
         self._candidate_query_order.extend(raw.tolist())
         self._candidate_batch_sizes.append(n)
         counts = batch.negative_ptr[1:] - batch.negative_ptr[:-1]
-        self._candidate_counts[raw] = counts
+        self._candidate_counts[local] = counts
         for value in (raw, batch.negative_ptr, batch.candidate_indices, batch.source_positions):
             self._candidate_sample_hash.update(len(value).to_bytes(8, "little"))
             self._candidate_sample_hash.update(value.numpy().astype("<i8").tobytes())

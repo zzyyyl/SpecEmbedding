@@ -121,6 +121,12 @@ class TrainingCandidateIndex:
         self._pool_cache = OrderedDict()
         for name in ("candidate_indices", "source_positions", "positive_mask", "query_target_rows", "raw_query_indices"):
             metadata[name].setflags(write=False)
+        raw_indices = np.asarray(metadata["raw_query_indices"])
+        if raw_indices.ndim != 1 or len(raw_indices) != len(metadata["query_target_rows"]):
+            raise ValueError("Training candidate raw query index mapping is incomplete")
+        if raw_indices.dtype.kind not in "iu" or len(set(raw_indices.tolist())) != len(raw_indices):
+            raise ValueError("Training candidate raw query indices must be unique integers")
+        self._raw_to_position = {int(raw): position for position, raw in enumerate(raw_indices)}
 
     def __len__(self):
         return len(self.metadata["query_target_rows"])
@@ -148,10 +154,11 @@ class TrainingCandidateIndex:
     def sample(self, raw_query_index, *, negative_count, seed, epoch):
         """Return at most the budget, excluding every positive identity; retain queries with small/empty pools."""
         query = _integer(raw_query_index, "raw_query_index")
-        _require(query < len(self), "Training query index is outside the complete split")
+        if query not in self._raw_to_position:
+            raise ValueError("Training query index is outside the bound source split")
         budget = _integer(negative_count, "negative_count", 1)
         seed, epoch = _integer(seed, "seed"), _integer(epoch, "epoch", 1)
-        row = int(self.metadata["query_target_rows"][query])
+        row = int(self.metadata["query_target_rows"][self._raw_to_position[query]])
         groups = self._negative_groups(row)
         generator = np.random.default_rng(np.random.SeedSequence([seed, epoch, query]))
         chosen = generator.choice(len(groups), size=min(budget, len(groups)), replace=False)
