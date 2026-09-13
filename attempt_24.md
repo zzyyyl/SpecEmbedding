@@ -1,0 +1,117 @@
+# A24：沿用A12配方，在官方simulation子集上从头训练
+
+## 状态与结果
+
+状态：**准备中，未启动；暂无最终结果**。2026-09-13用户明确要求先执行本项，随后
+再继续其他优化和分组补测，并确认沿用A12配方、随机初始化从头训练。A23因此延后。
+这是用户授权的独立受限训练协议，不改写既有全量实验结果或完整测试分组口径。
+
+原始官方fold保持；训练/验证取`simulation_challenge=True`，验证保留原六条排除：
+
+| 官方划分 | 原始全部 | simulation=True | 本轮使用 |
+| --- | ---: | ---: | ---: |
+| train | 194,119 | 99,341 | 全部99,341条训练 |
+| val | 19,429 | 9,734 | 原六条排除后9,728条选优 |
+| test | 17,556 | 9,954 | 9,954条为预登记主要子集，同时保留完整17,556条和全部条件组指标 |
+
+当前仍以已审计A12作为完整协议incumbent。A24子集成绩不直接与历史完整验证成绩
+相比，也不据子集收益宣布完整协议晋升、显著性、泛化或SOTA。
+
+## 对照、假设与执行理由
+
+固定[A12](attempt_12.md) epoch22的架构、训练配方和已选中checkpoint作为对照，
+其checkpoint SHA为`dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`。
+A24重新随机初始化双塔；A12权重仅用于fresh评价，不写入A24初始模型。
+A12原按完整有效val选优，A24按simulation有效val选优；这种选择口径差异须随比较披露。
+
+主要问题：限定在测量条件较一致的simulation数据上训练，能否改善该子集的分子检索？
+该字段全部且仅对应原CE已知、Orbitrap/QTOF、`[M+H]+`；并非仅按加合物过滤，也不是
+GLACIER填补CE标记。原始全231,104条逐条检查及竞争解释见
+[研究证据](analysis/research_generalization_20260913.md#simulation子集与条件建模仅固定元数据和验证诊断范围)。
+
+执行理由是用户明确要求这一对照，以回答现有全量模型是否受到训练测量分布影响。
+没有已有本地训练证据保证子集训练更好。它同时减少训练谱、分子覆盖、每epoch更新数，
+并改变仪器/CE/加合物组成及选优分母；单次结果不能把收益或退步唯一归因于数据质量、
+CE、加合物或跨条件干扰。GLACIER的test分组差异只是问题背景，不能作为本地因果证据。
+
+[MSAlign v1附录B](https://arxiv.org/html/2605.19752v1#A2) Table8的adduct/CE消融支持
+研究条件信息，但使用外部预训练和另设formula split；Table9的加合物专用模型比较
+来自Spectraverse，总体上保留全量预训练有利。这是子集训练未必更好的反证，
+不能将其描述为MassSpecGym simulation消融。本轮不新增条件层或专家模型，
+与A13加合物FiLM、A20谱图预训练以及A23参数平均的主要假设均不同。
+
+## 固定参数与子集绑定
+
+| 项目 | 预登记设置 |
+| --- | --- |
+| 模型与初始化 | A12原谱图Transformer＋GINE双塔、原512维嵌入与相似度；seed42默认初始化，不加载预训练或parent权重 |
+| 训练 | batch128、mass block32、均匀自然负例16、候选CE权重2、原双向in-batch目标 |
+| 日程 | AdamW lr1e-4、weight_decay1e-4、上限100/T_max100、patience5、原裁剪及图/谱增强 |
+| 候选 | 原Mass自然池最多256、二维InChIKey、原有效图及别名规则、无forcing；不加入池外分子 |
+| 选优 | 完整9,728条simulation有效val，Top-1优先、MRR破同分；保留原Pareto与耐心计数规则 |
+| 原始数据 | 官方v1.5 TSV SHA `50cfdd1d22f79543c59555f9ce43c6893bd788a19a42b21fb4e2e3a54673c06a`，原始fold与稳定query ID不变 |
+| 排除项 | 原val索引7686–7688、8464–8466；过滤后位置5513–5515、6283–6285，必须同时绑定官方query ID |
+| 输入条件 | simulation仅用于固定数据视图；不额外把flag、CE、adduct或instrument送入网络 |
+
+不得把原val数字索引直接套在过滤后数据上。子集清单必须保留原fold、query ID、
+原raw index、子集位置、排除理由与来源SHA，逐条绑定原始和prepared记录。
+显式版本化profile将官方全集、训练/验证视图、实际计数及完整测试入口分别绑定；
+旧fulltrain严格检查保持，新协议不能伪装成194,119条训练或复用旧完整输入回执。
+
+本轮每epoch应完整访问99,341条train与9,728条有效val；末批不丢弃，实际步数、
+负例来源、模型配置、初始化指纹和训练数量均保存。初始化方案的后续候选单独登记，
+不因用户讨论而静默改变本轮已确认的A12初始化。
+
+## 验收、预期现象与反证
+
+1. 完整CPU预检核对原始/子集所有ID、fold、六项排除、候选覆盖及二维身份，确保无
+   train/val/test混入、无遗漏或重复；所有cache及正式profile由来源指纹绑定。
+2. 训练与独立审计须覆盖全部已完成epoch、完整计数、选优轨迹及同一checkpoint。
+   在同一9,728条query上重新编码固定A12，报告Top-1/5/10/20、MRR与逐query排名迁移。
+   预期A24在该固定群体提高Top-1、兼顾MRR；若未提高或深层排名明显退步，降低
+   此受限训练配方优先级，不继续靠删query或调整测试子集寻求更好数字。
+3. 子集比较沿用原数值门槛：至少一项Top-k改善超过0.2个百分点，全部Top-k退步
+   不超过0.2个百分点、MRR退步不超过0.002。通过只支持该预登记子集的改善复核，
+   不自动替代完整协议A12；选优分母和训练规模变化必须保留在结论中。
+4. 选优、配置和验证决定冻结后，用同一完整test evaluator分别评价A12和A24的
+   Mass及Formula候选，保留17,556条分母，报告9,954条simulation及False等全部
+   预定条件组、覆盖率、失败原因及逐query记录。缺失CE不导致本模型自动失败。
+   Formula明确为formula-conditioned retrieval；不据test或其子集再改设置。
+
+本项结果回答受限训练协议的实际效果，不能区分训练量与组成的独立因果贡献。
+单seed且反复使用验证集选模的限制保留；完成后先记录决定，再恢复其他任务。
+
+## 缓存、资源与成本
+
+数据与缓存放在`/data1/zyl/SpecEmbedding/`，已有活跃或冻结工件保留。固定分子图等
+构造没有改变时可在核验后只读共享；子集token/query映射、候选输入回执、训练embedding、
+checkpoint、日志和runtime必须独立。源码或构造参数变化导致的缓存失效按实际来源处理，
+不改旧receipt来绕过保护。
+
+从已提交且不含A23未提交实现的源码建立独立开发worktree，测试通过后另建固定
+正式源码，核对模块搜索路径、完整配置与环境。训练严格显式CUDA；GPU0/1候选池
+按实际资源择一卡，空闲10,000MiB、利用率仅记录、30秒轮询、连续120秒及最终复查，
+每卡最多一个本项目GPU阶段。分组42项大队列暂缓，避免抢占本项；不删旧锁或重发旧命令。
+
+模型和batch未增大，训练样本约为原来的51.2%，但不同候选图、验证规模和资源竞争
+会影响耗时，不能直接承诺减半；最大轮数和余弦周期按A12保持，实际总步数将改变。
+原A12 27轮训练/验证/保存约5.28小时仅作背景；本项实际成本由resources和阶段日志记录。
+
+## 集中工件入口
+
+计划正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a24_simulation_20260913_topk256/`。
+开发源码：`/data1/zyl/repos/SpecEmbedding-simulation-dev-20260913/`，开发起点`8c184f3`；
+正式源码commit及实际输出布局在准备完成后绑定。下表为去向，尚不表示对应工件已生成或通过。
+
+| 内容 | 计划位置 |
+| --- | --- |
+| 元数据、ID映射与CPU输入准备 | 外部项目根`audits/optimization_a24_simulation_preparation_20260913/` |
+| 正式profile/配置、命令、状态 | run内`runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log`及显式profile回执 |
+| 同一选中checkpoint | `alignment42_topk256/best_model_stage2.pth`、`alignment_selection.json` |
+| 同query fresh A12 | `baseline_validation/metrics.json` |
+| 完整轨迹及资源 | `alignment42_topk256/align_train.log`、`resources/`、`candidate_training/`、`validation_retrieval/` |
+| 完成审计与验证决定 | 外部项目根`audits/optimization_a24_simulation_20260913/` |
+| 固定完整test/各子集交付 | 新的A12/A24独立评价根，正式训练选优冻结后绑定；不覆盖原21模型的冻结计划 |
+
+完整测试口径沿用[分组评价预登记](analysis/grouped_test_evaluation_v15_20260912.md)，
+总体阶段仍见[唯一阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。论文更新保持暂停。

@@ -286,8 +286,11 @@ Ruff、compileall、diff检查通过，回执集中于
 迁移输出和runtime，21模型、42次预测、20项比较及全部输入绑定不变。首项完整17,556条
 CPU预检和GPU准入通过，但预测器读取清单中不存在的`smiles`字段，触发`KeyError`并
 返回2；controller/runner最终返回1。主机只读复查确认原controller、runner及predictor
-均已退出。接口修复正在进行，需补齐真实schema的预检与预测路径回归后，再使用新固定
-源码和新输出恢复；保留本次失败目录、锁和退出回执，不重发原命令。
+均已退出。接口修复`3e4e515`已提交推送：目标SMILES取自已审计index，按query ID
+和原顺序校验后再forward；inputs构造模块保持原SHA，旧receipt未修改。合成完整
+预测/分组输出及错误绑定拒绝已覆盖，主代理另运行19项目标回归、Ruff及diff检查通过。
+新固定源码和r2恢复准备已保留，按用户要求先完成A24，暂不派发原42项队列。
+本次失败目录、锁和退出回执不变，不重发原命令。
 尚无成功预测或新测试成绩；任何新GPU派发前仍需重新核验本项目各阶段的资源占用。
 
 集中运行与结果入口（下列相对路径均位于外部评价根`evaluations/grouped_v15_20260912/`）：
@@ -301,3 +304,16 @@ CPU预检和GPU准入通过，但预测器读取清单中不存在的`smiles`字
 - 原`batch_launch_20260913/`和`batch_20260913/`保留失败回执、日志及锁，不用于恢复结果。
 
 当前无完整或分组测试指标表，待对应预测及审计完成后回填，不以缺少结果挑选性排除模型或查询。
+
+r2恢复准备位于同一外部评价根：`metadata/batch_recovery_plan_20260913_r2.json`及
+`batch_recovery_launch_20260913_r2/`。predictor固定为
+`/data1/zyl/repos/SpecEmbedding-grouped-predict-20260913/`的`3e4e515`，runner仍为
+`0504e727`；新计划仅允许物理GPU1，原21模型/42预测/20比较清单不变。两类真实输入
+各17,556条query绑定检查与r4/Mass完整CPU formal preflight已通过；不等于推理完成。
+controller和新batch尚未启动，恢复时重新核验资源、源码和原进程终态。
+
+用户优先执行的[A24](../attempt_24.md)采用独立simulation训练profile；本项旧fulltrain
+loader不能通过伪造计数接收新模型。其兼容实现需保持原fulltrain分支严格，单独绑定
+99,341/9,728训练验证范围及完整17,556条test入口。A12/A24选优冻结后以同一evaluator
+输出完整test与全部条件组，simulation9,954条作为预登记主子集，CE缺失不自动计失败。
+原21模型freeze和r2恢复计划不混入A24，不使用其测试结果调整模型或初始化方案。

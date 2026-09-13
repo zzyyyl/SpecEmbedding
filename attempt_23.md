@@ -2,9 +2,11 @@
 
 ## 状态与结果
 
-状态：**准备中，未启动；暂无最终结果**。
-本项是[2026-09-13受控批次](analysis/research_generalization_20260913.md)的首项；本批最多
-两项正式尝试，完成本项后再决定是否执行第二项。A14/A22旧批次已经关闭，incumbent仍为A12。
+状态：**按用户优先级延后，未训练；暂无最终结果**。
+2026-09-13用户要求先完成[A24 simulation专项](attempt_24.md)，再继续其他任务。
+本项初版实现和CPU测试已保留，完整审核与正式输入准备尚未完成，不派发训练。
+本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
+恢复前重新核验优先级、parent与资源，不自动衔接到A24后。A14/A22旧批次已经关闭，incumbent仍为A12。
 
 沿用MassSpecGym v1.5、官方structure-disjoint划分、Mass自然候选、二维InChIKey与
 既定候选/并列规则，seed42；完整train194,119条，val19,429条保留六项排除后19,423条。
