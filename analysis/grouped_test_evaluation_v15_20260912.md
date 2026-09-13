@@ -280,16 +280,21 @@ Ruff、compileall、diff检查通过，回执集中于
 新恢复源码`/data1/zyl/repos/SpecEmbedding-grouped-batch-recovery-20260913/`固定于
 `0504e7271bc88ac5a01d38c888ec4b7e2e9f77be`，原失败源码保持不变；恢复仍须使用新输出。
 21模型清单、候选、参数与evaluator继续冻结，原失败目录不覆盖。
-已先完成[H2模型诊断](research_gradient_alignment_20260912.md)，接着安排恢复补测，
-两条GPU流程不并发派发；当前恢复批次尚未启动，没有新的完整或分组测试成绩。
+已先完成[H2模型诊断](research_gradient_alignment_20260912.md)，再单次启动恢复补测。
+恢复计划`metadata/batch_recovery_plan_20260913.json`的SHA为
+`fd46da523813de93ac410855fa2cd60bd927631bc12c822731263dee31c42868`；相对原计划仅
+迁移输出和runtime，21模型、42次预测、20项比较及全部输入绑定不变。主机只读复查确认
+controller/runner实际存活，首项完整17,556条CPU预检通过，后续GPU阶段按原门槛等待。
+尚无预测完成回执或新测试成绩；后续模型GPU工作须与该活跃批次协调，不能并发竞争同卡。
 
 集中运行与结果入口（下列相对路径均位于外部评价根`evaluations/grouped_v15_20260912/`）：
 
-- `batch_launch_20260913/{launch.py,launch.json,dispatch_request.json,host_preflight.json,child_launch.json,runner.log}`：固定源码、实际命令、资源与进程身份；退出后生成`exit.json`。
-- `batch_20260913/status.json`及`logs/`：阶段状态和完整原始日志；等待不等于预测已启动。
-- `batch_20260913/models/<model>/{mass,formula}/{preflight,prediction,audit}/`：逐模型逐候选的预检、分数/逐query证据及独立重放审计。
-- `batch_20260913/models/<model>/summary/`：完成后生成`report.md`、`metrics.json`、`mass_queries.jsonl`、`formula_queries.jsonl`及回执。
-- `batch_20260913/comparisons/<model>__vs__<parent>/paired_changes.json`：完成后生成同query收益/退步配对结果。
-- 控制器runtime为`/data1/zyl/SpecEmbedding/runtime/grouped_batch_controller_20260913/`，各子阶段runtime为独立的`grouped_batch_stages_20260913/`；只读输入缓存共享，学习嵌入与输出按模型隔离。
+- `batch_recovery_launch_20260913/{launch.py,launch.json,dispatch_request.json,dispatch_receipt.json,host_preflight.json,child_launch.json,runner.log}`：固定源码、实际命令、资源与进程身份；退出后生成`exit.json`。
+- `batch_recovery_20260913/status.json`及`logs/`：阶段状态和完整原始日志；等待不等于预测已启动。
+- `batch_recovery_20260913/models/<model>/{mass,formula}/{preflight,prediction,audit}/`：逐模型逐候选的预检、分数/逐query证据及独立重放审计。
+- `batch_recovery_20260913/models/<model>/summary/`：完成后生成`report.md`、`metrics.json`、`mass_queries.jsonl`、`formula_queries.jsonl`及回执。
+- `batch_recovery_20260913/comparisons/<model>__vs__<parent>/paired_changes.json`：完成后生成同query收益/退步配对结果。
+- 控制器runtime为`/data1/zyl/SpecEmbedding/runtime/grouped_recovery_controller_20260913/`，各子阶段runtime为独立的`grouped_recovery_20260913/`；只读输入缓存共享，学习嵌入与输出按模型隔离。
+- 原`batch_launch_20260913/`和`batch_20260913/`保留失败回执、日志及锁，不用于恢复结果。
 
 当前无完整或分组测试指标表，待对应预测及审计完成后回填，不以缺少结果挑选性排除模型或查询。
