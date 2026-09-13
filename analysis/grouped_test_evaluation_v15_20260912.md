@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；21个模型的测试选优清单已冻结，补测批次完成首项CPU预检和GPU准入，正在执行r4/Mass预测；测试审计与最终分组结果尚未完成**。
+状态：**执行中；21个模型的测试选优清单已冻结，恢复补测在首项r4/Mass预测中因清单字段接口不一致停止，正在修复；测试审计与最终分组结果尚未完成**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -283,13 +283,16 @@ Ruff、compileall、diff检查通过，回执集中于
 已先完成[H2模型诊断](research_gradient_alignment_20260912.md)，再单次启动恢复补测。
 恢复计划`metadata/batch_recovery_plan_20260913.json`的SHA为
 `fd46da523813de93ac410855fa2cd60bd927631bc12c822731263dee31c42868`；相对原计划仅
-迁移输出和runtime，21模型、42次预测、20项比较及全部输入绑定不变。主机只读复查确认
-controller/runner实际存活，首项完整17,556条CPU预检通过，后续GPU阶段按原门槛等待。
-尚无预测完成回执或新测试成绩；后续模型GPU工作须与该活跃批次协调，不能并发竞争同卡。
+迁移输出和runtime，21模型、42次预测、20项比较及全部输入绑定不变。首项完整17,556条
+CPU预检和GPU准入通过，但预测器读取清单中不存在的`smiles`字段，触发`KeyError`并
+返回2；controller/runner最终返回1。主机只读复查确认原controller、runner及predictor
+均已退出。接口修复正在进行，需补齐真实schema的预检与预测路径回归后，再使用新固定
+源码和新输出恢复；保留本次失败目录、锁和退出回执，不重发原命令。
+尚无成功预测或新测试成绩；任何新GPU派发前仍需重新核验本项目各阶段的资源占用。
 
 集中运行与结果入口（下列相对路径均位于外部评价根`evaluations/grouped_v15_20260912/`）：
 
-- `batch_recovery_launch_20260913/{launch.py,launch.json,dispatch_request.json,dispatch_receipt.json,host_preflight.json,child_launch.json,runner.log}`：固定源码、实际命令、资源与进程身份；退出后生成`exit.json`。
+- `batch_recovery_launch_20260913/{launch.py,launch.json,dispatch_request.json,dispatch_receipt.json,host_preflight.json,child_launch.json,runner.log,exit.json}`：固定源码、实际命令、资源、进程身份及失败退出回执。
 - `batch_recovery_20260913/status.json`及`logs/`：阶段状态和完整原始日志；等待不等于预测已启动。
 - `batch_recovery_20260913/models/<model>/{mass,formula}/{preflight,prediction,audit}/`：逐模型逐候选的预检、分数/逐query证据及独立重放审计。
 - `batch_recovery_20260913/models/<model>/summary/`：完成后生成`report.md`、`metrics.json`、`mass_queries.jsonl`、`formula_queries.jsonl`及回执。
