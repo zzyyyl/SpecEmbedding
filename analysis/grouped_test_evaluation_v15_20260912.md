@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；A12完整Mass/Formula测试与分组审计已完成，A24剩余评价后台执行中；验证决定已冻结，原21模型队列继续延后**。
+状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；原21模型补测队列继续延后，整体补测尚未全部完成**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -327,7 +327,8 @@ controller和新batch尚未启动，恢复时重新核验资源、源码和原�
 17,556条test入口。新旧profile分别冻结，双方使用同一evaluator、候选输入和图缓存。
 
 本项复用上述已审计`inputs_r3`、query manifest与Mass/Formula图缓存，保存独立学习表示
-和输出。A12已完成Mass/Formula预测、独立CPU重放和分组汇总。A24剩余阶段使用
+和输出。A12/A24均已完成Mass/Formula预测、独立CPU重放和分组汇总；配对比较完成。
+A24续接阶段使用
 GPU0/1候选池逐阶段准入，每卡最多一个本项目GPU阶段；其Mass/Formula顺序执行，
 独立固定配置和短外部runtime，保持10,000MiB门槛、120秒连续满足及最终复查。
 两模型均报告完整test及全部预定条件组，simulation9,954条为A24预登记主子集，
@@ -341,9 +342,9 @@ CE缺失不自动计失败。原21模型freeze和r2恢复计划不混入A24、�
 - `launch/{controller.py,build_request.py,request.json,review.json,check_only.json}`：外部固定编排脚本、完整命令及审核回执；实际模型/evaluator仍来自上述固定源码。
 - `launch/{dispatch_request.json,dispatch_receipt.json,identity.json,wrapper.log,exit.json}`：独立tmux派发、身份及最终退出；tmux返回成功不等于预测成功。
 - `run/status.json`、`run/logs/`、`run/exits/`：原控制器阶段快照和退出回执；终态结合停止回执，不改写旧快照。
-- `launch_r2/{controller.py,dispatch_request.json,dispatch_receipt.json,status.json,runner.log,exit.json}`及`logs/`、`exits/`：当前A24续接的命令、状态和回执；单次锁保留。
+- `launch_r2/{controller.py,dispatch_request.json,dispatch_receipt.json,status.json,runner.log,exit.json}`及`logs/`、`exits/`：已完成A24续接的命令、状态和回执；单次锁保留。
 - `{a12,a24_r2}/{mass,formula}/{preflight,prediction,audit}/`：完整预检、逐query分数/记录与独立CPU重放；原`a24/mass/preflight/`保留。
-- `a12/report/`：已完成报告；`a24_r2/report/`、`a12_vs_a24_compare_r2/`：剩余评价完成后生成A24报告及同query配对变化。
+- `a12/report/`、`a24_r2/report/`、`a12_vs_a24_compare_r2/`：已完成的两模型报告及同query配对变化。
 - 原控制器runtime为外部项目根`rt/g24c/`，原阶段为`rt/g240/`至`rt/g2414/`；新A24八阶段为`rt/g24r0/`至`rt/g24r7/`，可写缓存和日志均不复用。
 
 ### A12已完成的完整测试与固定分组
@@ -378,5 +379,51 @@ simulation二分和CE×加合物四分分别互斥且各自合计17,556，无重
 约1.01/0.80GiB；这是预测阶段测量，不含排队、预检、CPU审计或训练成本。
 
 A12在simulation群体的描述性指标低于其补集，但群体组成、候选难度等同时不同，
-不能归因为CE或加合物。A24的收益/退步须待同清单配对完成后回答；不根据这些test
+不能归因为CE或加合物。A24的同清单配对结果如下；不根据这些test
 分组修改A24已冻结决定，也不据此选择A23/A25的设置。
+
+### A24完整测试与A12配对结果
+
+A24为seed42、simulation有效验证集选中的epoch35，A12为原完整验证集选中的epoch22；
+双方从同一固定evaluator重新编码完整test，训练范围与选优分母差异保留。
+[A24完整分组指标表](/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a24_r2/report/report.md)
+报告每组N、Recall@1/5/10/20、MRR、原始/有效目标及候选预测覆盖和失败情况；
+[逐查询与机器指标目录](/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a24_r2/report/)
+保存`mass_queries.jsonl`、`formula_queries.jsonl`、`metrics.json`、`query_manifest.json`与SHA回执。
+以下列出相同query上的A24−A12变化，Top-k为百分点，MRR为绝对差；所有非空预登记组均保留。
+
+| 分组 | N | Mass ΔR@1 / ΔR@5 / ΔR@20 | Mass ΔMRR | Formula ΔR@1 / ΔR@5 / ΔR@20 | Formula ΔMRR |
+| --- | ---: | --- | ---: | --- | ---: |
+| 完整test | 17,556 | −5.4056 / −10.2073 / −12.7933 | −0.076223 | −3.6910 / −4.9157 / −5.8669 | −0.041459 |
+| simulation=True | 9,954 | −0.0502 / −1.4165 / −2.4915 | −0.009679 | −0.3818 / −1.6476 / −1.7983 | −0.008178 |
+| simulation=False | 7,602 | −12.4178 / −21.7180 / −26.2826 | −0.163355 | −8.0242 / −9.1949 / −11.1944 | −0.085037 |
+| 原CE已知 × [M+H]+ | 9,957 | −0.0502 / −1.4161 / −2.5008 | −0.009675 | −0.3816 / −1.6471 / −1.7977 | −0.008175 |
+| 原CE已知 × [M+Na]+ | 205 | +3.4146 / −6.8293 / −20.4878 | −0.013683 | +1.4634 / −0.4878 / −7.3171 | −0.004419 |
+| 原CE缺失 × [M+H]+ | 4,109 | −12.4605 / −21.4164 / −21.1244 | −0.158581 | −8.9560 / −9.0046 / −9.8564 | −0.089103 |
+| 原CE缺失 × [M+Na]+ | 3,285 | −13.3638 / −23.0441 / −33.0898 | −0.178818 | −7.4581 / −9.9848 / −13.1202 | −0.085062 |
+| 仪器缺失 | 409 | −5.3790 / −12.7139 / −10.5134 | −0.071247 | −4.6455 / −5.8680 / −5.6235 | −0.052936 |
+| Orbitrap | 14,723 | −5.9770 / −11.0372 / −13.0612 | −0.083107 | −4.0209 / −4.9922 / −5.8820 | −0.043820 |
+| QTOF | 2,424 | −1.9389 / −4.7442 / −11.5512 | −0.035252 | −1.5264 / −4.2904 / −5.8168 | −0.025180 |
+
+完整test上，A24的Mass R@1/5/10/20为10.1219/27.5575/38.0269/52.3468%，MRR为0.195175；
+Formula-conditioned对应为9.0966/24.8633/35.7200/49.7665%，MRR为0.178937。
+两种候选均完成17,556条，所有非空组的目标覆盖率及有效候选预测覆盖率均为100%，
+无法评价/执行失败为0、失败原因空；原CE缺失7,394条全保留。原始Mass候选预测覆盖率
+为4,457,027/4,457,058，Formula为2,909,859/2,909,859；query和候选没有因模型不同被删减。
+
+完整Mass Top-1新增949次命中、丢失1,898次，净少949次；其中simulation组新增735、
+丢失740，补集新增214、丢失1,158。因此本轮完整Top-1退步主要来自补集，simulation
+组也没有获得预期改善，且R@5/20和MRR下降。Formula完整新增686、丢失1,334；
+simulation组净少38次，补集净少610次。CE已知的`[M+Na]+`小组（205条）是Top-1
+局部例外，Mass/Formula分别净增7/3次，但深层排名与MRR仍下降，不能据此称整体改善。
+其余条件组均退步；这些是描述性关联，不能把退步唯一归因于CE、加合物或训练量。
+
+[完整配对工件](/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a12_vs_a24_compare_r2/paired_changes.json)
+保留所有组的Top-1/5/10/20和MRR变化以及获得/丢失命中数，未新增置信区间或test选择。
+A24两类实际forward为117.66/106.51秒，峰值CUDA reserved约1.01/0.80GiB；续接全部阶段
+含排队共2,388.00秒，原控制器等待与A12评价不在此范围。八阶段均返回0，续接控制器
+`complete/code0`且原PID已核验退出。模型最终决定仍为测试前冻结的“不晋升，保留A12”。
+主代理核对关键回执及表中全部配对数字，另由独立CPU复核逐query元数据/候选绑定、
+两套分组指标、配对命中变化及全部预测工件SHA。
+[最终完成回执](/data1/zyl/SpecEmbedding/audits/optimization_a24_completion_20260914/receipt.json)
+与同目录`independent_test_review.json`集中绑定原验证决定、两模型完整测试及配对报告。

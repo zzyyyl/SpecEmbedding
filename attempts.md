@@ -1,9 +1,9 @@
 # 模型尝试记录
 
-本阶段固定 MassSpecGym v1.5、Mass 候选、seed42；以下数字均为完整有效验证集结果，初始 r4 基线的 Top-1 为5.40%、MRR为0.1402。
+本阶段固定 MassSpecGym v1.5、Mass 候选、seed42；除明确标注simulation验证集的A24外，以下数字均为完整有效验证集结果，初始 r4 基线的 Top-1 为5.40%、MRR为0.1402。
 删除线标记未达到本轮晋升标准的尝试，保留修改、结果和原因。
 
-当前完整协议incumbent为A12；按用户优先级先执行[A24 simulation专项](attempt_24.md)，其他候选依据见[研究记录](analysis/research_generalization_20260913.md)。
+当前完整协议incumbent为A12；[A24 simulation专项](attempt_24.md)已完成、未晋升，后续候选依据见[研究记录](analysis/research_generalization_20260913.md)。
 每次只改一个主要假设，按本轮fresh parent比较，不自动组合未晋升改动。
 
 - [x] ~~**[A01](analysis/massspecgym_optimization.md#a01按完整验证检索选择-alignment-checkpoint)**｜按完整验证检索选择checkpoint｜已完成，未晋升｜Top-1 5.67%，MRR 0.1305；MRR及其余Top-k下降。~~
@@ -28,8 +28,8 @@
 - [x] ~~**[A20](attempt_20.md)**｜以A12为对照，仅用完整训练谱作同架构监督对比预训练后初始化谱图塔｜已完成，未晋升｜Top-1 14.2872%、MRR 0.258839；五项指标退步超容差，保留A12。~~
 - [x] ~~**[A21](attempt_21.md)**｜以A12为对照，保持16负例并按身份池大小校正候选CE归一化项｜已完成，未晋升｜Top-1 16.7688%、MRR 0.277903；五项指标退步超容差，保留A12。~~
 - [x] ~~**[A22](attempt_22.md)**｜以A12为对照，固定16负例预算并每5轮刷新当前模型分数的混合采样池｜已完成，未晋升｜Top-1 18.9260%、MRR 0.292857；Top-5/10/20退步超容差，保留A12。~~
-- [ ] **[A23](attempt_23.md)**｜以A12为对照，用最近五轮参数均值进行完整验证与选优｜独立实现验收准备中，训练待A24完成｜暂无最终结果。
-- [ ] **[A24](attempt_24.md)**｜沿用A12配方，从头训练官方simulation子集并作固定分组评价｜验证决定未晋升，完整测试后台执行中｜暂无最终结果。
+- [ ] **[A23](attempt_23.md)**｜以A12为对照，用最近五轮参数均值进行完整验证与选优｜独立实现验收准备中，未训练｜暂无最终结果。
+- [x] ~~**[A24](attempt_24.md)**｜沿用A12配方，从头训练官方simulation子集并作固定分组评价｜已完成，未晋升｜simulation验证Top-1 13.5999%、MRR 0.237874；同query五项指标退步，保留A12。~~
 - [ ] **[A25](attempt_25.md)**｜保持初始化分布，改为谱图Transformer逐层独立抽样｜延后，待新增训练/验证诊断支持｜暂无最终结果。
 
 维护格式与详情卡要求见[仓库文档维护规范](AGENTS.md#4-文档维护)；启动前预登记，启动和审计完成后更新原条目，不预填结果。详细实验卡、完整Top-k和证据见[优化实验索引](analysis/massspecgym_optimization.md)。

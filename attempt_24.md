@@ -2,7 +2,7 @@
 
 ## 状态与结果
 
-状态：**训练、验证审计及验证决定已完成，未晋升；完整test后台评价已派发，暂无最终测试结果**。
+状态：**已完成训练、验证审计、完整测试及分组配对；未晋升，保留A12**。
 按既定Top-1优先、MRR破同分规则选中epoch35，epoch40早停；以下五项指标均来自同一
 checkpoint，与本轮重新编码的A12在同9,728条有效simulation验证query上比较。
 
@@ -15,6 +15,14 @@ checkpoint，与本轮重新编码的A12在同9,728条有效simulation验证quer
 五项指标均退步，未达到预登记子集改善门槛，完整协议继续保留A12。
 子集专门训练改善该群体的预期未出现；本轮同时改变训练量、分子覆盖、测量组成和
 更新数，不能据此分离这些因素的因果贡献。验证决定已在测试前冻结，A25不自动接续。
+
+同一epoch35随后完成完整test与所有预登记条件组评价。完整test的Mass Top-1/MRR为
+10.1219%/0.195175，Formula-conditioned为9.0966%/0.178937；相对fresh A12均退步。
+simulation测试组也未改善：Mass Top-1为12.8592%（A12为12.9094%），MRR为0.233353
+（A12为0.243031）。完整Top-1/5/10/20、MRR、所有群体及配对变化统一见
+[分组结果](analysis/grouped_test_evaluation_v15_20260912.md#a24完整测试与a12配对结果)。
+两类候选均保留全部17,556条query，执行失败为0；不因CE缺失剔除query或计失败。
+测试仅作冻结模型的描述性报告，不修改验证决定或据此选择下一项设置。
 2026-09-13用户明确要求先执行本项，随后
 再继续其他优化和分组补测，并确认沿用A12配方、随机初始化从头训练。A23因此延后。
 这是用户授权的独立受限训练协议，不改写既有全量实验结果或完整测试分组口径。
@@ -116,6 +124,9 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 控制器含排队、fresh parent、训练与CPU审计共15,550.58秒（4.32小时），不含此前输入准备。
 原A12 27轮同类epoch累计约5.28小时仅作背景；数据范围、停止轮数及共享资源不同，
 不能据此推断同协议加速。完整资源范围与原始记录见集中工件。
+补测Mass/Formula实际forward分别117.66/106.51秒，峰值CUDA reserved约1.01/0.80GiB。
+续接控制器含排队、两类预检/预测/CPU审计、汇总和配对共2,388.00秒（39.80分钟），
+不含此前原等待控制器或A12补测时间，不作为纯推理延迟。
 
 ## 集中工件入口
 
@@ -124,8 +135,8 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 独立controller/阶段runtime分别为外部项目根内`rt/a24_c/`、`rt/a24_s/`。
 实现验收回执见`audits/optimization_a24_code_review_20260913_r2/implementation_validation.json`；
 历史失败与复测回执保留于原工件；实现检查不代表模型收益或模型完成审计。
-训练与验证审计工件已生成；A12完整Mass/Formula测试与分组审计已完成，A24的剩余
-评价和配对比较仍在后台执行，实时阶段见评价根`launch_r2/status.json`。
+训练与验证审计工件已生成；A12/A24完整Mass/Formula测试、独立CPU重放和分组配对
+均已完成。评价终态见评价根`launch_r2/status.json`及`exit.json`。
 原等待控制器在A24尚未开始预测时已停止，续接使用GPU0/1候选池及新输出目录，
 停止核验与原锁保留；不重复A12预测，详见分组评价集中记录。
 
@@ -133,13 +144,14 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 | --- | --- |
 | 元数据、ID映射与CPU输入准备 | 外部项目根`audits/optimization_a24_simulation_preparation_20260913/` |
 | 正式profile/配置、命令、状态 | run内`simulation_subset.json`、`preflight.json`、`runtime_params.yaml`、`inputs_and_commands.json`、`status.json` |
-| 当前单次控制器 | run内`execution_request_r2.json`、`controller_identity_r2.json`、`runner_r2.log`及退出时的`controller_exit_r2.json` |
+| 训练控制器回执 | run内`execution_request_r2.json`、`controller_identity_r2.json`、`runner_r2.log`及`controller_exit_r2.json` |
 | 同一选中checkpoint | `alignment42_topk256/best_model_stage2.pth`、`alignment_selection.json` |
 | 同query fresh A12 | `baseline_validation/metrics.json` |
 | 完整轨迹及资源 | `alignment42_topk256/align_train.log`、`resources/`、`candidate_training/`、`validation_retrieval/` |
 | 完成验证审计 | 外部项目根`audits/optimization_a24_simulation_20260913/receipt.json` |
 | 测试前验证决定及独立复核 | 外部项目根`audits/optimization_a24_simulation_decision_20260914/decision.json`、`independent_review.json` |
 | 固定完整test/各子集交付 | 外部项目根`evaluations/grouped_a12_a24_20260914_topk256/`；A12完成报告为`a12/report/`，A24续接为`a24_r2/`，最终配对为`a12_vs_a24_compare_r2/`；`metadata/`分别冻结两模型，不覆盖原21模型计划 |
+| 最终完成汇总与分组独立复核 | 外部项目根`audits/optimization_a24_completion_20260914/receipt.json`、`independent_test_review.json`；绑定原验证决定及完整测试，不重新选模 |
 
 已有CPU准备证据位于上述准备根的`identity_aware_v2/`（完整原始记录绑定、计数和
 六条排除映射）及`coder_profile_v2/candidate_v2_acceptance.json`（完整子集的候选身份与
