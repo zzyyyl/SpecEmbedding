@@ -151,7 +151,7 @@ Wang等《Training Dense Retrievers with Multiple Positive Passages》，本轮�
 PDF SHA为`dc845cbd2946f709e2ae189d78ddfa47cc4a7889560e57729f30d1c24439371e`；
 来源及官方commit见同名`.source.json`。v1网页也已读取，新增结论以v2原文和固定代码为准。
 
-## 固定梯度观察（CPU输入已核验，GPU未派发）
+## 固定梯度观察（执行与独立复核已完成）
 
 以下范围与判读规则在真实梯度观测前固定；准备通过后保存单次派发回执。实现阶段不
 增加batch、不读取val/test、不试探更高学习率或更新参数。首轮仅执行eval模式；训练
@@ -260,7 +260,8 @@ A04/A12 的结果支持自然候选 CE 对 Mass 检索有用；A12 的权重 2 �
 活跃计划或guard。首项补测现已因Unix socket临时路径过长故障退出，原进程/worker
 退出及现场保留已独立复核，详情见[补测故障处置](grouped_test_evaluation_v15_20260912.md#已冻结批次与运行入口)。
 本诊断接着执行现有GPU0/1显存准入、UUID绑定及每卡任务限制；诊断结束后再以修复的
-独立源码恢复补测，不并发派发两条GPU流程。当前没有可报告的真实梯度结果。
+独立源码恢复补测，不并发派发两条GPU流程。本次GPU观察和独立CPU复核现已完成，
+结果与下一步决定见下文。
 
 实现已提交为`82a0e23`：入口`diagnose_alignment_gradients.py`、独立梯度helper与
 多正例CPU统计helper均不改变生产训练路径。独立验收165项相关CPU测试通过，Ruff、
@@ -287,10 +288,43 @@ manifest/receipt一致；没有使用验证或测试记录。集中工件入口�
   SHA为`4080a8465ffeaca06287e1fcdc76b2380dc0c92f48d8485e2b3194a9251c63e4`；
   逐批统计集中于此，不把重复身份数量本身当作损失有害的证据。
 - 独立runtime：`/data1/zyl/SpecEmbedding/runtime/h2_gradient_preparation_20260913/`。
-- 待执行GPU命令：`/data1/zyl/SpecEmbedding/audits/h2_gradient_gpu_plan_20260913/plan.json`，
+- 预登记GPU模板：`/data1/zyl/SpecEmbedding/audits/h2_gradient_gpu_plan_20260913/plan.json`，
   SHA为`e3bd5a72d1f6f94afc97fa63ed8b9f338e0cd250e761ff72fb76e4669bede050`。
-  仅为输入已绑定的模板，尚未选择GPU或创建监测器；须满足上述原补测退出/核验依赖，
-  再绑定物理UUID、显式`cuda:0`及独立runtime，不能直接执行未绑定GPU的模板。
+  模板由下述单次启动回执绑定；不能直接执行未绑定GPU的模板。
+- GPU启动根：`/data1/zyl/SpecEmbedding/audits/h2_gradient_gpu_launch_20260913/`；
+  `launch.json` SHA为`b55b9ba0ba965a6eb1e5ede484b058b02f746a11e21f4b9e0d7a34933ae75713`。
+  `controller.py`及其8项独立CPU回归集中于相邻`h2_gpu_controller_acceptance_20260913/`；
+  `host_preflight.json`核验来源与原进程退出，`gpu_admission.json`绑定物理GPU1至显式
+  `cuda:0`，`child_launch.json`和`exit.json`记录唯一子进程正常退出。
+- GPU结果：`/data1/zyl/SpecEmbedding/audits/h2_gradient_observations_20260913/`；
+  `receipt.json` SHA为`3b0e2cff586294803e9186f0a763f4af5f92d24a2cf4deb7d89c137e717c0500`，
+  `raw_forward_observations.json`绑定8份原始分数/正例mask/候选CSR工件。
+- 独立CPU结果复核：`/data1/zyl/SpecEmbedding/audits/h2_gradient_result_audit_20260913/audit.json`，
+  SHA为`34dd27c899a3c3c4c8be85d3c7ed8de222fc51e19f21e6a3fa384c546b45c003`；
+  同目录保存按方向的逐query多正例统计，完整逐batch、逐组与逐层轨迹仍引用原receipt。
 
-CPU准备和原GPU补测等待均已由指定`gpt-5.6-luna/low`子代理完成；不重发原命令或
-删除锁。GPU诊断尚未派发，没有模型forward、参数更新或正式训练，不新增attempt条目。
+CPU准备、原补测及GPU诊断等待均已由指定`gpt-5.6-luna/low`子代理完成。主代理复核
+实际工件；GPU子进程总用时82.76秒，其中诊断函数21.47秒。没有optimizer调用、参数
+更新或`.grad`写入，模型state SHA和RNG前后不变；不生成checkpoint或新增attempt。
+
+### 结果与决定
+
+固定8批中，`cos(g_IB,g_C)`仅1批为负，范围−0.1117至+0.5244；谱图塔聚合8批全部
+为正，分子塔仅1批为负。局部层确有冲突，不能写成“完全没有冲突”，但没有观察到
+预登记所要求的跨批次稳定主塔冲突。`cos(g_m2s,g_C)`在全参数层面8批均为正，故
+本结果也不支持删除M2S方向。**不启动PCGrad或其它梯度投影正式训练。**
+
+候选加权梯度幅度比`2||g_C||/||g_IB||`为1.040–3.415，中位数1.989；两类负例身份
+重叠很低。这更符合尺度及负例来源不同的解释线索，尚不证明某一项有害，也不足以
+决定自适应权重、增加负例或新的loss配方。固定选中checkpoint附近的正常取舍、eval
+模式及8个非独立随机batch的局限仍保留，不把此结果推广至整个训练轨迹。
+
+CPU原始分数重放的最大loss绝对误差为`2.58e-7`，梯度范数组合恒等式最大相对误差为
+`7.61e-8`。每批119–126/128条query含多个正例；S2M正例分散gap仅约`2e-13–4e-13`，
+M2S平均gap为0.0509–0.2368。前者符合相同分子重复表示，后者显示同结构测量谱的
+得分差异；两者都不是训练收益。M2S集合边缘化可能减少困难测量的拉力，仍不据此
+启动边缘化或单向训练。
+
+下一步优先复用已有训练/验证候选分数检验泛化差距，并补充与本地多正例/尺度现象
+匹配的原文证据；不重复GPU观察、不机械增加正式尝试，不使用测试分组选择方案。
+当前模型incumbent仍为A12，本诊断没有新的验证、测试或SOTA结论。

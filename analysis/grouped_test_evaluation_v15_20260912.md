@@ -270,10 +270,17 @@ predictor及五个worker/资源跟踪进程均已核验退出，未停止外部G
 故障证据、停止回执与独立处置复核集中于
 `/data1/zyl/SpecEmbedding/audits/grouped_ipc_failure_20260913/`；`review.json` SHA为
 `4adb68e3489d94236317358d992bfb8661b4c5947c2e88dab6e5d57ca87b3a29`。
-原始stage临时路径过长，触发Python multiprocessing Unix socket长度限制；恢复前
-须完成路径预检与真实spawn传输回归，使用新的固定批次源码、短独立runtime及新输出。
+原始stage临时路径过长，触发Python multiprocessing Unix socket长度限制。
+修复`0504e72`将子阶段IPC目录映射到`/data1/zyl/SpecEmbedding/.ipc/<stage-hash>`，
+Python 3.12完整socket路径72字节，低于含NUL字段对应的107字节可用上限；启动子进程
+前按实际字节数检查，逻辑runtime/cache路径和模型/evaluator保持不变。
+50项独立CPU回归通过，包含真实spawn Tensor传输、107/108字节边界及非ASCII路径；
+Ruff、compileall、diff检查通过，回执集中于
+`/data1/zyl/SpecEmbedding/audits/grouped_ipc_acceptance_20260913/`。
+新恢复源码`/data1/zyl/repos/SpecEmbedding-grouped-batch-recovery-20260913/`固定于
+`0504e7271bc88ac5a01d38c888ec4b7e2e9f77be`，原失败源码保持不变；恢复仍须使用新输出。
 21模型清单、候选、参数与evaluator继续冻结，原失败目录不覆盖。
-先执行已准备的[H2模型诊断](research_gradient_alignment_20260912.md)，再恢复补测，
+已先完成[H2模型诊断](research_gradient_alignment_20260912.md)，接着安排恢复补测，
 两条GPU流程不并发派发；当前恢复批次尚未启动，没有新的完整或分组测试成绩。
 
 集中运行与结果入口（下列相对路径均位于外部评价根`evaluations/grouped_v15_20260912/`）：
