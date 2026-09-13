@@ -2,7 +2,7 @@
 
 ## 状态与结果
 
-状态：**训练已正常早停，训练后CPU审计失败，正在排查；暂无最终结果**。
+状态：**训练已正常早停，后置审计数值故障已修复，独立完成审计中；暂无最终结果**。
 本项为[受控优化批次](analysis/optimization_batch_20260912.md)的第二项，也是本批最后一项
 新增正式模型尝试；A14已完成未晋升，既有A20收尾不计入新增名额。不据实现完成预填收益。
 
@@ -108,7 +108,7 @@ detached commit `9f7d4fad8db694569b1ae2fd59d4e74aad49d873`。
 | fresh parent | `baseline_validation/metrics.json` |
 | 完整轨迹 | `alignment42_topk256/align_train.log`、同目录`resources/`、`candidate_training/`、`validation_retrieval/` |
 | 刷新来源与pool | `score_pool_refresh/source_epoch005_epochs006-010/`及后续各固定区间；源state、完整bank/分数/mask、query映射、pool与安装回执 |
-| 完成审计与决定 | 完成后在外部项目根`audits/`独立创建并回填；当前不存在 |
+| 完成审计与决定 | 外部项目根`audits/optimization_a22_recovery_20260913/`保存独立恢复审计；完成回执与最终决定仍待 |
 
 已有工程证据：`audits/train_candidate_refresh_feasibility_20260912/gpu_verification.json`、
 `audits/model_score_pool_cost_20260913/receipt.json`及独立读回`verification_r2.json`；均为工程诊断，
@@ -131,7 +131,9 @@ session `a22`。准确命令、源码/环境与原进程身份集中于准备目
 训练设备、源配置与已观察轮次的全量计数核验见`formal_training_verification.json`。
 原训练正常早停且保存选优与权重，随后入口CPU审计在源模型`logit_scale`一致性检查失败；
 `formal_exit.json`与`formal_launcher.log`保留失败返回及完整栈，原进程均已退出。
-本次基础设施故障不等于失败模型，也不改变训练设置；待定位并修复审计后复核原工件，
-不重复训练、不修改固定训练源码或覆盖原失败状态。独立完成审计与晋升决定仍待。
+本次基础设施故障不等于失败模型，也不改变训练设置；`949b095`修复跨设备float32尺度
+比较，`7431e2e`增加显式只读恢复审计。原训练源码、工件和失败状态均保留；独立完整
+审计已启动，晋升决定仍待。原因、验收及工件绑定集中于
+[后置审计修复](analysis/optimization_batch_20260912.md#a22后置审计修复)。
 预登记机制诊断的CPU入口已实现并验收（`da8ae0f`），实现证据集中于
 [固定诊断读法](analysis/optimization_batch_20260912.md#a22机制诊断的固定读法)；尚未执行本轮正式诊断。
