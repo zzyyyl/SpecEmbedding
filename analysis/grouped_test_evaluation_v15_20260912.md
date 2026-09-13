@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**执行中；21个模型的测试选优清单已冻结，恢复补测在首项r4/Mass预测中因清单字段接口不一致停止，正在修复；测试审计与最终分组结果尚未完成**。
+状态：**执行中；A12/A24独立分组测试后台已派发，验证决定已冻结；原21模型队列保留修复和冻结准备、继续延后，尚无最终分组结果**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -312,8 +312,34 @@ r2恢复准备位于同一外部评价根：`metadata/batch_recovery_plan_202609
 各17,556条query绑定检查与r4/Mass完整CPU formal preflight已通过；不等于推理完成。
 controller和新batch尚未启动，恢复时重新核验资源、源码和原进程终态。
 
-用户优先执行的[A24](../attempt_24.md)采用独立simulation训练profile；本项旧fulltrain
-loader不能通过伪造计数接收新模型。其兼容实现需保持原fulltrain分支严格，单独绑定
-99,341/9,728训练验证范围及完整17,556条test入口。A12/A24选优冻结后以同一evaluator
-输出完整test与全部条件组，simulation9,954条作为预登记主子集，CE缺失不自动计失败。
-原21模型freeze和r2恢复计划不混入A24，不使用其测试结果调整模型或初始化方案。
+## A12/A24独立补测
+
+用户优先执行的[A24](../attempt_24.md)已完成验证审计，按同query fresh A12比较未晋升。
+测试前决定与独立复核集中于外部项目根
+`audits/optimization_a24_simulation_decision_20260914/{decision.json,independent_review.json}`；
+不使用后续测试结果修改该决定、训练范围、条件处理或初始化方案。
+
+新评价根为`evaluations/grouped_a12_a24_20260914_topk256/`；其中
+`metadata/a12_selection_freeze.json`绑定A12 epoch22，
+`metadata/a24_selection_freeze_schema2.json`绑定A24 epoch35及独立simulation profile。
+固定预测源码为`/data1/zyl/repos/SpecEmbedding-a24-simulation-20260913/`的`3cdb692`。
+该实现保持旧fulltrain分支严格，单独绑定A24的99,341/9,728训练验证范围与完整
+17,556条test入口。新旧profile分别冻结，双方使用同一evaluator、候选输入和图缓存。
+
+本项复用上述已审计`inputs_r3`、query manifest与Mass/Formula图缓存，保存独立学习表示
+和输出。A12/A24在物理GPU1/0各自独立准入后并行评价；每卡仅本项一个GPU阶段，
+各自Mass/Formula顺序执行，独立固定配置和短外部runtime，失败不覆盖或自动重试。
+两模型均报告完整test及全部预定条件组，simulation9,954条为A24预登记主子集，
+CE缺失不自动计失败。原21模型freeze和r2恢复计划不混入A24、也不重复派发。
+控制器已单次后台派发，两模型完整Mass预检均通过；A12已进入预测阶段，A24等待GPU0。
+当前版本按指定卡等待，不自动迁移。预测完成、独立重放及最终分组报告分别核验，
+不把阶段进程存在写成完整测试完成。实际命令与关键输入均由不可变请求绑定。
+
+集中入口（相对新评价根）：
+
+- `launch/{controller.py,build_request.py,request.json,review.json,check_only.json}`：外部固定编排脚本、完整命令及审核回执；实际模型/evaluator仍来自上述固定源码。
+- `launch/{dispatch_request.json,dispatch_receipt.json,identity.json,wrapper.log,exit.json}`：独立tmux派发、身份及最终退出；tmux返回成功不等于预测成功。
+- `run/status.json`、`run/logs/`、`run/exits/`：各路阶段状态、独立原始日志与退出回执；总单次锁保留。
+- `{a12,a24}/{mass,formula}/{preflight,prediction,audit}/`：完整预检、逐query分数/记录与独立CPU重放。
+- `{a12,a24}/report/`、`a12_vs_a24_compare/`：完成后生成完整/分组指标及同query配对变化。
+- 控制器runtime为外部项目根`rt/g24c/`，15个子阶段分别为`rt/g240/`至`rt/g2414/`；两路不复用可写缓存或日志。
