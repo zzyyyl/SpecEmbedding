@@ -1,0 +1,182 @@
+# 2026-09-13：训练波动与未见结构检索的机制筛选
+
+状态：**执行中；A23准备中、未启动，尚无新增正式模型结果**。
+已关闭的[A14/A22批次](optimization_batch_20260912.md)不扩容，incumbent仍为A12。
+本次研究复用完整训练/验证工件后，登记[A23](../attempt_23.md)检验固定五轮参数平均；
+新批次最多两项正式尝试，首项完成后再决定第二项，不按配额加任务。
+分组test补测独立执行，其成绩不进入本文件的选模依据。
+
+## 不变的对照边界
+
+MassSpecGym v1.5、官方structure-disjoint划分、Mass自然候选、二维InChIKey、无forcing、
+seed42；完整train194,119条，val19,429条保留六项排除后19,423条。模型仍为双塔与嵌入
+相似度。完整验证、同一选中checkpoint、fresh parent及原整体晋升规则保持；不把
+验证loss或多个epoch的最高值拼成检索结果。单seed反复使用验证集进行选择仍有选择偏差，
+不能据此宣称显著性、泛化或SOTA。A23实现和输入准备不等于训练已派发。
+
+## 竞争性解释与改变决策的检查
+
+| 假设 | 解释的观察 | 矛盾或竞争解释 | 若成立还应看到 | 低成本反证 | 支持一次正式训练的条件 |
+| --- | --- | --- | --- | --- | --- |
+| G1：末段参数波动妨碍单checkpoint保留可用排序信息 | A12后五轮单模型波动，固定均分改善前列及较深排名；训练/验证存在候选loss差距 | 分数集成可能靠非线性互补，权重平均不一定保留；差距也可能来自未见结构分布 | 同轨迹均值参数的单模型能保留部分收益，且排名翻转减少 | 固定23–27分数均值已完成；对应权重缺失，不能追加同窗口forward，也不另挑窗口 | 已有输出诊断、原文依据和无buffer模型降低实现风险，足以支持一次固定窗口受控训练；不要求预先证明晋升 |
+| G2：小负例目标中的正负耦合削弱了有效梯度 | H2中许多训练query的负例概率质量很低；分子→谱图多正例存在概率分配差异 | 小梯度可能正好抑制已学会样本；完整train比val容易，去耦可能加重记忆 | 去耦有意义的方向应有尚未学会的有效区分，而非只放大简单重复测量 | 复用H2原始logits计算耦合与多正例梯度；比较固定模型train/val候选区分能力 | 有不等于整体增权的针对性证据，反证风险可接受；仅数学梯度变大不足以启动 |
+| G3：对同结构异质测量平均分配正例概率不合适 | H2的M2S正例分数不等、部分正例有排斥分量；S2M重复正例基本同分 | 均分保留困难测量的学习信号；边缘化可能只照顾容易测量，外部检索已有前列/深层取舍 | 特定困难测量的损失与改进/退步应能区分均分约束与输入不可辨识 | 复用H2分数和已有身份/测量迁移，不新增同类分组报告 | 有新增证据支持具体方向；不能只因Jensen gap非零就正式训练 |
+| G4：候选出现机会和表示中心性造成不合适的检索偏好 | 早期常量谱视图仍有命中，A22频次敏感性提示需控制结构组成 | 质量候选池本来不均匀，目标测量次数也不同；现有观察并未证明有害hub | 按合法候选出现机会与二维身份控制后，仍存在稳定的错误吸引项 | 若进一步检查，只复用train/val排名并按候选机会归一化；不能按val频次反推训练权重 | 先有可定位的本地偏好，再选择不引入伪正例/新候选的机制；目前延后 |
+
+这些解释可同时成立。H2的固定参数梯度观察已削弱“两个目标有稳定方向冲突”，不启动
+PCGrad，也不因某些局部层负cosine就删除M2S项。详见[梯度证据](research_gradient_alignment_20260912.md)。
+
+## 复用工件得到的诊断
+
+### 固定末段分数平均：已独立复核
+
+在计算前固定A12最后五个已完成epoch23–27，逐元素等权平均原始float32余弦分数，
+使用float64累加；没有新forward、权重融合、训练、窗口搜索或test读取。原始候选顺序、
+二维标签、有效位置及完整19,423条query均沿用已审计index。以下只称**分数诊断**，
+不写入attempts的模型结果、不晋升A12、不计作SWA/EMA已实现或已训练。
+
+| 固定视图 | Top-1 | Top-5 | Top-10 | Top-20 | MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A12选中epoch22原分数 | 17.3351% | 40.7301% | 55.6557% | 67.5900% | 0.292534 |
+| 固定epoch23–27分数均值 | 17.4020% | 41.4509% | 55.6763% | 68.3674% | 0.296048 |
+| 变化（Top-k为百分点） | +0.0669 | +0.7208 | +0.0206 | +0.7774 | +0.003514 |
+
+Top-1新增命中945条、丢失932条，净增仅13条，不能把MRR/Top-20改善说成显著Top-1提升。
+固定支持条件为Top-1与MRR均增加且Top-20不退，现已满足；该条件只是决定是否值得
+进一步诊断，不替代正式晋升标准。原五轮相邻Top-1翻转为2,018–2,248条，表示输出有
+波动，不证明随机梯度是唯一原因。
+
+原预登记误将NumPy稳定排序描述为raw排名oracle；最终计算保留原生产raw排序，
+NumPy只独立核验stable视图，raw另由torch.sort交叉检查。没有为消除并列差异而改变
+评价协议；此实施修正须与原预登记并存记录。主代理另由五份原矩阵重建均值，核对全部
+4,956,206个有效分数及19,423条raw/stable排名。分数均值是float64，不能忽略其数值路径
+与新单模型float32forward的区别。
+
+工件根：`/data1/zyl/SpecEmbedding/audits/a12_terminal_score_smoothing_20260913/`。
+集中读取`prereg.json`、`diagnosis_summary.json`、`terminal_mean_scores.pt`、
+`per_query_rank_migration.npz`及`receipt.json`；原始轨迹由其中六份score SHA和index绑定。
+`formal_report_eligible`字段只说明该诊断可引用，不意味着正式模型审计、晋升或test完成。
+原始/格式化脚本、synthetic回归、`review_addendum.json`与`literature_provenance.json`
+集中于同目录。A12没有保留epoch23–27权重，分数无法反推参数，因此不做事后窗口替换。
+
+### 固定模型训练/验证候选差距：CPU重建与采样回归已完成
+
+D33原forward保留完整train分数、预测mask、query/target-row绑定和分子embedding，
+无需重新GPU编码。原始分数是`candidate_scores.float32.bin`，不能拿派生负例池中的
+score指纹替代。当前CPU重建固定A12 epoch22、seed42、最多16个自然二维负例；
+使用本checkpoint实际scale，关闭增强的train候选CE为0.259109，val为1.336442。
+在线增强训练均值0.421351单独记录，不能与固定权重离线值混用。
+
+同一正例加最多16个负例的stable Top-1为train91.5207%、val56.9479%，Top-5为99.6564%、
+92.0558%；这是抽取候选的诊断口径，不是完整256池检索成绩。Top-20在至多17项中恒为1，
+没有区分力。固定正scale在精确数学中不改变排序，故差距不只是温度校准现象；浮点并列
+仍沿用实际计算路径。这是不同query集合在同模型、同离线口径下的比较，**不是配对
+样本比较**，更不是证明过拟合原因的干预；结构组成和分布差异仍是竞争解释。
+补验核对含源位置空洞、二维别名和小池的synthetic采样、数值loss，以及原epoch22前八个
+batch共1,024条与生产采样器逐项一致。主代理重跑以上三项，均通过。
+原`oracle.json`只是检查清单，保留原件并由可执行v2回归补充。
+工件根：`/data1/zyl/SpecEmbedding/audits/train_val_candidate_gap_20260913/`，
+入口为`artifact_inventory.json`、`result_v2.json`、`acceptance_v2.json`、
+`reproduce_gap_v2.py`、`test_reproduce_gap_v2.py`；原v1结果与回执保留。
+
+### 正负耦合：数学现象不等于训练收益
+
+复用H2同一1,024条训练query原logits；令`q=1−P(positive)`。当前平均正例log-prob目标的
+正例梯度为`p_j−1/m`，负例为`p_j`；删去分母正例后分别为`−1/m`和`p_j/q`。
+**只有负例坐标普遍按1/q缩放**，多个不等分数正例时不能把整个行梯度写成统一倍数。
+S2M/M2S全部行q均值约0.302/0.294；M2S多正例行有概率排斥，S2M相应质量接近数值零。
+这支持区别对待两方向的分析，却没有证明均分有害或去耦有益。
+原数据和有限差分oracle位于`/data1/zyl/SpecEmbedding/audits/h2_loss_coupling_20260913/`，
+主代理已核对原分数指纹及两方向全部行公式；原脚本已逐字节归档，formatted v2的
+Ruff与四项有限差分oracle通过，验收见同目录`acceptance_addendum.json`。
+
+## 本次实际检索与原文证据
+
+搜索范围覆盖MassSpecGym、谱图—分子对齐、自然候选目标、训练泛化、权重平均和对比
+梯度。沿DCL检索到其在句子相似度上的反证；沿检索权重平均追踪SWA、EMA和Model soups；
+沿跨模态检索偏好核对QB-Norm与NeighborRetr。已知MSAlign的外部预训练/划分差异、
+A04/A12候选监督依据和已失败改动沿用[上一批原文索引](optimization_batch_20260912.md)，
+不重复列作新发现。没有执行外部代码或加载外部权重。
+
+1. **Decoupled Contrastive Learning**，[arXiv 2110.06848v3](https://arxiv.org/html/2110.06848v3)，
+   2022-07-30，另有ECCV 2022版本。实际读取§3 Proposition 1/2、Eq.(7)–(10)、§4 Table 1。
+   去除分母正例的独立消融支持小batch图像SSL；Table 1中ImageNet batch128的线性评价
+   60.6→64.3。不能混用DCLW/更强增强的结果。其同模态单正例、固定温度、SGD及外部
+   线性分类评价不同于本地双塔多正例、学习scale、自然候选检索。
+   [作者主页](https://danielchyeh.github.io/DCL/)指向[Lightly实现](https://github.com/lightly-ai/lightly)；
+   正式实现前仍须固定并审核准确代码版本。当前只用原公式验证本地logit梯度。
+
+2. **On the Inadequacy of Optimizing Alignment and Uniformity in Contrastive Learning of
+   Sentence Representations**，[ICLR 2023会议PDF](https://openreview.net/references/pdf?id=F--ejkAGn)。
+   实际读取§2.2 Eq.(5)、§2.3 Table 1、§3.1 Figure 1及§3.2：同SimCSE设置下DCL的
+   BERT-base STS平均Spearman为71.13，InfoNCE为76.04，而分类迁移的变化不同；
+   作者将梯度衰减与避免过拟合联系起来。它提供针对“去耦必然更好”的直接反证，
+   不证明本地一定退步。预训练语言模型、单正例和语义相关性标签仍不同。
+   PDF列出的[官方代码](https://github.com/BDBC-KG-NLP/ICLR2023-Gradient-Dissipation)本次
+   网页抓取未成功，未把代码或尚未读到的其它消融写成已核验。
+
+3. **Exponential Moving Average of Weights in Deep Learning: Dynamics and Benefits**，
+   实际绑定[arXiv 2411.18704v1](https://arxiv.org/html/2411.18704v1)（2024-11-27；另有TMLR记录）。
+   Eq.(1)、§3.1–3.4、§4.1及Table 1隔离训练轨迹外的EMA；均值副本不回写学生。
+   同轨迹和早停/多decay选择同时存在，不能把整套最优结果归给任意单个decay。
+   SGD-Nesterov、图像分类、五个EMA及BN统计重估不同于本地Adam类优化器、检索与单配方；
+   特别需核对本地BN/buffer，不能机械平均计数器。正文和检索尚未提供可核验官方代码。
+   若执行，本地只增加独立参数均值及明确的评价/保存路径，不引入teacher loss或外部数据。
+
+4. **Model soups: averaging weights of multiple fine-tuned models improves accuracy without
+   increasing inference time**，[arXiv 2203.05482v3](https://arxiv.org/html/2203.05482v3)。
+   实际读取§4 Eq.(1)及§5：权重平均与logit集成的近似依赖沿参数路径的局部线性/曲率，
+   不是等价关系；较远权重的近似会变差。主要数据为外部大规模预训练后的分类微调和
+   超参扫描，不能外推为本地检索增益。官方[model-soups](https://github.com/mlfoundations/model-soups)
+   仅作来源入口，下一步不做跨尝试混权或greedy验证搜索。
+
+   原SWA **Averaging Weights Leads to Wider Optima and Better Generalization**，
+   [arXiv 1803.05407v3](https://arxiv.org/html/1803.05407v3)（2019-02-25），Algorithm 1、
+   §3.2/3.5区分参数均值与预测均值；常数/周期学习率、SGD与本地AdamW余弦设置不同。
+   [官方代码](https://github.com/timgaripov/swa)是来源入口，不声称本地是原SWA复现。
+   跨模态检索的**Reducing Predictive Feature Suppression in Contrastive Learning**，
+   [arXiv 2204.13382v3](https://arxiv.org/html/2204.13382v3)（2023-06-07），§4.2也使用
+   参数平均，但取的是**每epoch最后10%迭代中的五个checkpoint**，不是末五个epoch；
+   论文没有隔离SWA消融，其LTD还包含外部SentenceBERT目标，不能把整套收益归给平均。
+   [官方代码固定版本](https://github.com/MauritsBleeker/reducing-predictive-feature-suppression/tree/63d07ec68860a0904cdf5f027bfcd6274226ad3a)
+   的`src/train.py:178–205,264–275`及`src/configs/coco/coco_tmlr.yaml:50–54`已核对，
+   详细代码SHA与原文对应位置见上述`literature_provenance.json`。
+
+5. **NeighborRetr: Balancing Hub Centrality in Cross-Modal Retrieval**，
+   [arXiv 2503.10526v1](https://arxiv.org/html/2503.10526v1)，另有CVPR 2025版本。
+   §4 Eq.(1)–(4)、§5.3 Tables 5–7区分中心性权重、均匀正则与邻居调整；Table 5的
+   完整组合R@1最好但平均排名不最好，并非各项普遍改善。CLIP、视频/文本、多级匹配、
+   10,240记忆库及语义近邻伪正例均与本地不同。[官方代码](https://github.com/zzezze/NeighborRetr)
+   已打开README，未做实现审计。不把不同分子当作二维身份正例；没有本地候选机会
+   控制后的hub证据，故不启动删减版本。QB-Norm的train querybank虽可避免其他test
+   query，但其全局图库归一化不等同于每条query不同的Mass候选池，暂不接入。
+
+## 候选决策表
+
+| 候选机制 | 本地瓶颈证据 | 原论文直接证据 | 协议差异 | 与既有尝试的区别 | 可证伪诊断 | 训练/实现成本 | 决定 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 轨迹权重平均 | 固定末五轮输出均值改善，且单轮排序有波动；原末五轮权重缺失 | SWA/EMA轨迹对照；Model soups明确参数/输出平均的条件差异；检索论文的平均未隔离 | 图像分类、SGD/外部预训练、多decay；本地不改LR、用固定五epoch窗口 | A18改变LR周期；本方向保留梯度目标，以均值副本验证和选优 | 已完成输出诊断；正式训练保存全部原state，结束后比较固定末五轮raw/mean排名翻转 | 一次原规模训练；均值副本约35MiB GPU参数、CPU窗口约173MiB，均为估算；无BN | **执行A23准备**；增量成本较低，直接检验单模型，收益尚未证实 |
+| M2S去耦 | H2多正例分配差异及小q，但没有方向冲突 | DCL单正例正证；ICLR 2023语义相似度有直接反证 | 多正例梯度不再是统一倍数；本地重复结构和学习温度 | 不是A12整体增权，也不是A21候选分母校正 | 已有logit公式+train/val差距诊断 | 损失代码小，科学不确定性较高，需完整训练 | **延后**，不能用辅助梯度放大代替检索收益 |
+| M2S正例集合边缘化 | Jensen gap集中M2S | 多正例文本检索原文有前列改善/深层退步，见梯度备忘录 | 文本相关性/LLM标签不等于同分子测量 | 不同于A20谱图预训练；只改正例聚合 | 复用同一H2 logits；困难测量被忽略是主要反证 | 损失代码小，可能再次出现排名取舍 | **延后**，当前证据不优于权重平均方向 |
+| 中心性/候选偏好正则 | 尚无按候选机会控制后的本地hub测量 | NeighborRetr组件消融，也有平均排名取舍 | 全局图库/伪正例/CLIP，不可原样套Mass池 | A10/A22改变负例来源，本方向改变表示/排序偏好 | 机会归一化后无稳定错误吸引则停止 | 新记忆库及目标中等成本 | **延后**，不根据频次相关性机械改训练权重 |
+
+当前谱图编码器已有正弦m/z通路；“加Fourier特征”不是未尝试的新机制。A07残差差值
+和通用注意力改造未晋升，也不据此排除化学信息的全部方向；只有新增可定位信息缺口
+才恢复此类尝试。SpecEmbedding质谱侧预训练结构不改。
+
+## A23正式训练的决定与边界
+
+权重缺失使固定末段参数诊断不可执行。继续扫描别的窗口会降低证据价值；既有输出
+诊断、原文机制依据、实际无BN/buffer的A12模型和可接受增量成本，足以支持一次
+可证伪的正式训练，但不构成收益保证。A23从seed42随机初始化，保留A12训练设置，
+每个epoch只用最近至多五轮原参数的均值进行完整验证和原规则选优；均值不回写学生。
+窗口5、早期1..e的语义事前固定，不搜索EMA decay、窗口或学习率。原始参数全程保留。
+模型结构未变，最终是同一均值参数checkpoint的单次forward，不是分数ensemble。
+这是一项本地参数平均变体，不宣称复现原SWA/EMA或TMLR的完整方法。
+
+每项正式尝试仍须先写attempts对应行和实验卡，明确从随机初始化还是续训、唯一主要
+改动、均值/原始参数各自用途、同一选中checkpoint、预期现象与反证、完整计数、成本
+及fresh parent。数据/cache/权重/日志留在外部项目根；遵守GPU池与每卡项目任务上限。
+完整模型结论必须来自正式训练与完成审计；测试仅在配置和模型选择冻结后进行。
+论文PDF及来源SHA保存在`/data1/zyl/papers/`，本次下载清单为
+`h2_loss_coupling_primary_sources_20260913.source.json`，不把下载完成当作代码复现。
