@@ -1460,7 +1460,17 @@ fingerprint视图的较明确消融改善来自单独[M+H]+子集（Table S4B）
 双向最大相似度聚合，启发来自FILIP。局部对应可供后续研究，但该整体成绩不能解释为
 在我们现有输入/模型下仅改变全局cosine的受控消融，也不将预印本写成正式发表论文。
 
+补核官方[源码commit `991d5ce`](https://huggingface.co/spaces/HassounLab/FLARE/commit/991d5ce4060e8bcd2c8fccb61cc053660cca2949)：
+[`filip_similarity_batch`](https://huggingface.co/spaces/HassounLab/FLARE/blob/991d5ce4060e8bcd2c8fccb61cc053660cca2949/flare/utils/general.py)
+归一化峰/节点向量，对有效token矩阵双向取最大值、分别均值后平均；两塔可独立编码，
+但候选打分仍需逐对局部匹配，不能继承本地单向量点积的成本。官方提供
+[`msgym_main`](https://huggingface.co/spaces/HassounLab/FLARE/blob/991d5ce4060e8bcd2c8fccb61cc053660cca2949/run_scripts/msgym_main/params.yaml)
+和[`msgym_global`](https://huggingface.co/spaces/HassounLab/FLARE/blob/991d5ce4060e8bcd2c8fccb61cc053660cca2949/run_scripts/msgym_global/params_global.yaml)
+配置，但seed分别为42/0，训练上限2000/1200、workers50/8；这两个入口不是同设置的
+隔离消融。两者均使用`SpecFormula`及通用`MassSpecGym.tsv`路径，不能仅凭路径绑定
+v1.5划分。新增源码证据未消除母分子式条件和局部匹配独立收益的缺口，当前不启动该方向。
+
 两篇完整原文XML已从Europe PMC公开接口保存至`/data1/${USER}/papers/`：
 `MVP_acs_analchem_5c05675.xml`与`FLARE_2026_01_27_702086.xml`，相邻`.source.json`
-记录来源URL、具体标识与SHA；没有下载或执行其外部模型代码。上述输入条件支持谨慎
+记录来源URL、具体标识与SHA；未执行外部模型代码或加载外部权重。上述输入条件支持谨慎
 限定证据，不能推断相关方法无效或不允许其原协议使用这些信息。
