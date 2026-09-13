@@ -256,10 +256,11 @@ A04/A12 的结果支持自然候选 CE 对 Mass 检索有用；A12 的权重 2 �
 分解与既有loss一致，覆盖同向、反向、零梯度、缺失参数和非法输入，不能以测试通过
 替代真实梯度证据。CPU准备仅物化这8个训练batch，保留完整训练来源与精确采样指纹。
 
-当前21模型分组补测使用固定源码且已进入GPU预测，不能改动其不可变计划或guard。
-本诊断先完成CPU准备；GPU派发须等待该原补测控制器退出，再重新执行现有GPU0/1
-显存准入、UUID绑定及每卡任务限制。若补测失败，先查明并处置原失败，不能把原进程
-消失简单视为应立即抢占资源。当前没有可报告的真实梯度结果。
+原登记要求GPU派发前等待21模型分组补测的原控制器退出，并核验其结果，不能改动
+活跃计划或guard。首项补测现已因Unix socket临时路径过长故障退出，原进程/worker
+退出及现场保留已独立复核，详情见[补测故障处置](grouped_test_evaluation_v15_20260912.md#已冻结批次与运行入口)。
+本诊断接着执行现有GPU0/1显存准入、UUID绑定及每卡任务限制；诊断结束后再以修复的
+独立源码恢复补测，不并发派发两条GPU流程。当前没有可报告的真实梯度结果。
 
 实现已提交为`82a0e23`：入口`diagnose_alignment_gradients.py`、独立梯度helper与
 多正例CPU统计helper均不改变生产训练路径。独立验收165项相关CPU测试通过，Ruff、
@@ -286,6 +287,10 @@ manifest/receipt一致；没有使用验证或测试记录。集中工件入口�
   SHA为`4080a8465ffeaca06287e1fcdc76b2380dc0c92f48d8485e2b3194a9251c63e4`；
   逐批统计集中于此，不把重复身份数量本身当作损失有害的证据。
 - 独立runtime：`/data1/zyl/SpecEmbedding/runtime/h2_gradient_preparation_20260913/`。
+- 待执行GPU命令：`/data1/zyl/SpecEmbedding/audits/h2_gradient_gpu_plan_20260913/plan.json`，
+  SHA为`e3bd5a72d1f6f94afc97fa63ed8b9f338e0cd250e761ff72fb76e4669bede050`。
+  仅为输入已绑定的模板，尚未选择GPU或创建监测器；须满足上述原补测退出/核验依赖，
+  再绑定物理UUID、显式`cuda:0`及独立runtime，不能直接执行未绑定GPU的模板。
 
-CPU等待已由指定`gpt-5.6-luna/low`子代理完成，原GPU补测等待流程继续保留；不重发
-命令或删除锁。GPU诊断尚未派发，没有模型forward、参数更新或正式训练，不新增attempt条目。
+CPU准备和原GPU补测等待均已由指定`gpt-5.6-luna/low`子代理完成；不重发原命令或
+删除锁。GPU诊断尚未派发，没有模型forward、参数更新或正式训练，不新增attempt条目。

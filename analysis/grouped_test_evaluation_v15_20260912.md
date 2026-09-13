@@ -261,9 +261,20 @@ python grouped_retrieval_evaluation.py audit --prediction NEW_PREDICTION_DIR --i
 物理GPU0/1中任一卡空闲显存至少10,000 MiB，利用率仅记录，30秒轮询、连续120秒并在
 派发前复查，按UUID映射到显式`cuda:0`。各阶段串行，本批同时至多占用一张GPU；
 既有项目GPU任务冲突在启动前核查，其他用户任务保持不动。该规则不保证算力独占。
-首次r4/Mass预检已通过全部17,556条query核验，随后通过GPU准入并进入预测；原预测
-进程身份及UUID已核验，尚无完成审计的测试结果。
+首次r4/Mass预检已通过全部17,556条query核验，随后通过GPU准入进入预测，但多进程
+Tensor传输因`OSError: AF_UNIX path too long`反复失败，没有生成预测完成回执。
+确认故障后仅停止原预测子进程，原batch正常记录阶段失败并退出；controller、runner、
+predictor及五个worker/资源跟踪进程均已核验退出，未停止外部GPU任务。
 不复用已有输出、不自动重试；失败保留日志、状态和锁，先诊断再决定恢复方式。
+
+故障证据、停止回执与独立处置复核集中于
+`/data1/zyl/SpecEmbedding/audits/grouped_ipc_failure_20260913/`；`review.json` SHA为
+`4adb68e3489d94236317358d992bfb8661b4c5947c2e88dab6e5d57ca87b3a29`。
+原始stage临时路径过长，触发Python multiprocessing Unix socket长度限制；恢复前
+须完成路径预检与真实spawn传输回归，使用新的固定批次源码、短独立runtime及新输出。
+21模型清单、候选、参数与evaluator继续冻结，原失败目录不覆盖。
+先执行已准备的[H2模型诊断](research_gradient_alignment_20260912.md)，再恢复补测，
+两条GPU流程不并发派发；当前恢复批次尚未启动，没有新的完整或分组测试成绩。
 
 集中运行与结果入口（下列相对路径均位于外部评价根`evaluations/grouped_v15_20260912/`）：
 
