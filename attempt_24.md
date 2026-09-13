@@ -113,5 +113,11 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 | 完成审计与验证决定 | 外部项目根`audits/optimization_a24_simulation_20260913/` |
 | 固定完整test/各子集交付 | 新的A12/A24独立评价根，正式训练选优冻结后绑定；不覆盖原21模型的冻结计划 |
 
+已有CPU准备证据位于上述准备根的`identity_aware_v2/`（完整原始记录绑定、计数和
+六条排除映射）及`coder_profile_v2/candidate_v2_acceptance.json`（完整子集的候选身份与
+采样检查）。候选矩阵保留原目标分子轴，只投影query映射；修复前的失败回执保留。
+这些是输入机制的历史核验，绑定开发中的源码；最终正式输入须在固定源码下重新生成
+并验收，不能据此宣称正式预检、训练或模型完成审计已通过。
+
 完整测试口径沿用[分组评价预登记](analysis/grouped_test_evaluation_v15_20260912.md)，
 总体阶段仍见[唯一阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。论文更新保持暂停。
