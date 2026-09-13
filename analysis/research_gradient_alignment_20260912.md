@@ -132,6 +132,25 @@ g_i' = g_i - (g_i · g_j / ||g_j||^2) * g_j
 
 补充的 [ANCE 官方仓库](https://github.com/microsoft/ANCE) 和其 [`run_ann_data_gen.py`](https://github.com/microsoft/ANCE/blob/master/drivers/run_ann_data_gen.py) 显示另一种负例来源：由新 checkpoint 重新编码训练语料并刷新 ANN 负例文件；它要求版本化刷新和正例排除。本项目 D31/D32 已显示模型分数池与结构池不同，D33及正式A22的成本和最终未晋升结论现已完成，见批次文档。ANCE 的刷新循环不构成当前梯度冲突证据。
 
+### 多正例目标：概率分配与前列/深层取舍
+
+Wang等《Training Dense Retrievers with Multiple Positive Passages》，本轮绑定实际读取的
+[arXiv 2602.12727v2](https://arxiv.org/pdf/2602.12727v2)（2026-08-11；PDF注明KDD 2026）。
+§3.2 Eq.(6)/(7)分别为平均正例log-prob与正例集合边缘化；§3.3 Eq.(10)/(11)表明后者
+偏重当前高分正例。Table 4的人工/LLM混合正例对照中，前者MRR@10为28.45%、R@1000
+为95.65%，后者30.43%/93.10%，并非整体改善。Table 2/3/5也不支持边缘化普遍占优。
+文本相关性及LLM标签质量不同于同分子的真实重复测量；没有S2M-only/M2S-only隔离证据。
+本地D04只证明质量batch中正例重复较多，还未证明概率均分有害；因此当前只支持下方
+共享forward原始分数的CPU诊断，不启动loss改动。
+
+[官方实现](https://github.com/Trustworthy-Information-Access/Multi-Positive-Passages/blob/a3b7d8f12d218205d712e5dd6298eba20a74aa7c/src/tevatron/modeling/encoder.py)
+固定commit为`a3b7d8f12d218205d712e5dd6298eba20a74aa7c`；`joint_lh`仅在
+`normalize_loss_by_positive=true`时除以正例数，而其参数默认false，不能将默认分支
+直接当作Eq.(6)或当前生产loss的复现。没有执行外部代码。
+原文归档为`/data1/zyl/papers/2602.12727v2_Training_Dense_Retrievers_with_Multiple_Positive_Passages.pdf`，
+PDF SHA为`dc845cbd2946f709e2ae189d78ddfa47cc4a7889560e57729f30d1c24439371e`；
+来源及官方commit见同名`.source.json`。v1网页也已读取，新增结论以v2原文和固定代码为准。
+
 ## 固定梯度观察（实现与输入准备中，未派发）
 
 以下范围与判读规则在真实梯度观测前固定；准备通过后保存单次派发回执。实现阶段不
@@ -188,6 +207,24 @@ logit_scale
 - `g_A12` 相对 `g_IB` 的方向变化和 norm 变化；
 - candidate negatives 与 batch molecule identities 的重合数、二维别名排除计数、当前正负 logit 分位数、每 query 实际负例数；
 - 质量分块位置、raw query 顺序 SHA、candidate sample SHA、checkpoint/model/config/source SHA。
+
+同时保留这次shared forward的原始in-batch logits、positive mask和候选CSR logits，
+以独立float32/bool NumPy工件绑定上述query顺序，JSON只记录路径和SHA。增加
+`cos(g_s2m,g_m2s)`复用已有梯度；不增加forward或反向次数，不保存学习embedding缓存。
+这使后续CPU能够核对多正例概率分配，而无需重复GPU诊断。对每个方向与batch分别计算：
+
+```text
+L_avg  = -mean_{p in P} log softmax(z)_p
+L_marg = -log sum_{p in P} softmax(z)_p
+dispersion_gap = L_avg - L_marg - log(|P|)
+               = log(mean_{p in P} exp(z_p)) - mean_{p in P} z_p >= 0
+```
+
+该gap由正例logit不均等决定；它不是负例难度或模型收益，不能把恒成立的非负值视为
+改loss的依据。若同身份分子表示相同，S2M正例项可只相差常数；不同测量谱导致的M2S
+差异则需结合真实方向梯度和正例概率集中度判断。集合边缘化会降低弱正例的相对拉力，
+可能放弃困难测量，不能预设优于当前平均log-prob目标。首轮只报告这些训练输入统计，
+不据此自动注册单向训练、边缘化训练或新的正式attempt。
 
 候选源解释首先比较 `g_C` 与 `g_s2m`，再比较 `g_C` 与 `g_m2s`。如果 `g_C` 只与 `g_m2s` 冲突，问题更接近双向不对称；如果与 `g_s2m` 冲突且候选负例明显更高分/更接近质量池，才支持候选难度和目标几何共同作用。首轮不添加结构相似池、模型分数池或额外负例；如果 source 解释仍不清楚，后续最多在同一 batch 做一个 16 负例的 batch-molecule source-swap 对照，并单独登记。
 
