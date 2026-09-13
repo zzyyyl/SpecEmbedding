@@ -146,7 +146,7 @@ def audit_trajectory(directory, index, stage, baseline, *, expected_graph_cache=
             "artifact_sha256": hashes}
 
 
-def audit_optimization_run(run):
+def audit_optimization_run(run, *, recovery_evidence_path=None):
     run = Path(run).resolve()
     hashes = {}
 
@@ -162,8 +162,15 @@ def audit_optimization_run(run):
         return json.loads(Path(path).read_text())
 
     status = read_json(run / "status.json")
-    require(status["state"] == "complete" and all(row["state"] == "complete" for row in status["stages"]),
-            "Optimization run is not complete; refusing a completion audit")
+    complete = status["state"] == "complete" and all(row["state"] == "complete" for row in status["stages"])
+    if complete:
+        require(recovery_evidence_path is None, "Recovery authorization is only valid for a failed run")
+    else:
+        require(recovery_evidence_path is not None,
+                "Optimization run is not complete; refusing a completion audit")
+        from SpecEmbedding.utils.optimization_audit_recovery import validate_recovery_evidence
+
+        validate_recovery_evidence(run, recovery_evidence_path)
     require([row["name"] for row in status["stages"]] in (
         ["import_v15", "prepare_validation", "baseline_validation", "alignment42"],
         ["import_v15", "import_validation", "baseline_validation", "alignment42"],
