@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -53,6 +57,7 @@ output.mkdir(parents=True)
     'require_cuda': os.environ.get('SPECEMBEDDING_REQUIRE_CUDA'),
     'expected_cuda': os.environ.get('SPECEMBEDDING_EXPECTED_CUDA_DEVICE'),
     'runtime': os.environ.get('SPECEMBEDDING_RUNTIME_ROOT'),
+    'tmpdir': os.environ.get('TMPDIR'),
 }), encoding='utf-8')
 if operation == 'predict':
     checkpoint = argument('--checkpoint')
@@ -100,7 +105,11 @@ def _fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, fail: bool = Fa
     entry, commit = _git_source(source_root)
     monkeypatch.setattr(batch, "EXPECTED_PREDICTOR_COMMIT", commit)
 
-    storage_root = tmp_path / "storage"
+    # Keep the synthetic external storage root short enough to exercise the
+    # real AF_UNIX budget while retaining the production /data1 contract.
+    storage_root = tmp_path.parent / (
+        "s-" + hashlib.sha256(os.fsencode(str(tmp_path))).hexdigest()[:8]
+    )
     storage_root.mkdir()
     params = tmp_path / "params.yaml"
     params.write_text("retrieval_validation:\n  top_k: [1, 5, 10, 20]\n", encoding="utf-8")
@@ -212,6 +221,8 @@ def test_batch_uses_fixed_argv_isolated_cpu_gpu_env_and_gpu_admission_only(tmp_p
         assert trace["pythonpath"] == str(paths["source"])
         assert trace["config"] == str(paths["params"])
         assert trace["runtime"]
+        assert trace["tmpdir"]
+        assert len(os.fsencode(trace["tmpdir"])) + batch.MP_SOCKET_PATH_SUFFIX_BYTES <= batch.AF_UNIX_PATH_MAX_BYTES
         operation = trace["argv"][0]
         if operation in ("preflight", "predict", "audit"):
             input_dir = Path(trace["argv"][trace["argv"].index("--input") + 1])
@@ -239,6 +250,12 @@ def test_batch_uses_fixed_argv_isolated_cpu_gpu_env_and_gpu_admission_only(tmp_p
             assert trace["expected_cuda"] is None
     assert all(stage["name"].split("/")[-1] != "predict" or "gpu_selection" in stage for stage in stages)
     assert any(stage["name"].startswith("compare/") for stage in stages)
+    stage_records = [stage for stage in stages if "ipc_tmpdir" in stage]
+    assert len(stage_records) == 23  # 21 model stages plus two CPU comparisons
+    assert all(stage["environment"]["TMPDIR"] == stage["ipc_tmpdir"] for stage in stage_records)
+    assert all(stage["runtime"] != stage["ipc_tmpdir"] for stage in stage_records)
+    assert all(stage["ipc_socket_budget"]["max_socket_path_bytes"] <= batch.AF_UNIX_PATH_MAX_BYTES
+               for stage in stage_records)
 
 
 def test_batch_failure_records_child_identity_and_never_summarizes(tmp_path, monkeypatch):
@@ -249,7 +266,7 @@ def test_batch_failure_records_child_identity_and_never_summarizes(tmp_path, mon
     monkeypatch.setattr(batch, "_proc_identity", lambda pid: {"pid": str(pid), "state": "R", "starttime": "91"})
     with pytest.raises(batch.BatchError, match="exited with code 7"):
         batch.run_grouped_retrieval_batch(plan, pin_pool_fn=pin, wait_for_any_gpu_fn=wait)
-    output = tmp_path / "storage" / "failed-output"
+    output = Path(json.loads(plan.read_text())["output_root"])
     status = json.loads((output / "status.json").read_text())
     assert status["state"] == "failed"
     failed = next(stage for stage in status["stages"] if stage["name"] == "fail_candidate/mass/predict")
@@ -270,7 +287,7 @@ def test_ineligible_cpu_audit_never_reaches_summary(tmp_path, monkeypatch):
     with pytest.raises(batch.BatchError, match="formal-report eligible"):
         batch.run_grouped_retrieval_batch(plan, pin_pool_fn=pin, wait_for_any_gpu_fn=wait)
 
-    output = tmp_path / "storage" / "ineligible-output"
+    output = Path(json.loads(plan.read_text())["output_root"])
     status = json.loads((output / "status.json").read_text())
     assert status["state"] == "failed"
     failed = next(stage for stage in status["stages"] if stage["name"] == "parent/mass/audit")
@@ -299,7 +316,7 @@ def test_gpu_final_recheck_rejects_drop_before_prediction_child(tmp_path, monkey
     with pytest.raises(batch.BatchError, match="no longer satisfies admission"):
         batch.run_grouped_retrieval_batch(plan, pin_pool_fn=pin, wait_for_any_gpu_fn=wait)
 
-    output = tmp_path / "storage" / "batch-output"
+    output = Path(json.loads(plan.read_text())["output_root"])
     status = json.loads((output / "status.json").read_text())
     assert status["state"] == "failed"
     predict = next(stage for stage in status["stages"] if stage["name"] == "parent/mass/predict")
@@ -341,3 +358,112 @@ def test_plan_changed_during_load_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(batch, "_verify_bindings", verify_then_modify)
     with pytest.raises(batch.BatchError, match="plan changed during load"):
         batch.load_batch_plan(plan)
+
+
+def test_ipc_budget_uses_stable_short_stage_mapping_and_rejects_long_paths(tmp_path, monkeypatch):
+    plan, _ = _fixture(tmp_path, monkeypatch)
+    document = json.loads(plan.read_text())
+    runtime_root = Path(document["storage"]["runtime_root"])
+    first = runtime_root / "parent" / "mass" / "predict"
+    second = runtime_root / "parent" / "formula" / "predict"
+
+    first_ipc = batch._stage_ipc_tmpdir(document, first)
+    assert first_ipc == batch._stage_ipc_tmpdir(document, first)
+    assert first_ipc != batch._stage_ipc_tmpdir(document, second)
+    budget = batch._ipc_socket_budget(first_ipc)
+    assert budget["socket_suffix_bytes"] == len(b"/pymp-XXXXXXXX/listener-XXXXXXXX")
+    assert budget["max_socket_path_bytes"] <= batch.AF_UNIX_PATH_MAX_BYTES
+
+    too_long = Path("/tmp") / ("x" * 100)
+    with pytest.raises(batch.BatchError, match=r"AF_UNIX IPC path budget exceeded.*bytes"):
+        batch._ipc_socket_budget(too_long)
+
+    at_limit = Path("/" + ("x" * (batch.AF_UNIX_PATH_MAX_BYTES - batch.MP_SOCKET_PATH_SUFFIX_BYTES - 1)))
+    assert len(os.fsencode(str(at_limit))) + batch.MP_SOCKET_PATH_SUFFIX_BYTES == batch.AF_UNIX_PATH_MAX_BYTES
+    assert batch._ipc_socket_budget(at_limit)["max_socket_path_bytes"] == batch.AF_UNIX_PATH_MAX_BYTES
+    over_limit = Path("/" + ("x" * (batch.AF_UNIX_PATH_MAX_BYTES - batch.MP_SOCKET_PATH_SUFFIX_BYTES)))
+    with pytest.raises(batch.BatchError, match=r"AF_UNIX IPC path budget exceeded"):
+        batch._ipc_socket_budget(over_limit)
+
+    non_ascii = Path("/" + ("é" * 36) + "x")
+    assert len(os.fsencode(str(non_ascii))) == batch.AF_UNIX_PATH_MAX_BYTES - batch.MP_SOCKET_PATH_SUFFIX_BYTES - 1
+    assert batch._ipc_socket_budget(non_ascii)["tmpdir_bytes"] == len(os.fsencode(str(non_ascii)))
+
+
+def test_long_ipc_path_fails_before_first_child_launch(tmp_path, monkeypatch):
+    plan, _ = _fixture(tmp_path, monkeypatch)
+    waits = []
+    pin, wait = _fake_gpu(waits)
+    launched = []
+    monkeypatch.setattr(batch, "_stage_ipc_tmpdir", lambda *_args: Path("/tmp") / ("x" * 100))
+
+    def forbidden_popen(*args, **kwargs):
+        launched.append((args, kwargs))
+        raise AssertionError("child launch must be gated by the IPC path budget")
+
+    with pytest.raises(batch.BatchError, match="AF_UNIX IPC path budget exceeded"):
+        batch.run_grouped_retrieval_batch(
+            plan, popen_factory=forbidden_popen, pin_pool_fn=pin, wait_for_any_gpu_fn=wait,
+        )
+    assert not launched
+    assert not waits
+    status = json.loads((Path(json.loads(plan.read_text())["output_root"]) / "status.json").read_text())
+    failed = next(stage for stage in status["stages"] if stage["name"] == "parent/mass/preflight")
+    assert failed["state"] == "failed"
+    assert "AF_UNIX IPC path budget exceeded" in failed["error"]["message"]
+
+
+def test_short_ipc_tmpdir_allows_real_spawn_torch_tensor_transfer(tmp_path):
+    pytest.importorskip("torch")
+    storage_root = tmp_path.parent / (
+        "spawn-s-" + hashlib.sha256(os.fsencode(str(tmp_path))).hexdigest()[:8]
+    )
+    storage_root.mkdir()
+    document = {"storage": {"storage_root": str(storage_root)}}
+    logical_runtime = storage_root / "runtime" / "r4_parent" / "formula" / "predict"
+    ipc_tmpdir = batch._stage_ipc_tmpdir(document, logical_runtime)
+    ipc_tmpdir.mkdir(parents=True)
+    assert ipc_tmpdir.is_relative_to(storage_root)
+    script = tmp_path / "spawn_tensor_transfer.py"
+    script.write_text(textwrap.dedent(
+        """
+        import multiprocessing as mp
+        import torch
+
+        def receive(in_queue, out_queue):
+            value = in_queue.get(timeout=10)
+            out_queue.put((tuple(value.shape), str(value.dtype), float(value.sum())))
+
+        if __name__ == "__main__":
+            context = mp.get_context("spawn")
+            in_queue = context.Queue()
+            out_queue = context.Queue()
+            child = context.Process(target=receive, args=(in_queue, out_queue))
+            child.start()
+            try:
+                in_queue.put(torch.arange(16, dtype=torch.float32))
+                observed = out_queue.get(timeout=10)
+                if observed != ((16,), "torch.float32", 120.0):
+                    raise RuntimeError(f"unexpected tensor transfer: {observed!r}")
+            finally:
+                if child.is_alive():
+                    child.terminate()
+                child.join(timeout=5)
+                in_queue.cancel_join_thread()
+                out_queue.cancel_join_thread()
+        """
+    ).lstrip(), encoding="utf-8")
+    env = os.environ.copy()
+    env["TMPDIR"] = str(ipc_tmpdir)
+    try:
+        budget = batch._ipc_socket_budget(ipc_tmpdir)
+        assert budget["max_socket_path_bytes"] <= batch.AF_UNIX_PATH_MAX_BYTES
+        result = subprocess.run(
+            [sys.executable, str(script)], env=env, capture_output=True, text=True,
+            check=False, timeout=20,
+        )
+    finally:
+        shutil.rmtree(ipc_tmpdir, ignore_errors=True)
+    if result.returncode != 0 and "Operation not permitted" in result.stderr:
+        pytest.skip("test environment disallows AF_UNIX socket binding")
+    assert result.returncode == 0, result.stderr

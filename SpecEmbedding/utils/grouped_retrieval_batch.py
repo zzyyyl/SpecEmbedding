@@ -46,6 +46,14 @@ GPU_SETTINGS = {
     "poll_seconds": 30,
     "hold_seconds": 120,
 }
+# Linux's AF_UNIX pathname field is 108 bytes including its trailing NUL.
+# Python 3.12's spawn/resource-sharing listener uses eight-character random
+# names for both tempfile components, making the visible suffix exactly 32
+# bytes: ``/pymp-XXXXXXXX/listener-XXXXXXXX``.  Keep the usable pathname
+# budget at 107 bytes so a stage fails before a worker can hang in bind().
+AF_UNIX_PATH_MAX_BYTES = 107
+MP_SOCKET_PATH_SUFFIX = "/pymp-XXXXXXXX/listener-XXXXXXXX"
+MP_SOCKET_PATH_SUFFIX_BYTES = len(MP_SOCKET_PATH_SUFFIX.encode("ascii"))
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
@@ -452,10 +460,20 @@ def _recheck_selected_gpu(
 
 
 def _stage_environment(plan: Mapping[str, Any], source: Mapping[str, Any], runtime: Path,
-                       *, gpu: Mapping[str, Any] | None) -> dict[str, str]:
+                       *, gpu: Mapping[str, Any] | None,
+                       ipc_tmpdir: Path | None = None) -> dict[str, str]:
     storage = Path(plan["storage"]["storage_root"])
+    ipc_tmpdir = _stage_ipc_tmpdir(plan, runtime) if ipc_tmpdir is None else ipc_tmpdir
+    _ipc_socket_budget(ipc_tmpdir)
     runtime.mkdir(parents=True, exist_ok=True)
+    ipc_tmpdir.mkdir(parents=True, exist_ok=True)
     storage_vars = storage_environment(storage, runtime_root=runtime)
+    # Keep the logical stage runtime for project caches and receipts, but use
+    # a short directory inside the configured storage root for multiprocessing
+    # AF_UNIX socket files.  The fixed predictor does not call storage_receipt;
+    # this TMPDIR override is therefore batch-child IPC isolation only, while
+    # all public storage variables still come from storage_environment.
+    storage_vars["TMPDIR"] = str(ipc_tmpdir)
     for key, value in storage_vars.items():
         if key not in {"SPECEMBEDDING_STORAGE_ROOT", "SPECEMBEDDING_DATA_ROOT"}:
             Path(value).mkdir(parents=True, exist_ok=True)
@@ -472,6 +490,43 @@ def _stage_environment(plan: Mapping[str, Any], source: Mapping[str, Any], runti
     else:
         environment = pool_environment(gpu["selected"], base=environment)
     return environment
+
+
+def _stage_ipc_tmpdir(plan: Mapping[str, Any], runtime: Path) -> Path:
+    """Return a stable short external directory for one stage's IPC files.
+
+    The full stage runtime remains the auditable ``SPECEMBEDDING_RUNTIME_ROOT``
+    and continues to hold project caches.  Only Python's temporary IPC files
+    use this hashed child of the configured storage root; this avoids embedding
+    model and candidate names in the AF_UNIX pathname while keeping batches
+    inside the declared external storage boundary.
+    """
+    storage = Path(plan["storage"]["storage_root"]).resolve()
+    stage = runtime.resolve()
+    # Ten hex digits retain a stable 40-bit stage key while keeping the
+    # parent/name overhead small enough for the 108-byte AF_UNIX budget.
+    token = hashlib.sha256(f"{storage}\0{stage}".encode("utf-8")).hexdigest()[:10]
+    return storage / ".ipc" / token
+
+
+def _ipc_socket_budget(tmpdir: Path) -> dict[str, int]:
+    """Validate and describe Python spawn's longest expected socket path."""
+    tmpdir = Path(tmpdir)
+    _require(tmpdir.is_absolute(), f"IPC TMPDIR must be absolute: {tmpdir}")
+    tmpdir_bytes = len(os.fsencode(str(tmpdir)))
+    socket_path_bytes = tmpdir_bytes + MP_SOCKET_PATH_SUFFIX_BYTES
+    _require(
+        socket_path_bytes <= AF_UNIX_PATH_MAX_BYTES,
+        "AF_UNIX IPC path budget exceeded: "
+        f"TMPDIR={tmpdir_bytes} bytes + suffix={MP_SOCKET_PATH_SUFFIX_BYTES} "
+        f"bytes = {socket_path_bytes} > {AF_UNIX_PATH_MAX_BYTES}",
+    )
+    return {
+        "tmpdir_bytes": tmpdir_bytes,
+        "socket_suffix_bytes": MP_SOCKET_PATH_SUFFIX_BYTES,
+        "max_socket_path_bytes": socket_path_bytes,
+        "socket_path_limit_bytes": AF_UNIX_PATH_MAX_BYTES,
+    }
 
 
 def _command(source: Mapping[str, Any], operation: str, args: list[str]) -> list[str]:
@@ -521,21 +576,29 @@ def _run_stage(
     safe_name = name.replace("/", "_")
     stdout_path = log_dir / f"{safe_name}.stdout.log"
     stderr_path = log_dir / f"{safe_name}.stderr.log"
-    environment = _stage_environment(binding["document"], binding["document"]["predictor"], runtime, gpu=gpu)
+    ipc_tmpdir = _stage_ipc_tmpdir(binding["document"], runtime)
     record: dict[str, Any] = {
         "name": name, "state": "starting", "started_unix": time.time(),
         "command": command, "cwd": binding["document"]["predictor"]["root"],
         "artifact": str(artifact), "stdout_log": str(stdout_path), "stderr_log": str(stderr_path),
-        "environment": {key: environment[key] for key in (
-            "CUDA_VISIBLE_DEVICES", "SPECEMBEDDING_REQUIRE_CUDA", "SPECEMBEDDING_EXPECTED_CUDA_DEVICE",
-            "PYTHONPATH", "SPECEMBEDDING_CONFIG", "SPECEMBEDDING_RUNTIME_ROOT", "TMPDIR",
-        ) if key in environment},
+        "runtime": str(runtime), "ipc_tmpdir": str(ipc_tmpdir),
     }
     if gpu is not None:
         record["gpu_selection"] = gpu
     status["stages"].append(record)
     _write_status(claim["status"], status)
     try:
+        ipc_budget = _ipc_socket_budget(ipc_tmpdir)
+        record["ipc_socket_budget"] = ipc_budget
+        environment = _stage_environment(
+            binding["document"], binding["document"]["predictor"], runtime,
+            gpu=gpu, ipc_tmpdir=ipc_tmpdir,
+        )
+        record["environment"] = {key: environment[key] for key in (
+            "CUDA_VISIBLE_DEVICES", "SPECEMBEDDING_REQUIRE_CUDA", "SPECEMBEDDING_EXPECTED_CUDA_DEVICE",
+            "PYTHONPATH", "SPECEMBEDDING_CONFIG", "SPECEMBEDDING_RUNTIME_ROOT", "TMPDIR",
+        ) if key in environment}
+        _write_status(claim["status"], status)
         with stdout_path.open("x", encoding="utf-8") as stdout, stderr_path.open("x", encoding="utf-8") as stderr:
             if gpu_recheck is not None:
                 verify_plan_unchanged(binding)
