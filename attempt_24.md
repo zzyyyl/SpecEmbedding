@@ -2,7 +2,8 @@
 
 ## 状态与结果
 
-状态：**CPU预检完成，后台等待GPU；暂无最终结果**。正式训练尚未启动。
+状态：**正式训练中；暂无最终结果**。同9,728条有效simulation验证query上的fresh A12评价已完成，
+A24尚未完成最终checkpoint选优及模型审计。
 2026-09-13用户明确要求先执行本项，随后
 再继续其他优化和分组补测，并确认沿用A12配方、随机初始化从头训练。A23因此延后。
 这是用户授权的独立受限训练协议，不改写既有全量实验结果或完整测试分组口径。
@@ -125,11 +126,13 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 这些是输入机制的历史核验，绑定开发中的源码；固定源码下的正式准备记录位于
 `formal_3cdb692/`的`request.json`、`identity.json`、`prepare.log`、`exit.json`。
 该正式准备已退出0，run内`preflight.json`为`complete_cpu_preflight_no_training`；实际query
-计数、原索引及排除项已复核。当前控制器已取得单次执行锁，处于`gpu_wait_fresh_parent`，
-随后依次执行fresh A12、A24训练和CPU完成审计；完整test在验证决定冻结后另行执行。
+计数、原索引及排除项已复核。当前控制器处于`alignment42`；已完成epoch的原始资源记录
+显示每轮完整访问99,341条train及9,728条val，初始化回执记录seed42、未继承parent权重。
+实际设备及启动身份见`alignment42.child.json`，完整资源记录保留于训练目录。
+后续CPU完成审计仍须重放全部轨迹与输入；完整test在验证决定冻结后另行执行。
 首次控制器因tmux环境未传递严格CUDA标志，在取得执行锁前退出；旧`runner.log`及
 `controller_exit.json`保留，修复范围和显式子进程环境见`execution_request_r2.json`。
-没有删除锁、覆盖失败工件或修改固定源码，排队不表示训练或模型审计完成。
+旧锁和工件保留，固定源码保持不变；训练进行中不表示最终选优或模型审计完成。
 
 完整测试口径沿用[分组评价预登记](analysis/grouped_test_evaluation_v15_20260912.md)，
 总体阶段仍见[唯一阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。论文更新保持暂停。
