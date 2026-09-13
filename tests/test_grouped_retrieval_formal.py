@@ -96,6 +96,26 @@ def test_evaluator_sha_includes_encoding_source():
     assert formal_model_type(model_config()) == 'gine'
 
 
+def test_formal_preflight_rejects_invalid_query_binding_before_model_load(tmp_path, monkeypatch):
+    index = {
+        'sequences': [{'smiles': 'CCO'}],
+        'query_metadata': [{'query_id': 'q0', 'target_smiles': 'CCO'}],
+    }
+    manifest = {'queries': [{'query_id': 'q0'}]}
+    monkeypatch.setattr(formal_module, 'load_test_inputs', lambda *args: (index, manifest, {}))
+    model_loads = []
+    monkeypatch.setattr(formal_module, 'load_formal_alignment',
+                        lambda *args, **kwargs: model_loads.append(True))
+
+    result = formal_module.preflight_formal_prediction(
+        tmp_path / 'checkpoint.pth', tmp_path / 'input', tmp_path / 'manifest.json',
+        tmp_path / 'freeze.json', tmp_path / 'preflight', params_path=tmp_path / 'params.yaml',
+    )
+    assert result['state'] == 'failed_before_model_forward'
+    assert result['model_forward_started'] is False
+    assert model_loads == []
+
+
 def test_post_forward_exception_keeps_failed_snapshot_state(tmp_path, monkeypatch):
     index = {'candidate_indices': torch.tensor([[0]], dtype=torch.long)}
     manifest = {'queries': [{'query_id': 'q0'}]}

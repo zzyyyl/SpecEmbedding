@@ -20,6 +20,7 @@ def evaluator_provenance():
         Path(__file__), root / 'grouped_retrieval_encoding.py', root / 'retrieval_validation.py',
         root / 'grouped_retrieval.py', root / 'adduct_metadata.py', root / 'fingerprint_cache.py',
         root / 'fingerprint_validation.py', root / 'graph_fingerprint_validation.py',
+        root / 'grouped_retrieval_query_binding.py',
         root / 'molecule_graph_cache.py', root.parent / 'data' / 'graph_utils.py',
         root.parent / 'data' / 'datasets_eval.py', root.parent / 'data' / 'tokenizer.py',
         root.parent / 'data' / 'const.py', root.parent / 'type.py',

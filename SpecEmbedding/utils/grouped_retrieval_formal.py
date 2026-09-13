@@ -33,6 +33,7 @@ from SpecEmbedding.utils.grouped_retrieval_prediction import (
     records_from_scores,
     write_prediction_artifacts,
 )
+from SpecEmbedding.utils.grouped_retrieval_query_binding import validate_test_query_binding
 from SpecEmbedding.utils.molecule_graph_cache import graph_cache_provenance, load_graph_cache
 from SpecEmbedding.utils.runtime import resolve_device
 
@@ -50,6 +51,7 @@ _FORMAL_SOURCE_MODULES = (
     'SpecEmbedding.models_graph_context',
     'SpecEmbedding.models_spectrum_aux',
     'SpecEmbedding.models_qk_norm',
+    'SpecEmbedding.utils.grouped_retrieval_query_binding',
 )
 
 
@@ -358,6 +360,7 @@ def _load_runtime(checkpoint, input_dir, manifest_path, freeze_path, *, device, 
     if index_path != (input_dir / 'index.pt').resolve():
         raise ValueError('Formal input index must be the verified index.pt in its input directory')
     index, manifest, input_receipt = load_test_inputs(input_dir, manifest_path)
+    validate_test_query_binding(index, manifest)
     settings, settings_receipt = _resolve_retrieval_settings(params_path, settings)
     source_before = formal_source_provenance()
     evaluator_before = evaluator_provenance()

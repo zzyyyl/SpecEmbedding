@@ -10,6 +10,7 @@ from SpecEmbedding.data.datasets_eval import SpecSequenceDataset, mol_collate_fn
 from SpecEmbedding.utils.adduct_metadata import observed_adduct
 from SpecEmbedding.utils.fingerprint_validation import ValidationFingerprints
 from SpecEmbedding.utils.graph_fingerprint_validation import GraphFingerprintValidationMolecules
+from SpecEmbedding.utils.grouped_retrieval_query_binding import validate_test_query_binding
 from SpecEmbedding.utils.retrieval_validation import StrictValidationMolecules
 
 
@@ -35,6 +36,7 @@ def encode_test_scores(model, device, index, settings, *, molecules, model_kind,
     CPU is supported for synthetic unit tests; the formal entry must enforce explicit CUDA.
     No smaller-batch, CPU, or automatic retry fallback is performed after an exception.
     """
+    expected_targets = validate_test_query_binding(index, manifest)
     model.eval()
     started = time.monotonic()
     n, width = index['candidate_indices'].shape
@@ -80,8 +82,8 @@ def encode_test_scores(model, device, index, settings, *, molecules, model_kind,
                                  shuffle=False, generator=generator)
         for batch in spec_loader:
             size = len(batch['spec_mz'])
-            expected_smiles = [q['smiles'] for q in manifest['queries'][offset:offset + size]]
-            if batch.get('smiles') != expected_smiles:
+            expected_smiles = expected_targets[offset:offset + size]
+            if list(batch.get('smiles', ())) != expected_smiles:
                 raise ValueError('Spectrum loader lost the fixed official test query order')
             kwargs = {}
             if adduct_settings is not None:
