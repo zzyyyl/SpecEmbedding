@@ -2,7 +2,8 @@
 
 ## 状态与结果
 
-状态：**准备中，未启动；暂无最终结果**。2026-09-13用户明确要求先执行本项，随后
+状态：**CPU预检完成，后台等待GPU；暂无最终结果**。正式训练尚未启动。
+2026-09-13用户明确要求先执行本项，随后
 再继续其他优化和分组补测，并确认沿用A12配方、随机初始化从头训练。A23因此延后。
 这是用户授权的独立受限训练协议，不改写既有全量实验结果或完整测试分组口径。
 
@@ -99,14 +100,19 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 
 ## 集中工件入口
 
-计划正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a24_simulation_20260913_topk256/`。
-开发源码：`/data1/zyl/repos/SpecEmbedding-simulation-dev-20260913/`，开发起点`8c184f3`；
-正式源码commit及实际输出布局在准备完成后绑定。下表为去向，尚不表示对应工件已生成或通过。
+实际运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a24_simulation_20260913_topk256/`。
+正式固定源码：`/data1/zyl/repos/SpecEmbedding-a24-simulation-20260913/`，commit `3cdb692`；
+独立controller/阶段runtime分别为外部项目根内`rt/a24_c/`、`rt/a24_s/`。
+实现验收回执见`audits/optimization_a24_code_review_20260913_r2/implementation_validation.json`；
+保留既有内部路径文档审计失败，未改写历史证据。测试中临时目录过长的失败与复测回执均保留，
+正式runtime采用短路径。实现检查不代表模型收益或模型完成审计。
+下表为集中工件去向，尚不表示后续训练、评价或完成审计工件已生成。
 
 | 内容 | 计划位置 |
 | --- | --- |
 | 元数据、ID映射与CPU输入准备 | 外部项目根`audits/optimization_a24_simulation_preparation_20260913/` |
-| 正式profile/配置、命令、状态 | run内`runtime_params.yaml`、`inputs_and_commands.json`、`status.json`、`runner.log`及显式profile回执 |
+| 正式profile/配置、命令、状态 | run内`simulation_subset.json`、`preflight.json`、`runtime_params.yaml`、`inputs_and_commands.json`、`status.json` |
+| 当前单次控制器 | run内`execution_request_r2.json`、`controller_identity_r2.json`、`runner_r2.log`及退出时的`controller_exit_r2.json` |
 | 同一选中checkpoint | `alignment42_topk256/best_model_stage2.pth`、`alignment_selection.json` |
 | 同query fresh A12 | `baseline_validation/metrics.json` |
 | 完整轨迹及资源 | `alignment42_topk256/align_train.log`、`resources/`、`candidate_training/`、`validation_retrieval/` |
@@ -116,8 +122,14 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 已有CPU准备证据位于上述准备根的`identity_aware_v2/`（完整原始记录绑定、计数和
 六条排除映射）及`coder_profile_v2/candidate_v2_acceptance.json`（完整子集的候选身份与
 采样检查）。候选矩阵保留原目标分子轴，只投影query映射；修复前的失败回执保留。
-这些是输入机制的历史核验，绑定开发中的源码；最终正式输入须在固定源码下重新生成
-并验收，不能据此宣称正式预检、训练或模型完成审计已通过。
+这些是输入机制的历史核验，绑定开发中的源码；固定源码下的正式准备记录位于
+`formal_3cdb692/`的`request.json`、`identity.json`、`prepare.log`、`exit.json`。
+该正式准备已退出0，run内`preflight.json`为`complete_cpu_preflight_no_training`；实际query
+计数、原索引及排除项已复核。当前控制器已取得单次执行锁，处于`gpu_wait_fresh_parent`，
+随后依次执行fresh A12、A24训练和CPU完成审计；完整test在验证决定冻结后另行执行。
+首次控制器因tmux环境未传递严格CUDA标志，在取得执行锁前退出；旧`runner.log`及
+`controller_exit.json`保留，修复范围和显式子进程环境见`execution_request_r2.json`。
+没有删除锁、覆盖失败工件或修改固定源码，排队不表示训练或模型审计完成。
 
 完整测试口径沿用[分组评价预登记](analysis/grouped_test_evaluation_v15_20260912.md)，
 总体阶段仍见[唯一阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。论文更新保持暂停。
