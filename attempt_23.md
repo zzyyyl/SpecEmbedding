@@ -2,15 +2,20 @@
 
 ## 状态与结果
 
-状态：**按用户优先级延后，未训练；暂无最终结果**。
+状态：**独立实现审核与验收准备中，正式训练仍延后；暂无最终结果**。
 2026-09-13用户要求先完成[A24 simulation专项](attempt_24.md)，再继续其他任务。
-本项初版实现和CPU测试已保留，完整审核与正式输入准备尚未完成，不派发训练。
+本项初版实现和CPU测试已保留，正在适配独立开发源码；完整验收与正式输入准备尚未完成，
+不派发训练，不改动A24固定源码或评价进程。
 七个初版实现文件已逐字节归档至外部项目根
 `audits/optimization_a23_deferred_20260913/`，`receipt.json`绑定文件SHA及原tracked patch；
 对应Git stash对象为`f478cb7b959daecf26b1f659780e857a4aefa1ec`。主工作树不保留这些
 未审核代码，A24在独立源码中开发；恢复本项时先审核归档，不直接覆盖后续主线。
 本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
 恢复前重新核验优先级、parent与资源，不自动衔接到A24后。A14/A22旧批次已经关闭，incumbent仍为A12。
+
+原实现的只读审查指出：尚缺完整排名重放、mean state与选优快照直接绑定、
+初始化回执及孤儿工件拒绝。对应补齐和CPU回归是正式运行的前置条件，不能把归档
+文件哈希一致当作实现验收。审查回执见下方集中入口。
 
 沿用MassSpecGym v1.5、官方structure-disjoint划分、Mass自然候选、二维InChIKey与
 既定候选/并列规则，seed42；完整train194,119条，val19,429条保留六项排除后19,423条。
@@ -72,6 +77,9 @@ CPU构造核对的A12模型116项state均为floating参数，没有registered bu
 1. 工程验收：关闭功能时原路径及随机状态保持；启用后相同步数的学生更新与关闭时一致。
    窗口早期/滑动边界、参数类型、异常隔离、保存重载及完整query计数必须通过。
    独立从来源raw state复算每轮均值，选中checkpoint须与所绑定均值逐位一致。
+   train/val共享的显式DataLoader generator须保留原有推进，不得回滚；真实小型
+   DataLoader对照须同时核验多轮student、optimizer、全局RNG及loader generator。
+   当前原路径未发现共享generator回滚问题，但须拒绝隐藏的全局随机validation调用。
 2. 完成训练并冻结选优后，对**最后至多五个已完成epoch**的原学生state额外执行完整val，
    对应均值分数复用。比较相邻epoch Top-1命中翻转数，预期均值减少翻转；不搜索窗口，
    不用这些raw模型重新选优。若没有足够相邻轮，只记录无法判定，不补训练凑数。
@@ -118,6 +126,10 @@ cuda:0；分组补测新队列仅用物理GPU1。每卡最多一个本项目GPU�
 | raw/mean来源 | 正式run内均值审计目录，具体布局由已测试入口绑定，不删除原state |
 | 完整输入准备 | 外部项目根`audits/optimization_a23_preparation_20260913/` |
 | 完成审计、机制诊断与决定 | 外部项目根`audits/optimization_a23_20260913/`，验收前不预填完成状态 |
+
+已生成的只读审查草稿为外部项目根
+`audits/optimization_a23_review_20260914/read_only_review.json`，绑定原归档与所读主线文件SHA；
+其中RNG probe没有模型forward或训练，只检查随机状态语义，不代表本地模型收益。
 
 文献与前置诊断集中于[本批证据](analysis/research_generalization_20260913.md)，不重复复制
 逐轮分数或进度。当前准备状态不改变论文计划，论文更新保持暂停。
