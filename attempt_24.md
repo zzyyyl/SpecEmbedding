@@ -108,8 +108,7 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 正式固定源码：`/data1/zyl/repos/SpecEmbedding-a24-simulation-20260913/`，commit `3cdb692`；
 独立controller/阶段runtime分别为外部项目根内`rt/a24_c/`、`rt/a24_s/`。
 实现验收回执见`audits/optimization_a24_code_review_20260913_r2/implementation_validation.json`；
-保留既有内部路径文档审计失败，未改写历史证据。测试中临时目录过长的失败与复测回执均保留，
-正式runtime采用短路径。实现检查不代表模型收益或模型完成审计。
+历史失败与复测回执保留于原工件；实现检查不代表模型收益或模型完成审计。
 下表为集中工件去向，尚不表示后续训练、评价或完成审计工件已生成。
 
 | 内容 | 计划位置 |
@@ -128,14 +127,11 @@ checkpoint、日志和runtime必须独立。源码或构造参数变化导致的
 采样检查）。候选矩阵保留原目标分子轴，只投影query映射；修复前的失败回执保留。
 这些是输入机制的历史核验，绑定开发中的源码；固定源码下的正式准备记录位于
 `formal_3cdb692/`的`request.json`、`identity.json`、`prepare.log`、`exit.json`。
-该正式准备已退出0，run内`preflight.json`为`complete_cpu_preflight_no_training`；实际query
-计数、原索引及排除项已复核。当前控制器处于`alignment42`；已完成epoch的原始资源记录
-显示每轮完整访问99,341条train及9,728条val，初始化回执记录seed42、未继承parent权重。
-实际设备及启动身份见`alignment42.child.json`，完整资源记录保留于训练目录。
-后续CPU完成审计仍须重放全部轨迹与输入；完整test在验证决定冻结后另行执行。
-首次控制器因tmux环境未传递严格CUDA标志，在取得执行锁前退出；旧`runner.log`及
-`controller_exit.json`保留，修复范围和显式子进程环境见`execution_request_r2.json`。
-旧锁和工件保留，固定源码保持不变；训练进行中不表示最终选优或模型审计完成。
+正式输入准备结果见run内`preflight.json`；实际训练/验证计数与初始化证据见训练目录
+的原始资源记录及初始化回执，设备与启动身份见`alignment42.child.json`。
+控制器修复与退出记录由`execution_request_r2.json`、原`runner.log`及`controller_exit.json`
+保留，不在本卡复述运行经过。后续CPU完成审计仍须重放全部轨迹与输入；完整test在
+验证决定冻结后另行执行。暂无最终结果，尚未完成最终checkpoint选优与模型审计。
 
 完整测试口径沿用[分组评价预登记](analysis/grouped_test_evaluation_v15_20260912.md)，
 总体阶段仍见[唯一阶段计划](docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)。论文更新保持暂停。
