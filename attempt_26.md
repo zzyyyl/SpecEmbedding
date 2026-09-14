@@ -2,7 +2,7 @@
 
 ## 状态与范围
 
-状态：**训练、完成审计与最终决定已完成；部分指标改善，未晋升。完整分组测试队列已启动**。
+状态：**训练、完成审计、最终决定与完整分组测试均已完成；部分指标改善，未晋升**。
 2026-09-14用户在讨论条件输入方法后明确授权安排本项。它是A23/A24批次之外新增的
 一次受控尝试，不扩大其他延后候选队列。A25继续延后；当前完整协议incumbent为A12。
 实现`baa35ce`及CE精度绑定修复`5bdb5a6`已通过相关回归；完整条件缓存、正式输入预检
@@ -22,8 +22,8 @@ checkpoint：按Top-1优先、MRR破同分选中epoch28，训练在epoch33提前
 最终决定：Top-1/5与MRR改善，但Top-10/20退步超过既定0.2个百分点容差，**不晋升，
 A12继续作为完整协议基线**。预登记的兼顾前列与深层排名预测未通过；这削弱当前具体
 全局融合配方能解决瓶颈的假设，不代表所有条件建模无效，也未隔离CE或adduct的因果作用。
-不自动追加维度、CE变换或seed扫描。选中权重与决定已在test前冻结，后续同evaluator
-报告全部测试条件组及退化；测试不改变决定，单seed与反复验证选模边界保留。
+不自动追加维度、CE变换或seed扫描。选中权重与决定已在test前冻结；完整同evaluator
+分组报告及配对复核已完成，测试不改变决定，单seed与反复验证选模边界保留。
 
 ## 假设、依据与反证
 
@@ -137,7 +137,7 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
 完整test的Mass/Formula输入与分子图缓存已在训练期间完成CPU准备和审计。新旧输入的
 全部query、候选顺序、二维身份及峰序列一致；因评价构造代码指纹变化，使用重新绑定的
 独立缓存，未放宽来源检查。该准备不产生模型分数。最终验证选优、完成审计和决定冻结后，
-A12与A26将使用同一新版evaluator重新推理并作配对分组比较，不直接混用旧版A12预测。
+A12与A26已使用同一新版evaluator重新推理并作配对分组比较，不直接混用旧版A12预测。
 
 当前集中工件入口：
 
@@ -176,15 +176,22 @@ A12与A26将使用同一新版evaluator重新推理并作配对分组比较，�
 审计工具会话未保留退出码；完整审计工件及原进程终态已独立核验，不补写退出0或重复运行。
 测试冻结文件为`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/metadata/a26_selection_freeze.json`，
 绑定选中checkpoint SHA `b665708db266b9bd45b0bb2e4661899b1b5cf7d99e7a666633a997ec8ec02405`。
-分组测试队列已实际启动，先完成四项CPU模型预检，再自动按原显存门槛依次派发物理GPU1
-上的四次预测，每阶段重新准入；独立CPU排名重放通过后汇总两个模型的全部条件组并配对
-比较。入口复用已验证的GPU准入控制函数，15项真实参数/storage解析及6项独立合成检查
-通过；这些检查不是测试结果。预测仍保留完整17,556条，不预填子集成绩。
+分组测试队列已完成四项CPU模型预检、物理GPU1上的四次预测、四份独立CPU排名重放、
+两份汇总及配对比较。15个stage记录均为returncode=0；controller status为complete，
+但没有controller/exit.json，因此不写成存在独立总体退出码。入口复用已验证的GPU准入
+控制函数，预测保留完整17,556条。
 
 实际队列工件为`/data1/zyl/SpecEmbedding/audits/grouped_a12_a26_20260915/`：`dispatch/`
 保存固定编排、精确请求、SHA与验证，`controller/controller_status.json`及`stages/`、`logs/`
 记录实际阶段与退出状态；永久锁保留。输出为`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a26_20260915/`，
 `{a12,a26}/{mass,formula}/{preflight,prediction,audit}`保留逐query分数、记录与审计，
-`{a12,a26}/report/`和`a12_vs_a26_compare/`为最终汇总目标。
+`{a12,a26}/report/`和`a12_vs_a26_compare/`保存已完成的汇总与配对比较。
 固定源码继续为`5bdb5a6`，独立socket为`/data1/zyl/SpecEmbedding/rt/a26group.sock`，
 15个阶段各用独立短runtime `rt/a26ge01`至`rt/a26ge15`。未使用已有旧evaluator预测或覆盖旧目录。
+
+完整测试五项指标、全部固定条件组的收益与退化、coverage及成本集中于
+[A26分组结果](analysis/grouped_test_evaluation_v15_20260912.md#a26联合条件模型的完整分组测试)，
+不在实验卡重复结果表。独立复算已通过，回执为上述队列根
+`independent_review/review_r1.json`、`exit_r1.json`及`archive_receipt_r1.json`；原r0保留。
+该复算读取已有test逐query预测记录，未再次读取原始谱图、权重或分数张量；测试不改变
+已冻结的不晋升决定。
