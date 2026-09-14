@@ -2,12 +2,12 @@
 
 ## 状态与范围
 
-状态：**准备中，未训练；暂无最终结果**。
+状态：**已派发，等待GPU；尚未训练，暂无最终结果**。
 2026-09-14用户在讨论条件输入方法后明确授权安排本项。它是A23/A24批次之外新增的
 一次受控尝试，不扩大其他延后候选队列。A25继续延后；当前完整协议incumbent为A12。
-实现已提交`baa35ce`并通过相关合成回归；当前进行完整条件缓存预检，尚未派发训练。
-首轮准备因原始与预处理CE数值不完全相等而拒绝，保留失败工件并定位绑定差异；
-输入通过后再绑定正式运行根并按GPU准入派发。实现通过不代表模型检索已改善。
+实现`baa35ce`及CE精度绑定修复`5bdb5a6`已通过相关回归；完整条件缓存、正式输入预检
+与固定数据导入均完成。独立入口按既定门槛等待GPU0，依次执行fresh A12完整验证和
+A26训练；GPU1原分组评价队列保留。输入审计及派发不代表模型检索已改善。
 
 ## 假设、依据与反证
 
@@ -110,14 +110,32 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
 仍须在启动后与该构造指纹比对。实际显存和吞吐仍需测量，不承诺零成本或加速。总预算为一次原日程完整训练，
 未晋升后不自动追加正式训练。
 
+首轮缓存准备拒绝的原因是pandas与Python解析各一条train/val CE时产生float64末位
+差异，实际float32输入完全相同。修复仅接受这种精度等价，仍拒绝float32差异；
+原失败目录保留。新缓存完整绑定train194,119/有效val19,423，原始CE与实际输入独立
+复核通过，缺失样本保留且无预处理CE丢失，未改动CE变换、候选或划分。
+
 当前集中工件入口：
 
-- 实现及原CPU准备固定源码：`/data1/zyl/repos/SpecEmbedding-a26-conditions-20260914/`（`baa35ce`）。
+- 正式固定源码：`/data1/zyl/repos/SpecEmbedding-a26-conditions-r1-20260914/`（`5bdb5a6`）；
+  原准备源码`/data1/zyl/repos/SpecEmbedding-a26-conditions-20260914/`（`baa35ce`）保留。
 - 独立配置、实现验收与构造复核：`/data1/zyl/SpecEmbedding/audits/optimization_a26_conditions_20260914/`，
   读取`params.yaml`、`implementation_acceptance.json`、`constructor_review.json`；相关175项
   中唯一沙箱IPC失败项在主机重跑通过，原失败与重跑记录均保留于`checks/`。
+- 同审计根的`ce_binding_fix/root_review.json`保存精度诊断、独立复核与8项回归回执；
+  `cache_preparation_r1/exit.json`、`formal_preflight/exit.json`保存实际成功退出，
+  `formal_preflight/cache_root_review.json`保存完整原始元数据复核。
+- 成功条件缓存：`/data1/zyl/SpecEmbedding/condition_cache/massspecgym_v15_a26_20260914_r1/`，
+  读取`manifest.json`、`audit.json`、`preparation.json`及逐query的`train.json`/`val.json`。
 - 原CPU准备失败：同审计根的`cache_preparation/exit.json`与日志；
   `/data1/zyl/SpecEmbedding/condition_cache/massspecgym_v15_a26_20260914/`保留，不作成功缓存复用。
+- 单次派发请求及审核：同审计根的`dispatch/request.json`、`dispatch/root_review.json`；
+  `controller/start.json`与日志记录原进程，结束后才生成`controller/exit.json`。
+- 实际运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a26_20260914_topk256/`，
+  `inputs_and_commands.json`固定全量输入与阶段命令；`status.json`、`runner.log`为实时入口。
+  独立socket为`/data1/zyl/SpecEmbedding/rt/a26.sock`，运行缓存为`/data1/zyl/SpecEmbedding/rt/a26/`。
 
-正式运行根尚未创建；`alignment_selection.json`、`baseline_validation/metrics.json`、
-`align_train.log`、`resources/`、完整审计、决定及固定分组测试均未生成，不表述为已完成。
+正式工件将在该运行根生成：`alignment42_topk256/alignment_selection.json`、
+`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
+`alignment42_topk256/resources/`；当前仍待相应阶段完成。独立完成审计、决定及固定分组
+测试尚未生成，后续回填实际路径，不将训练结束写成最终审计或晋升。
