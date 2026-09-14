@@ -2,30 +2,14 @@
 
 ## 状态与结果
 
-状态：**训练及独立验证复核已完成，末段机制诊断已恢复；最终决定尚未冻结，暂无最终结果**。
-用户优先要求的[A24 simulation专项](attempt_24.md)已完成且未晋升。
-本项实现经独立审核和主机CPU回归后，以`481f35d`提交并推送；真实完整输入预检已通过，
-fresh A12重编码、32轮完整训练及独立CPU重放已完成；两份完整审计报告一致。
-末段诊断的完整CPU预检通过，GPU阶段读取审计记录时因缺失
-`source_student_state_sha256`字段退出。根因为消费者把compact audit当作完整epoch回执，
-修复改读已保存的完整回执并提前校验相关字段；原日志、目录和锁保留。
-修复已以`8782b0a`提交并推送，17项专项测试和4项恢复编排契约检查通过。
-恢复使用独立诊断源码与r1输出，已单次派发且完整CPU预检通过，后续执行原GPU准入。
-不重训，不改末五轮窗口或选优，验收与失败证据见集中入口。
-CPU独立重放与启动回执的两组完整state指纹及参数名指纹一致，确认seed42从头初始化。
-原控制器退出码为0，tmux保留的僵尸PID不代表训练仍在执行；各后续GPU阶段分别执行既定准入。
-本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
-已重新核验A12 parent与本地依据，不继承A24的子集设置。incumbent仍为A12。
-
-原审查要求的完整排名重放、mean state与选优快照绑定、初始化回执及孤儿工件拒绝已补齐。
-共享DataLoader随机流保持原推进，CPU初始化重放不触碰CUDA，均值验证仅保护模型所用设备。
-验收及两条沙箱IPC阻塞测试的退出与主机重测证据集中于下方回执；既有文档路径审计失败保留，
-本次没有新增代码路径违规。初版归档继续保留于`audits/optimization_a23_deferred_20260913/`。
+状态：**训练、验证审计、预登记末段诊断及最终决定已完成，未晋升；完整分组测试排队中**。
+原完整训练审计与独立CPU重放一致，末段五轮的分数、排名和权重绑定也已独立复核。
+最终验证决定已冻结，incumbent保留A12；本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)。
 
 沿用MassSpecGym v1.5、官方structure-disjoint划分、Mass自然候选、二维InChIKey与
 既定候选/并列规则，seed42；完整train194,119条，val19,429条保留六项排除后19,423条。
 已选中同一均值checkpoint为epoch27（来源raw epoch23–27），训练停止于epoch32。
-以下为已独立复核的完整验证指标，尚不代表末段诊断、最终决定或测试完成。
+以下为同一选中checkpoint的最终验证指标，尚不是测试结果。
 
 | 同一选中模型 | Top-1（%） | Top-5（%） | Top-10（%） | Top-20（%） | MRR |
 | --- | --- | --- | --- | --- | --- |
@@ -34,8 +18,17 @@ CPU独立重放与启动回执的两组完整state指纹及参数名指纹一致
 | 差值（百分点，MRR为原值） | +1.1327 | +0.4685 | −1.0554 | −0.6590 | +0.007731 |
 
 同query Top-1新增命中1,523、丢失1,303，净增220。Top-10/20退步超过原门槛，
-不满足整体晋升条件；正式决定须结合预登记末段诊断后冻结，不临时放宽标准。
-实现、输入准备和诊断均不能写成模型完成或晋升；不以test或其条件组选择设置。
+最终分类为部分指标改善但存在取舍，**不晋升**。不因Top-1和MRR提高而放宽整体规则。
+
+固定末段诊断观察到相邻轮Top-1翻转减少，且五轮均值模型各项指标均优于对应raw模型，
+支持G1的平滑预测；相对fresh A12的深层退步仍削弱“整体改善检索”的预测。
+末段窗口为epoch28–32，不能据此分离选中epoch27的因果收益。集中证据见上述批次文档。
+停止本配方，不自动扫描窗口或EMA decay；保留单seed验证与反复选模的边界。
+完整test及全部条件组只评价已冻结的这一checkpoint，结果不反过来改变模型选择。
+
+诊断消费者曾将compact audit当作完整epoch回执，修复`8782b0a`通过专项回归后，
+以独立r1源码和目录完成诊断，未重训或修改窗口/选优；原失败日志与锁保留。
+初始化重放、实现验收、修复及实际退出证据集中于下方入口，不以静态检查替代模型收益。
 
 ## Parent、主要假设与执行依据
 
@@ -116,14 +109,14 @@ CPU构造核对的A12模型116项state均为floating参数，没有registered bu
 随每份均值权重重新编码。新增state、分数、日志与runtime独立存放于外部项目根；
 构造来源变化时停用旧缓存，保留被活跃任务引用的版本和原回执。
 
-A12原27轮训练/验证/保存累计约5.28小时，仅作规划参照，不是A23预计完成承诺。
-本轮每epoch增加参数保存和CPU平均，验证次数仍一次；结束后机制诊断最多增加五次
-完整val，另有fresh parent和审计。raw state约34.5MiB/轮，100轮约3.37GiB；CPU窗口
-约173MiB，另需float64累加空间；独立均值模型GPU参数约34.5MiB，均为载荷估算，
-不替代峰值显存或墙钟实测。原A12峰值allocated约3.665GiB，仍执行既定准入复查。
+本轮训练控制器实测约6.54小时，32轮日志累计约5.92小时；CUDA峰值allocated约3.63GiB。
+独立完整CPU重放额外约15.40分钟，末段恢复诊断控制器约6.88分钟，其中GPU子阶段约
+4.57分钟；末段独立CPU复核37.69秒。这些范围分别来自运行回执，不是部署延迟。
+本轮每epoch增加参数保存和CPU平均，验证仍一次；末段额外五次完整val，不增加训练。
+raw state约34.5MiB/轮、CPU窗口约173MiB为载荷估算，原始权重与诊断分数均保留。
 
-已固定独立源码与配置；A23仅等待物理GPU0，通过已有单卡pool只显露该GPU的UUID，使用显式
-cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填满双卡新增模型尝试。
+已固定独立源码与配置；A23的GPU阶段固定物理GPU0，通过单卡pool只显露该GPU的UUID，使用显式
+cuda:0。历史模型分组补测已独立安排在物理GPU1；不为填满双卡新增模型尝试。
 每卡最多一个本项目GPU阶段，10,000MiB空闲、
 利用率仅记录、30秒轮询、连续120秒和派发前复查；无资源时等待，不改batch或训练量。
 正式派发前须核验完整输入、parent、模块来源与环境，不能编辑活跃固定源码或共享环境。
@@ -133,7 +126,7 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 实际正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a23_20260914_topk256/`。
 固定源码：`/data1/zyl/repos/SpecEmbedding-a23-weightavg-20260914/`，detached
 `481f35d7dde9da2fdbff4bcfd1c46e2f8354f3d2`；独立runtime为外部项目根`rt/a23f0/`。
-训练轨迹已结束，原入口`optimization_audit.json`与独立重放逐字段一致；末段诊断与最终决定尚未完成。
+原入口`optimization_audit.json`与独立重放逐字段一致；末段诊断与最终验证决定已完成。
 
 | 内容 | 计划位置 |
 | --- | --- |
@@ -146,10 +139,11 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 | 实现验收 | 外部项目根`audits/optimization_a23_acceptance_20260914/receipt.json`，绑定代码及原始测试工件 |
 | 单次派发与退出 | 外部项目根`audits/optimization_a23_launch_20260914/`，保留`request.json`、`dispatch.lock`、`process.json`、`controller.log`及退出后生成的`exit.json` |
 | 初始化及设备复核 | 同一launch目录`initialization_replay_review.json`，绑定原初始化回执、CPU重放指纹与训练进程身份 |
-| 完成审计、机制诊断与决定 | run内`optimization_audit.json`已生成；独立复核位于外部项目根`audits/optimization_a23_20260914/`，末段诊断位于run内`terminal_diagnostic/`，其余验收前不预填完成状态 |
+| 完成审计、机制诊断与决定 | run内`optimization_audit.json`；独立训练复核位于外部项目根`audits/optimization_a23_20260914/`，成功末段诊断为run内`terminal_diagnostic_r1/`；最终决定及末段独立复核位于`audits/optimization_a23_decision_20260914/decision.json`及相邻文件 |
 | 独立重放与证据口径 | 同一复核目录`independent_review.json`、`clarification.json`、`execution/`；无forcing依据为实际候选metadata与全轮采样重放，未使用的rerank配置不是证据 |
 | 末段诊断编排 | 外部项目根`audits/optimization_a23_terminal_20260914/`的固定脚本、请求、验收及派发回执；run内`postprocess/terminal_diagnostic_controller_{status,exit}.json`与两阶段日志/退出回执；固定CLI同时保存summary文件与stdout，两者需一致 |
 | 诊断修复及独立恢复 | 上述原目录`failure_review.json`；修复源码`/data1/zyl/repos/SpecEmbedding-a23-terminal-r1-20260914/`固定`8782b0a`；新编排根`audits/optimization_a23_terminal_20260914_r1/`含`request.json`、`root_acceptance_and_dispatch_request.json`、`tmux_dispatch_receipt.json`与`initial_identity.json`；run内`terminal_diagnostic_precheck_r1/`、`terminal_diagnostic_r1/`及`postprocess/terminal_diagnostic_r1_*`，runtime为`rt/a23trc/` |
+| 固定分组补测 | 外部项目根`evaluations/grouped_a12_a24_20260914_topk256/metadata/a23_selection_freeze.json`已冻结；`a23_launch/`已单次派发，输出`a23/`和`a12_vs_a23_compare/`，复用已审计的`a12/report/`，执行状态见[分组索引](analysis/grouped_test_evaluation_v15_20260912.md) |
 
 已生成的只读审查草稿为外部项目根
 `audits/optimization_a23_review_20260914/read_only_review.json`，绑定原归档与所读主线文件SHA；

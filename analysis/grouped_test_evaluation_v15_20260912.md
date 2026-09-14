@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；其余20模型的GPU1续接已单次派发、尚无最终汇总，整体补测尚未全部完成**。
+状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；A23的GPU0补测与其余20模型的GPU1续接均已单次派发、尚无最终汇总，整体补测尚未全部完成**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -463,3 +463,31 @@ A24两类实际forward为117.66/106.51秒，峰值CUDA reserved约1.01/0.80GiB�
 两套分组指标、配对命中变化及全部预测工件SHA。
 [最终完成回执](/data1/zyl/SpecEmbedding/audits/optimization_a24_completion_20260914/receipt.json)
 与同目录`independent_test_review.json`集中绑定原验证决定、两模型完整测试及配对报告。
+
+## A23同一冻结checkpoint的分组补测
+
+[A23](../attempt_23.md)已完成训练、独立验证审计、预登记末段诊断和最终验证决定，
+Top-1/5与MRR改善但Top-10/20退步超容差，未晋升，保留A12。验证决定及所选epoch27
+在读取test结果前冻结；不以分组得分另挑epoch、改变窗口或重新决定晋升。
+
+复用上述A12已完成报告、同一query manifest、Mass/Formula输入和图缓存，以及固定
+`3cdb692`评价器。两类均保留官方完整17,556条query和全部预登记条件组，缺CE不自动计失败。
+新增A23两类预测、各自完整CPU审计、分组汇总及同query A12配对；不重复推理A12。
+编排经主代理8项契约测试（含真实隔离tmux与CPU子进程）和固定输入绑定检查后单次派发。
+实际Mass完整预检已通过，控制器等待GPU0准入进入首次推理；**尚无A23最终测试结果**。
+GPU1的原20模型队列保持，不重复派发，双方可写输出和runtime独立。
+
+集中运行根沿用`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/`：
+
+- `metadata/a23_selection_freeze.json`：绑定唯一选中checkpoint及外部项目根
+  `audits/optimization_a23_decision_20260914/decision.json`；冻结SHA为
+  `5b962a7e9c193d0a5ca00282ddc692bcdd00626abc2f214543a7a70c60589de2`。
+- `a23_launch/`：固定controller、原始测试、检查、`dispatch_request.json`、派发和实际身份回执，
+  以及`status.json`、`runner.log`、`logs/`、`exits/`和终态`exit.json`；请求SHA为
+  `d54f9d8ed3d75f22c14e2e799fe0804d362deee950170f88b2354fb18ea0667d`。
+- `a23/{mass,formula}/`：各自`preflight/`、`prediction/`和`audit/`；`a23/report/`为全部分组汇总。
+- `a12_vs_a23_compare/`：复用`a12/report/`作基线，完成后报告所有非空分组的配对变化。
+- 外部项目根`rt/a23gc/`及`rt/a23g0/`至`rt/a23g7/`：独立控制器和八阶段runtime；
+  专用socket为`rt/a23gc.sock`，每个GPU阶段重新执行原10,000MiB/120秒及UUID复查。
+
+阶段返回、完整计数、同一选中权重及配对工件全部核验后再补结果，不把队列或预检通过写成测试完成。
