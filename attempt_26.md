@@ -2,13 +2,28 @@
 
 ## 状态与范围
 
-状态：**训练结束，完成审计中；暂无最终结果，尚未完成最终审计与决定**。
+状态：**训练、完成审计与最终决定已完成；部分指标改善，未晋升。完整分组测试待执行**。
 2026-09-14用户在讨论条件输入方法后明确授权安排本项。它是A23/A24批次之外新增的
 一次受控尝试，不扩大其他延后候选队列。A25继续延后；当前完整协议incumbent为A12。
 实现`baa35ce`及CE精度绑定修复`5bdb5a6`已通过相关回归；完整条件缓存、正式输入预检
 与固定数据导入均完成。fresh A12完整验证及A26全量stage2训练已结束，原runner退出码为0，
-正在用固定源码执行独立CPU完成审计。正式初始化与预登记构造指纹一致，未加载parent
-或预训练权重；训练结束不代表晋升，完成审计后按本轮fresh A12比较。
+固定源码完成审计及173项工件独立读回通过。正式初始化与预登记构造指纹一致，未加载
+parent或预训练权重。以下均为seed42、Mass自然候选、有效验证集19,423条的同一选中
+checkpoint：按Top-1优先、MRR破同分选中epoch28，训练在epoch33提前停止。
+
+| 指标 | 本轮fresh A12 | A26 epoch28 | 相对parent |
+| --- | ---: | ---: | ---: |
+| Top-1 | 17.3403% | 18.2104% | +0.8701个百分点 |
+| Top-5 | 40.7352% | 41.5847% | +0.8495个百分点 |
+| Top-10 | 55.6660% | 53.5808% | −2.0852个百分点 |
+| Top-20 | 67.5436% | 65.3555% | −2.1881个百分点 |
+| MRR | 0.292512 | 0.298190 | +0.005678 |
+
+最终决定：Top-1/5与MRR改善，但Top-10/20退步超过既定0.2个百分点容差，**不晋升，
+A12继续作为完整协议基线**。预登记的兼顾前列与深层排名预测未通过；这削弱当前具体
+全局融合配方能解决瓶颈的假设，不代表所有条件建模无效，也未隔离CE或adduct的因果作用。
+不自动追加维度、CE变换或seed扫描。选中权重与决定已在test前冻结，后续同evaluator
+报告全部测试条件组及退化；测试不改变决定，单seed与反复验证选模边界保留。
 
 ## 假设、依据与反证
 
@@ -46,7 +61,7 @@ Parent为已审计A12 epoch22，checkpoint：
 SHA-256 `dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`。
 本项seed42从头随机初始化，parent权重只用于本run fresh完整验证，不作续训。
 
-拟固定计算路径为
+本轮固定计算路径为
 `normalize(spec_proj(concat(h_spectrum, embed_adduct, encode_CE)))`，分子侧保持原计算路径。
 `h_spectrum`为原谱图塔整体输出；新增两种条件编码均128维，不新增Transformer层或
 峰token，不引入逐峰FiLM、仪器embedding、辅助谱预测、专家网络或新预训练。
@@ -108,7 +123,10 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
 两组128维条件编码只增加全局投影计算，不增加候选图数或峰序列长度；按固定shape
 计算增加131,584参数（投影131,072、adduct384、CE unknown128），实际CPU构造为9,178,569。
 原模型116项state tensor及全局CPU随机流一致，新增投影列为零；正式运行初始化回执
-已与该构造指纹比对通过。完整训练的显存和吞吐仍待汇总，不承诺零成本或加速。总预算为一次原日程完整训练，
+已与该构造指纹比对通过。33轮训练/验证/保存合计6.28小时，runner合计6.65小时；
+每轮平均684.62秒。PyTorch峰值allocated约3.67 GiB、reserved约8.29 GiB，主进程
+峰值RSS约5.72 GiB（不含DataLoader workers）；不把这些测量当部署延迟或算力独占。
+总预算为一次原日程完整训练，
 未晋升后不自动追加正式训练。
 
 首轮缓存准备拒绝的原因是pandas与Python解析各一条train/val CE时产生float64末位
@@ -144,7 +162,7 @@ A12与A26将使用同一新版evaluator重新推理并作配对分组比较，�
   两种候选各保留17,556条query，图缓存分别完整审计782,687/549,672个分子。
 - 测试输入与图缓存：`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a26_new_evaluator/`，
   读取`inputs/{mass,formula}/receipt.json`及`graph_cache/{mass,formula}/audit.json`。
-  审核后的后续命令与依赖集中在上述审计根`completion_plan/`；模型相关阶段仍须绑定最终选优与决定，尚未派发。
+  原预备命令与依赖集中在上述审计根`completion_plan/`；最终选优与决定已冻结，测试队列尚未派发。
 - 实际运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a26_20260914_topk256/`，
   `inputs_and_commands.json`固定全量输入与阶段命令；`status.json`、`runner.log`为实时入口。
   独立socket为`/data1/zyl/SpecEmbedding/rt/a26.sock`，运行缓存为`/data1/zyl/SpecEmbedding/rt/a26/`。
@@ -152,5 +170,10 @@ A12与A26将使用同一新版evaluator重新推理并作配对分组比较，�
 正式工件集中于该运行根：`alignment42_topk256/alignment_selection.json`、
 `baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
 `alignment42_topk256/resources/`；fresh parent验证与训练已结束，选优文件以
-最终完成审计为准。独立完成审计、决定及固定分组
-测试尚未生成，后续回填实际路径，不将训练结束写成最终审计或晋升。
+最终完成审计为准。完成审计为运行根`optimization_audit.json`；独立读回、审计会话说明
+与最终决定位于`/data1/zyl/SpecEmbedding/audits/optimization_a26_decision_20260914/`
+的`independent_review.json`、`audit_session_receipt.json`及`decision.json`。
+审计工具会话未保留退出码；完整审计工件及原进程终态已独立核验，不补写退出0或重复运行。
+测试冻结文件为`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/metadata/a26_selection_freeze.json`，
+绑定选中checkpoint SHA `b665708db266b9bd45b0bb2e4661899b1b5cf7d99e7a666633a997ec8ec02405`。
+分组测试尚未执行，保留完整测试分母，不预填结果。
