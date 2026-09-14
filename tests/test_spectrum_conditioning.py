@@ -95,6 +95,43 @@ def test_condition_configuration_is_strict_and_unknown_is_not_zero():
         condition(torch.tensor([3]), torch.tensor([1.0]), torch.tensor([True]))
 
 
+def test_prepared_ce_float64_rounding_requires_float32_equivalence(tmp_path, monkeypatch):
+    from matchms import Spectrum
+
+    import SpecEmbedding.utils.spectrum_condition_metadata as metadata_module
+
+    raw_text = "20.660423198760157"
+    tokenizer_config = {"max_len": 8, "show_progress_bar": False}
+    settings = condition_settings()
+
+    def make_spectrum(prepared_value):
+        return Spectrum(
+            mz=np.asarray([30.0, 40.0], dtype=np.float32),
+            intensities=np.asarray([0.3, 1.0], dtype=np.float32),
+            metadata={"identifier": "q0", "smiles": "CCO", "identity_2d": identity("CCO"),
+                      "precursor_mz": 80.0,
+                      "adduct": "[M+H]+", "collision_energy": prepared_value},
+            metadata_harmonization=False)
+
+    monkeypatch.setattr(
+        metadata_module, "_tsv_metadata",
+        lambda data_path, split: ({"path": "synthetic.tsv", "sha256": "0" * 64}, [{
+            "identifier": "q0", "adduct": "[M+H]+", "collision_energy": raw_text,
+        }]),
+    )
+    equivalent = metadata_module._condition_rows(
+        [make_spectrum(20.66042319876016)], "train", [], tokenizer_config, settings, data_path=tmp_path)
+    comparison = equivalent["collision_energy_prepared_comparison"]
+    assert comparison["value_difference_count"] == 1
+    assert comparison["float32_equivalent_count"] == 1
+    assert comparison["float32_difference_count"] == 0
+    assert equivalent["rows"][0]["collision_energy_input_float32"] == float(np.float32(float(raw_text)))
+
+    with pytest.raises(ValueError, match="at float32 input"):
+        metadata_module._condition_rows(
+            [make_spectrum(20.660425)], "train", [], tokenizer_config, settings, data_path=tmp_path)
+
+
 def test_global_projection_preserves_a12_parameters_rng_and_initial_function():
     parent_config = base_config()
     conditioned_config = {**copy.deepcopy(parent_config), "spectrum_conditioning": condition_settings()}
@@ -210,6 +247,9 @@ def test_condition_cache_preserves_raw_ce_mask_and_complete_order(tmp_path, monk
     assert train.payload["queries"] == 3
     assert train.payload["collision_energy_counts"] == {"known": 2, "missing": 1}
     assert train.payload["collision_energy_prepared_loss_count"] == 0
+    assert train.payload["collision_energy_prepared_comparison"]["raw_source"] == (
+        "original_tsv_collision_energy_text_parsed_float64")
+    assert train.payload["collision_energy_prepared_comparison"]["value_difference_count"] == 0
     assert train.payload["rows"][1]["collision_energy_raw_text"] == ""
     assert train.payload["rows"][1]["collision_energy_input_float32"] is None
     assert val.raw_query_indices.tolist() == [0, 2]

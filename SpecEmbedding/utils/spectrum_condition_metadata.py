@@ -104,6 +104,9 @@ def _condition_rows(raw, split, exclusions, tokenizer_config, settings, *, data_
     excluded = set(exclusions)
     rows, identifiers, adduct_counts, ce_counts = [], set(), Counter(), Counter()
     prepared_ce_counts, ce_loss_count = Counter(), 0
+    prepared_ce_value_difference_count = 0
+    prepared_ce_float32_equivalent_count = 0
+    prepared_ce_float32_difference_count = 0
     unknown_adduct, unknown_ce = Counter(), Counter()
     for index, spectrum in enumerate(raw):
         if index in excluded:
@@ -133,7 +136,13 @@ def _condition_rows(raw, split, exclusions, tokenizer_config, settings, *, data_
         if prepared_ce_known and not ce_known:
             raise ValueError("Prepared metadata reports CE where the original TSV is missing")
         if prepared_ce_known and ce_known and prepared_ce_value != ce_value:
-            raise ValueError("Prepared metadata collision energy differs from the original TSV source")
+            prepared_ce_value_difference_count += 1
+            if np.float32(prepared_ce_value) != np.float32(ce_value):
+                prepared_ce_float32_difference_count += 1
+                raise ValueError(
+                    "Prepared metadata collision energy differs from the original TSV source at float32 input"
+                )
+            prepared_ce_float32_equivalent_count += 1
         if ce_known and not prepared_ce_known:
             ce_loss_count += 1
         # JSON has no portable NaN representation.  Keep the missing input
@@ -176,6 +185,14 @@ def _condition_rows(raw, split, exclusions, tokenizer_config, settings, *, data_
         "collision_energy_counts": dict(ce_counts),
         "prepared_collision_energy_counts": dict(prepared_ce_counts),
         "collision_energy_prepared_loss_count": ce_loss_count,
+        "collision_energy_prepared_comparison": {
+            "raw_source": "original_tsv_collision_energy_text_parsed_float64",
+            "prepared_source": "prepared_split_pickle_spectrum_metadata_collision_energy_float64",
+            "comparison_policy": "allow_float64_difference_only_when_float32_equal",
+            "value_difference_count": prepared_ce_value_difference_count,
+            "float32_equivalent_count": prepared_ce_float32_equivalent_count,
+            "float32_difference_count": prepared_ce_float32_difference_count,
+        },
         "unknown_adduct_values": dict(unknown_adduct),
         "unknown_collision_energy_values": dict(unknown_ce),
         "rows": rows,
@@ -327,6 +344,16 @@ def _validate_payload(payload, expected_split, expected_counts, exclusions, sett
     require(payload.get("source_query_count") == expected_counts[expected_split]
             and [row["raw_query_index"] for row in payload["rows"]] == expected_indices,
             "Spectrum condition cache does not cover every eligible query")
+    comparison = payload.get("collision_energy_prepared_comparison")
+    require(isinstance(comparison, dict)
+            and comparison.get("raw_source") == "original_tsv_collision_energy_text_parsed_float64"
+            and comparison.get("prepared_source") == "prepared_split_pickle_spectrum_metadata_collision_energy_float64"
+            and comparison.get("comparison_policy") == "allow_float64_difference_only_when_float32_equal"
+            and all(type(comparison.get(key)) is int and comparison[key] >= 0 for key in (
+                "value_difference_count", "float32_equivalent_count", "float32_difference_count"))
+            and comparison["value_difference_count"] == (
+                comparison["float32_equivalent_count"] + comparison["float32_difference_count"]),
+            "Spectrum condition prepared/raw CE comparison receipt is invalid")
     for row in payload["rows"]:
         require(type(row.get("adduct_id")) is int and row["adduct_id"] in (0, 1, 2),
                 "Spectrum condition cache contains an invalid adduct ID")
