@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；原21模型补测队列继续延后，整体补测尚未全部完成**。
+状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；其余20模型的GPU1独立续接已准备、尚未派发，整体补测尚未全部完成**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -310,7 +310,35 @@ r2恢复准备位于同一外部评价根：`metadata/batch_recovery_plan_202609
 `/data1/zyl/repos/SpecEmbedding-grouped-predict-20260913/`的`3e4e515`，runner仍为
 `0504e727`；新计划仅允许物理GPU1，原21模型/42预测/20比较清单不变。两类真实输入
 各17,556条query绑定检查与r4/Mass完整CPU formal preflight已通过；不等于推理完成。
-controller和新batch尚未启动，恢复时重新核验资源、源码和原进程终态。
+该r2 controller和batch未启动，保留其准备工件；后续使用下述新请求，不重发r2。
+
+### 剩余20模型的独立续接
+
+当前续接已完成实现复核、主机28项CPU回归及外部固定副本的计划与来源校验，**尚未派发**。
+真实隔离tmux测试覆盖fake child的成功及失败退出；这些检查不代表模型预测完成。
+固定预测源码沿用A12/A24已成功使用的`3cdb692`，原21模型冻结清单、候选输入和评价器不变；
+复用已完成的A12 Mass/Formula报告，只对其余20模型执行40次预测。
+每项仍先运行完整17,556条query的formal preflight，再经GPU准入推理和独立CPU重放。
+13项parent比较在新批次内部完成，另7项CPU比较复用外部A12，合计仍为20项原parent比较。
+不改变已冻结的模型选择，也不依据补测分组成绩安排后续模型。
+
+仅等待物理GPU1，按UUID显露该卡并使用逻辑`cuda:0`；物理GPU0留给A23。
+仍为10,000MiB、利用率仅记录、30秒轮询、连续120秒及派发前复查；另检查同卡本项目进程。
+外层和各CPU阶段隐藏CUDA，使用固定存储入口；控制器原子单次锁、request SHA及失败退出回执
+独立保存，失败不自动重试、不覆盖旧目录。模型源码、配置、可写缓存和日志与A23隔离。
+
+集中入口（相对外部项目根`/data1/zyl/SpecEmbedding/`）：
+
+- `audits/grouped_continuation_20260914/v9/`：实际固定桥接脚本、`plan.json`、`request.json`、
+  `preflight.json`、`root_acceptance.json`及主机`root_review_junit.xml`；上级v8归档保留。
+- `evaluations/grouped_v15_20260912/batch_continuation_20260914/`：预登记的新`status.json`、
+  `logs/`、`models/<model>/{mass,formula}/{preflight,prediction,audit}/`及各模型`summary/`。
+- 同一新batch的`comparisons/`、`external_comparisons/`：13项内部和7项外部配对工件去向。
+- `rt/gc14c/`、`rt/gc14/`、`rt/gc14e0`–`rt/gc14e6/`：独立控制器、子阶段及外部CPU比较runtime；
+  控制器保存`dispatch_status.json`、`dispatch_receipt.json`和stdout/stderr。各阶段短IPC路径单独绑定。
+- 专用tmux socket为`rt/gc14c.sock`，session为`gc14-continuation-20260914`；所有tmux操作须显式指定该socket。
+
+上述结果路径仍为预登记去向；各阶段成功后才验收逐query结果和最终报告。
 
 ## A12/A24独立补测
 
