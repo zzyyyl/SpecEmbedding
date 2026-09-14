@@ -76,7 +76,8 @@ simulation=True训练/验证交集上实验，随后再继续其他任务。A24�
 CE编码接入全局谱图表示，缺失CE显式使用unknown，不改成simulation子集训练。
 本项以固定`5bdb5a6`完成条件缓存、全量训练、fresh A12验证与完成审计，正式随机
 初始化指纹及独立读回通过；选中epoch28的Top-1/5与MRR提高，但Top-10/20退步超阈值，
-未晋升，A12仍为基线。决定与checkpoint已在test前冻结，待同evaluator分组测试。
+未晋升，A12仍为基线。决定与checkpoint已在test前冻结，同evaluator完整分组测试队列
+已启动CPU预检，后续由现有显存准入逐阶段自动等待GPU1；精确工件集中于A26卡，尚无测试结论。
 G5条件匹配诊断及独立复核
 已完成，证据与局限见集中研究记录；其他延后项不自动恢复，不使用test选设置。
 2026-09-15[G6固定权重诊断](../analysis/research_generalization_20260913.md#g6固定权重的谱图表示与投影头诊断)

@@ -2,7 +2,7 @@
 
 ## 状态与范围
 
-状态：**训练、完成审计与最终决定已完成；部分指标改善，未晋升。完整分组测试待执行**。
+状态：**训练、完成审计与最终决定已完成；部分指标改善，未晋升。完整分组测试队列已启动**。
 2026-09-14用户在讨论条件输入方法后明确授权安排本项。它是A23/A24批次之外新增的
 一次受控尝试，不扩大其他延后候选队列。A25继续延后；当前完整协议incumbent为A12。
 实现`baa35ce`及CE精度绑定修复`5bdb5a6`已通过相关回归；完整条件缓存、正式输入预检
@@ -162,7 +162,7 @@ A12与A26将使用同一新版evaluator重新推理并作配对分组比较，�
   两种候选各保留17,556条query，图缓存分别完整审计782,687/549,672个分子。
 - 测试输入与图缓存：`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a26_new_evaluator/`，
   读取`inputs/{mass,formula}/receipt.json`及`graph_cache/{mass,formula}/audit.json`。
-  原预备命令与依赖集中在上述审计根`completion_plan/`；最终选优与决定已冻结，测试队列尚未派发。
+  原预备命令与依赖集中在上述审计根`completion_plan/`，实际测试队列见下文独立工件。
 - 实际运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a26_20260914_topk256/`，
   `inputs_and_commands.json`固定全量输入与阶段命令；`status.json`、`runner.log`为实时入口。
   独立socket为`/data1/zyl/SpecEmbedding/rt/a26.sock`，运行缓存为`/data1/zyl/SpecEmbedding/rt/a26/`。
@@ -176,4 +176,15 @@ A12与A26将使用同一新版evaluator重新推理并作配对分组比较，�
 审计工具会话未保留退出码；完整审计工件及原进程终态已独立核验，不补写退出0或重复运行。
 测试冻结文件为`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/metadata/a26_selection_freeze.json`，
 绑定选中checkpoint SHA `b665708db266b9bd45b0bb2e4661899b1b5cf7d99e7a666633a997ec8ec02405`。
-分组测试尚未执行，保留完整测试分母，不预填结果。
+分组测试队列已实际启动，先完成四项CPU模型预检，再自动按原显存门槛依次派发物理GPU1
+上的四次预测，每阶段重新准入；独立CPU排名重放通过后汇总两个模型的全部条件组并配对
+比较。入口复用已验证的GPU准入控制函数，15项真实参数/storage解析及6项独立合成检查
+通过；这些检查不是测试结果。预测仍保留完整17,556条，不预填子集成绩。
+
+实际队列工件为`/data1/zyl/SpecEmbedding/audits/grouped_a12_a26_20260915/`：`dispatch/`
+保存固定编排、精确请求、SHA与验证，`controller/controller_status.json`及`stages/`、`logs/`
+记录实际阶段与退出状态；永久锁保留。输出为`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a26_20260915/`，
+`{a12,a26}/{mass,formula}/{preflight,prediction,audit}`保留逐query分数、记录与审计，
+`{a12,a26}/report/`和`a12_vs_a26_compare/`为最终汇总目标。
+固定源码继续为`5bdb5a6`，独立socket为`/data1/zyl/SpecEmbedding/rt/a26group.sock`，
+15个阶段各用独立短runtime `rt/a26ge01`至`rt/a26ge15`。未使用已有旧evaluator预测或覆盖旧目录。
