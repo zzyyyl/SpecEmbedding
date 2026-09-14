@@ -2,12 +2,12 @@
 
 ## 状态与结果
 
-状态：**正式训练中，尚未完成最终选优及审计；暂无最终结果**。
+状态：**训练及入口验证审计结束，独立复核与末段机制诊断中；暂无最终结果**。
 用户优先要求的[A24 simulation专项](attempt_24.md)已完成且未晋升。
 本项实现经独立审核和主机CPU回归后，以`481f35d`提交并推送；真实完整输入预检已通过，
-fresh A12重编码已完成，正式训练已启动；实际训练进程绑定固定源码、独立runtime与GPU0 UUID。
+fresh A12重编码、32轮完整训练及入口验证审计已完成；独立复核、末段诊断和最终决定仍待完成。
 CPU独立重放与启动回执的两组完整state指纹及参数名指纹一致，确认seed42从头初始化。
-启动核验不替代逐轮完整训练计数、最终选优及完成审计；各GPU阶段分别执行既定准入。
+原控制器退出码为0，tmux保留的僵尸PID不代表训练仍在执行；各后续GPU阶段分别执行既定准入。
 本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
 已重新核验A12 parent与本地依据，不继承A24的子集设置。incumbent仍为A12。
 
@@ -117,7 +117,7 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 实际正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a23_20260914_topk256/`。
 固定源码：`/data1/zyl/repos/SpecEmbedding-a23-weightavg-20260914/`，detached
 `481f35d7dde9da2fdbff4bcfd1c46e2f8354f3d2`；独立runtime为外部项目根`rt/a23f0/`。
-配置、启动核验与fresh parent工件已生成；训练轨迹仍在写入，最终选优与完成审计尚未完成。
+训练轨迹已结束，原入口`optimization_audit.json`已生成；独立复核、末段诊断与最终决定尚未完成。
 
 | 内容 | 计划位置 |
 | --- | --- |
@@ -130,7 +130,7 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 | 实现验收 | 外部项目根`audits/optimization_a23_acceptance_20260914/receipt.json`，绑定代码及原始测试工件 |
 | 单次派发与退出 | 外部项目根`audits/optimization_a23_launch_20260914/`，保留`request.json`、`dispatch.lock`、`process.json`、`controller.log`及退出后生成的`exit.json` |
 | 初始化及设备复核 | 同一launch目录`initialization_replay_review.json`，绑定原初始化回执、CPU重放指纹与训练进程身份 |
-| 完成审计、机制诊断与决定 | 外部项目根`audits/optimization_a23_20260914/`，验收前不预填完成状态 |
+| 完成审计、机制诊断与决定 | run内`optimization_audit.json`已生成；独立复核位于外部项目根`audits/optimization_a23_20260914/`，末段诊断位于run内`terminal_diagnostic/`，其余验收前不预填完成状态 |
 
 已生成的只读审查草稿为外部项目根
 `audits/optimization_a23_review_20260914/read_only_review.json`，绑定原归档与所读主线文件SHA；
