@@ -416,30 +416,31 @@ A20下游选中epoch16、A12选中epoch22。预训练权重同时是A20下游的
 下游终点下降，只支持进一步区分目标错配与迁移变化，不直接判定灾难性遗忘。
 有效秩高低、谱间margin和固定权重差异均不能代替正式检索收益。
 
-实现与实际CPU严格加载核验完成，全量输入已准备并复核，恢复流程已进入GPU等待，
-尚无表示结果或新增正式训练。新输出、runtime和
+实现与实际CPU严格加载核验完成；GPU准入已实际派发，编码入口的CUDA统计初始化
+顺序错误已修复，r2恢复流程运行中，尚无完整表示诊断或新增正式训练。新输出、runtime和
 固定源码独立；GPU编码接入现有显存准入（10,000 MiB、利用率仅记录、30秒/120秒及
 最终复查），先使用物理GPU1以保持A26占用GPU0时每卡一个项目阶段。每个后续GPU
 阶段重新准入；失败保留工件并停止，不自动覆盖重试。全量`h/z`三状态约2.6 GB，
 实际GPU时间、显存和CPU成本随执行回执记录，不作提速或检索收益承诺。
 
-固定源码为`/data1/zyl/repos/SpecEmbedding-g6-transfer-20260915/`，commit `edac8fb`；
-相关测试57通过、1项可选tmux集成跳过，Ruff、compileall与diff检查通过；编排的顺序、
+当前固定源码为`/data1/zyl/repos/SpecEmbedding-g6-transfer-r2-20260915/`，commit `a01615f`；
+相关测试58通过、1项可选tmux集成跳过，Ruff、compileall与diff检查通过；编排的顺序、
 逐GPU阶段准入、失败停止和永久单次锁经独立合成验证。只读CPU加载还核验三个模型
 与实际数据/tokenizer绑定且未初始化CUDA；实现核验不代表诊断或实验完成。
 
 实际工件根为`/data1/zyl/SpecEmbedding/audits/spectrum_transfer_20260915/`：
-`dispatch_r1/request.json`保存当前精确命令、配置与输入SHA，`dispatch_r1/review.json`
-记录恢复验收，`dispatch_r1/submission.json`仅记录tmux提交；真实阶段/退出码查看
-`controller_r1/controller_status.json`、`controller_r1/stages/`与`controller_r1/logs/`，
-GPU等待日志为`controller_r1/controller.log`。原`inputs/prepare_manifest.json`记录完整
-194,119/19,423条输入与8个文件的哈希，已独立复核；当前首CPU阶段仅逐字节复制到
-`r1/inputs/`，不重新tokenize。后续`r1/encoded/`与`r1/summary/`保存三模型表示和诊断
+`dispatch_r2/request.json`保存当前精确命令、配置与输入SHA，`dispatch_r2/recovery_plan.json`
+和`preflight.json`记录恢复理由与核验，`submission.json`仅记录tmux提交；真实阶段/退出码查看
+`controller_r2/controller_status.json`、`controller_r2/stages/`与`controller_r2/logs/`，
+GPU等待日志为`controller_r2/controller.log`。原`inputs/prepare_manifest.json`记录完整
+194,119/19,423条输入与8个文件的哈希，已独立复核。准备manifest严格绑定源码路径与SHA，
+因此r2在新源码下重新准备完整输入到`r2/inputs/`，不修改旧manifest或绕过绑定。
+后续`r2/encoded/`与`r2/summary/`保存三模型表示和诊断
 统计；尚未生成的工件不是完成证据。当前独立socket为
-`/data1/zyl/SpecEmbedding/rt/g6_r1.sock`，runtime位于同级`g6_r1/`。
-首次控制器归档名`queue.py`遮蔽Python标准库，CPU准备成功后在GPU查询前失败；
-原进程已核验退出，原`dispatch/`、`controller/`、socket记录和锁保留。
-恢复使用同一控制器字节、独立目录和`g6_runner.py`命名；实际归档目录中的标准库
-解析与真实线程池准入路径已验证。原因与边界见`recovery_plan.json`，不记为模型失败。
+`/data1/zyl/SpecEmbedding/rt/g6_r2.sock`，runtime位于同级`g6_r2/`。
+两次基础设施失败均保留：初次`queue.py`命名遮蔽标准库；r1自动准入后，在模型移至CUDA前
+重置allocator统计失败，未生成编码结果。对应原进程均已核验退出，旧源码、目录、日志和锁
+不删除。r2继续使用同一控制器字节及`g6_runner.py`命名，仅以新源码修正CUDA初始化顺序；
+原因与验证集中于原`recovery_plan.json`和当前`dispatch_r2/recovery_plan.json`，不记为模型失败。
 流程直接复用`gpu_pool.wait_for_any_gpu`，不叠加外部tmux派发监测器；后续任务需先确认
 本流程GPU阶段/进程终态，不能因显存仍有余量就与其占用同一卡。
