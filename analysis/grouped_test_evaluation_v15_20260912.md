@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；其余20模型的GPU1独立续接已准备、尚未派发，整体补测尚未全部完成**。
+状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；其余20模型的GPU1续接在等待阶段停止修复，尚无新预测，整体补测尚未全部完成**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -314,7 +314,11 @@ r2恢复准备位于同一外部评价根：`metadata/batch_recovery_plan_202609
 
 ### 剩余20模型的独立续接
 
-当前续接已完成实现复核、主机28项CPU回归及外部固定副本的计划与来源校验，**尚未派发**。
+v9续接通过实现复核、主机28项CPU回归及外部固定副本的计划与来源校验后，进入GPU1等待。
+实际固定runner回执把进程starttime保存为十进制字符串，桥接完成检查却要求整数；
+为修复这一审计接口，已在首项完整CPU预检后、任何预测前停止等待队列，恢复版准备中。
+原控制器及adapter均已核验退出，预测阶段数为0，锁、日志与工件保留；
+停止证据见同一`v9/stop_waiting_receipt.json`，不把基础设施停止记作模型退步。
 真实隔离tmux测试覆盖fake child的成功及失败退出；这些检查不代表模型预测完成。
 固定预测源码沿用A12/A24已成功使用的`3cdb692`，原21模型冻结清单、候选输入和评价器不变；
 复用已完成的A12 Mass/Formula报告，只对其余20模型执行40次预测。
@@ -331,14 +335,14 @@ r2恢复准备位于同一外部评价根：`metadata/batch_recovery_plan_202609
 
 - `audits/grouped_continuation_20260914/v9/`：实际固定桥接脚本、`plan.json`、`request.json`、
   `preflight.json`、`root_acceptance.json`及主机`root_review_junit.xml`；上级v8归档保留。
-- `evaluations/grouped_v15_20260912/batch_continuation_20260914/`：预登记的新`status.json`、
-  `logs/`、`models/<model>/{mass,formula}/{preflight,prediction,audit}/`及各模型`summary/`。
+- `evaluations/grouped_v15_20260912/batch_continuation_20260914/`：已停止v9的`status.json`、
+  `logs/`与首项CPU `preflight/`；尚无`prediction/`、独立审计或模型`summary/`。
 - 同一新batch的`comparisons/`、`external_comparisons/`：13项内部和7项外部配对工件去向。
 - `rt/gc14c/`、`rt/gc14/`、`rt/gc14e0`–`rt/gc14e6/`：独立控制器、子阶段及外部CPU比较runtime；
   控制器保存`dispatch_status.json`、`dispatch_receipt.json`和stdout/stderr。各阶段短IPC路径单独绑定。
 - 专用tmux socket为`rt/gc14c.sock`，session为`gc14-continuation-20260914`；所有tmux操作须显式指定该socket。
 
-上述结果路径仍为预登记去向；各阶段成功后才验收逐query结果和最终报告。
+上述未生成的结果路径仍为原预登记去向；恢复须使用新请求与新输出，不能复用已消费的v9目录或锁。
 
 ## A12/A24独立补测
 
