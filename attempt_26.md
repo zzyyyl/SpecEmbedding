@@ -5,7 +5,9 @@
 状态：**准备中，未训练；暂无最终结果**。
 2026-09-14用户在讨论条件输入方法后明确授权安排本项。它是A23/A24批次之外新增的
 一次受控尝试，不扩大其他延后候选队列。A25继续延后；当前完整协议incumbent为A12。
-先完成输入语义核验、实现及必要测试，再绑定独立正式源码与运行根并按GPU准入派发。
+实现已提交`baa35ce`并通过相关合成回归；当前进行完整条件缓存预检，尚未派发训练。
+首轮准备因原始与预处理CE数值不完全相等而拒绝，保留失败工件并定位绑定差异；
+输入通过后再绑定正式运行根并按GPU准入派发。实现通过不代表模型检索已改善。
 
 ## 假设、依据与反证
 
@@ -103,11 +105,19 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
 显式CUDA，GPU0/1在资源允许时择一卡，空闲10,000MiB、利用率仅记录、30秒轮询、
 连续120秒和最终复查，每卡最多一个本项目GPU阶段；复用既有等待约束，不重复派发。
 两组128维条件编码只增加全局投影计算，不增加候选图数或峰序列长度；按固定shape
-计算增加131,584参数（投影131,072、adduct384、CE unknown128），总参数预计9,178,569，
-须由实际构造复核。实际显存和吞吐仍需实现测量，不承诺零成本或加速。总预算为一次原日程完整训练，
+计算增加131,584参数（投影131,072、adduct384、CE unknown128），实际CPU构造为9,178,569。
+原模型116项state tensor及全局CPU随机流一致，新增投影列为零；正式运行初始化回执
+仍须在启动后与该构造指纹比对。实际显存和吞吐仍需测量，不承诺零成本或加速。总预算为一次原日程完整训练，
 未晋升后不自动追加正式训练。
 
-正式运行根与源码commit尚未创建/绑定。启动前在此集中列出实际运行根、
-`alignment_selection.json`、`baseline_validation/metrics.json`、`align_train.log`、
-`resources/`、输入/初始化回执、完整审计、决定文件及固定分组测试路径。
-当前只有预登记和实现设计，不能写成训练已派发或审计完成。
+当前集中工件入口：
+
+- 实现及原CPU准备固定源码：`/data1/zyl/repos/SpecEmbedding-a26-conditions-20260914/`（`baa35ce`）。
+- 独立配置、实现验收与构造复核：`/data1/zyl/SpecEmbedding/audits/optimization_a26_conditions_20260914/`，
+  读取`params.yaml`、`implementation_acceptance.json`、`constructor_review.json`；相关175项
+  中唯一沙箱IPC失败项在主机重跑通过，原失败与重跑记录均保留于`checks/`。
+- 原CPU准备失败：同审计根的`cache_preparation/exit.json`与日志；
+  `/data1/zyl/SpecEmbedding/condition_cache/massspecgym_v15_a26_20260914/`保留，不作成功缓存复用。
+
+正式运行根尚未创建；`alignment_selection.json`、`baseline_validation/metrics.json`、
+`align_train.log`、`resources/`、完整审计、决定及固定分组测试均未生成，不表述为已完成。
