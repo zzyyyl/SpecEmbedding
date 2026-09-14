@@ -1,6 +1,6 @@
 # MassSpecGym v1.5：测量条件分组测试预登记
 
-状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；其余20模型的GPU1续接修复已验收、待单次派发，尚无新预测，整体补测尚未全部完成**。
+状态：**A12/A24完整Mass/Formula测试、分组审计及配对已完成；其余20模型的GPU1续接已单次派发、尚无最终汇总，整体补测尚未全部完成**。
 用户已授权对保留了来源可核验模型的前序尝试补测，并为后续实验保留权重和同步分组报告。
 本文件集中维护口径、模型清单、实现/审计和最终表格；不改变划分、训练配置或验证选优。
 
@@ -314,7 +314,8 @@ r2恢复准备位于同一外部评价根：`metadata/batch_recovery_plan_202609
 
 ### 剩余20模型的独立续接
 
-v10修复已通过主机38项CPU回归与外部固定副本的计划、来源校验，待单次派发。
+v10修复通过主机38项CPU回归与外部固定副本的计划、来源校验后已单次派发；
+控制器、adapter及首项CPU预检真实启动已核验，GPU推理仍须逐阶段准入。
 修复仅在桥接审计边界接受fixed runner原有的严格十进制字符串starttime，
 保留原始回执表示；真实CPU子进程契约及隔离tmux成功、失败退出均已测试。
 此前v9在首项完整CPU预检后、任何预测前停止，原控制器及adapter已核验退出，
@@ -334,7 +335,8 @@ v10修复已通过主机38项CPU回归与外部固定副本的计划、来源校
 集中入口（相对外部项目根`/data1/zyl/SpecEmbedding/`）：
 
 - `audits/grouped_continuation_20260914/v10/`：实际固定桥接脚本、`plan.json`、`request.json`、
-  `preflight.json`、`root_acceptance.json`及主机`root_review_v10_junit.xml`；v8/v9归档保留。
+  `preflight.json`、`root_acceptance.json`及主机`root_review_v10_junit.xml`；
+  `host_dispatch_request.json`、`host_tmux_receipt.json`、`initial_identity.json`记录派发与原进程身份；v8/v9归档保留。
 - `evaluations/grouped_v15_20260912/batch_continuation_20260914_r1/`：新批次的`status.json`、
   `logs/`与各模型`preflight/`、`prediction/`、独立审计和`summary/`的预登记去向。
 - 同一新batch的`comparisons/`、`external_comparisons/`：13项内部和7项外部配对工件去向。
@@ -342,8 +344,9 @@ v10修复已通过主机38项CPU回归与外部固定副本的计划、来源校
   控制器保存`dispatch_status.json`、`dispatch_receipt.json`和stdout/stderr。各阶段短IPC路径单独绑定。
 - 专用tmux socket为`rt/gc14rc.sock`，session为`gc14-r1-20260914`；所有tmux操作须显式指定该socket。
 
-上述结果路径尚未生成；旧`batch_continuation_20260914/`与`rt/gc14c/`保留停止现场，
-不能复用已消费的v9目录或锁。check-only生成40条正式预检命令，未执行这40项预检或预测。
+上述路径包含新批次实际状态与后续结果去向；是否完成以正式回执及独立审计为准。
+旧`batch_continuation_20260914/`与`rt/gc14c/`保留停止现场，不能复用已消费的v9目录或锁。
+check-only生成40条正式预检命令，不能代替派发后逐项执行的完整预检或预测。
 
 ## A12/A24独立补测
 
