@@ -9,7 +9,13 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from SpecEmbedding.data.datasets_adduct import AdductAlignmentBatch, forward_alignment_batch, validate_bound_adducts
+from SpecEmbedding.data.datasets_adduct import (
+    AdductAlignmentBatch,
+    SpectrumConditionAlignmentBatch,
+    forward_alignment_batch,
+    validate_bound_adducts,
+    validate_bound_spectrum_conditions,
+)
 from SpecEmbedding.loss_align import ContrastiveAlignmentLoss
 from SpecEmbedding.models_align import SpecMolAlignModel
 from SpecEmbedding.utils.training_resources import EpochResources
@@ -101,16 +107,25 @@ class TrainerAlign:
         total_loss = 0
         seen = 0
         metadata = getattr(self.val_loader.dataset, 'spectrum_metadata', None)
+        condition_metadata = getattr(self.val_loader.dataset, 'spectrum_condition_metadata', None)
         adduct_queries = []
+        condition_queries = []
         pbar = tqdm(self.val_loader, desc=f"[{stage_name}] Epoch {epoch} Validation", ascii=True)
         
         for batch in pbar:
-            if metadata is not None:
+            if condition_metadata is not None:
+                if not isinstance(batch, SpectrumConditionAlignmentBatch):
+                    raise ValueError('Validation lost its bound spectrum condition input')
+                validate_bound_spectrum_conditions(condition_metadata, batch.raw_query_indices,
+                                                  batch.adduct_ids, batch.collision_energy,
+                                                  batch.collision_energy_known)
+                condition_queries.extend(batch.raw_query_indices.tolist())
+            elif metadata is not None:
                 if not isinstance(batch, AdductAlignmentBatch):
                     raise ValueError('Validation lost its bound adduct input')
                 validate_bound_adducts(metadata, batch.raw_query_indices, batch.adduct_ids)
                 adduct_queries.extend(batch.raw_query_indices.tolist())
-            elif isinstance(batch, AdductAlignmentBatch):
+            elif isinstance(batch, (AdductAlignmentBatch, SpectrumConditionAlignmentBatch)):
                 raise ValueError('Unbound validation adduct input')
             (f_spec, f_mol, scale), labels, count = forward_alignment_batch(self.model, batch, self.device)
             loss = self.criterion(f_spec, f_mol, scale, labels)
@@ -123,6 +138,8 @@ class TrainerAlign:
             
         if metadata is not None and sorted(adduct_queries) != metadata.raw_query_indices.tolist():
             raise RuntimeError('Adduct validation did not visit each eligible query exactly once')
+        if condition_metadata is not None and sorted(condition_queries) != condition_metadata.raw_query_indices.tolist():
+            raise RuntimeError('Spectrum condition validation did not visit each eligible query exactly once')
         if self.expected_epoch_counts is not None:
             if seen != self.expected_epoch_counts["val"]:
                 raise RuntimeError(f"Incomplete alignment validation: evaluated {seen} spectra")

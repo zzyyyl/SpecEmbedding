@@ -21,6 +21,7 @@ def evaluator_provenance():
         root / 'grouped_retrieval.py', root / 'adduct_metadata.py', root / 'fingerprint_cache.py',
         root / 'fingerprint_validation.py', root / 'graph_fingerprint_validation.py',
         root / 'grouped_retrieval_query_binding.py',
+        root / 'spectrum_condition_metadata.py', root.parent / 'models_spectrum_conditioning.py',
         root / 'molecule_graph_cache.py', root.parent / 'data' / 'graph_utils.py',
         root.parent / 'data' / 'datasets_eval.py', root.parent / 'data' / 'tokenizer.py',
         root.parent / 'data' / 'const.py', root.parent / 'type.py',
@@ -96,8 +97,30 @@ def records_from_scores(scores, predicted, query_encoded, failures, index, manif
     return records
 
 
-def prediction_conditions(manifest, *, adduct_settings=None):
+def prediction_conditions(manifest, *, adduct_settings=None, spectrum_conditioning=None):
     """Return explicit model-condition provenance for every fixed test query."""
+    if adduct_settings is not None and spectrum_conditioning is not None:
+        raise ValueError('Global spectrum conditioning cannot combine with peak-level adduct settings')
+    if spectrum_conditioning is not None:
+        from SpecEmbedding.utils.grouped_retrieval import original_collision_energy
+
+        if spectrum_conditioning.get('adducts') != ['[M+H]+', '[M+Na]+']:
+            raise ValueError('Global spectrum condition vocabulary does not match the fixed manifest protocol')
+        result = []
+        for query in manifest['queries']:
+            ce = original_collision_energy(query['collision_energy_raw_text'])
+            ce_input = (float(torch.tensor(ce, dtype=torch.float32).item())
+                        if ce is not None else None)
+            result.append(unused_conditions() | {
+                'adduct_actual': query['adduct'],
+                'adduct_source': 'observed_manifest',
+                # Keep the manifest's raw text/float64 value in the query record;
+                # this field records the exact float32 tensor value forwarded to
+                # the model.
+                'collision_energy_actual': ce_input,
+                'collision_energy_source': 'raw_reported' if ce is not None else 'missing_unknown',
+            })
+        return result
     if adduct_settings is None:
         return [unused_conditions() | {'adduct_actual': None, 'adduct_source': 'unused_by_model'}
                 for _ in manifest['queries']]
@@ -283,7 +306,8 @@ def audit_prediction_artifacts(prediction_dir, input_dir, manifest_path, output,
         if not isinstance(model_config, dict) or not isinstance(model_config.get('spec_encoder'), dict):
             raise ValueError('Formal prediction snapshot lacks its model condition configuration')
         expected_conditions = prediction_conditions(
-            manifest, adduct_settings=model_config['spec_encoder'].get('adduct_conditioning'))
+            manifest, adduct_settings=model_config['spec_encoder'].get('adduct_conditioning'),
+            spectrum_conditioning=model_config.get('spectrum_conditioning'))
         condition_keys = ('collision_energy_actual', 'collision_energy_source', 'instrument_actual',
                           'instrument_source', 'adduct_actual', 'adduct_source')
         for record, expected in zip(saved, expected_conditions, strict=True):

@@ -49,6 +49,7 @@ from SpecEmbedding.utils.gpu_pool import (
     wait_for_any_gpu,
 )
 from SpecEmbedding.utils.massspecgym_v15 import import_prepared_dataset, prepared_source, verify_dataset, write_json
+from SpecEmbedding.utils.optimization_audit import audit_condition_initialization
 from SpecEmbedding.utils.retrieval_validation import (
     import_validation_index,
     load_validation_graph_cache,
@@ -64,6 +65,12 @@ from SpecEmbedding.utils.score_pool_alignment_inputs import (
 )
 from SpecEmbedding.utils.spectrum_auxiliary_audit import audit_model_spectrum_targets, audit_spectrum_auxiliary_training
 from SpecEmbedding.utils.spectrum_auxiliary_inputs import auxiliary_training_weight, verify_spectrum_target_files
+from SpecEmbedding.utils.spectrum_condition_metadata import (
+    audit_model_spectrum_conditions,
+    condition_metadata_files,
+    condition_model_settings,
+    load_spectrum_condition_cache,
+)
 from SpecEmbedding.utils.spectrum_pretraining import (
     prepared_pretraining_plan,
     pretraining_plan,
@@ -74,6 +81,17 @@ from SpecEmbedding.utils.spectrum_targets import load_spectrum_target_cache
 from SpecEmbedding.utils.storage import storage_receipt
 
 ROOT = Path(__file__).resolve().parent
+
+
+def _load_condition_receipts(data_path, root, counts, exclusions, tokenizer_config, settings, index=None):
+    metadata = {
+        split: load_spectrum_condition_cache(
+            data_path, root, split, counts, exclusions, tokenizer_config, settings,
+            index=index if split == 'val' else None)
+        for split in ('train', 'val')
+    }
+    receipts = {split: item.provenance for split, item in metadata.items()}
+    return metadata, receipts
 
 
 def now():
@@ -134,6 +152,10 @@ def commands(args, *, baseline_model_type='gine'):
             result[2]['command'] += ['--spectrum-metadata-cache', str(args.baseline_spectrum_metadata_cache)]
         if getattr(args, 'spectrum_metadata_cache', None) is not None:
             result[3]['command'] += ['--spectrum-metadata-cache', str(args.spectrum_metadata_cache)]
+        if getattr(args, 'baseline_spectrum_condition_cache', None) is not None:
+            result[2]['command'] += ['--spectrum-condition-cache', str(args.baseline_spectrum_condition_cache)]
+        if getattr(args, 'spectrum_condition_cache', None) is not None:
+            result[3]['command'] += ['--spectrum-condition-cache', str(args.spectrum_condition_cache)]
         if getattr(args, 'spectrum_target_cache', None) is not None:
             result[3]['command'] += ['--spectrum-target-cache', str(args.spectrum_target_cache)]
         if uses_fingerprints:
@@ -220,6 +242,18 @@ def preflight(args):
         raise ValueError('Adduct conditioning requires complete prepared inputs and formal candidate optimization')
     if getattr(args, 'baseline_spectrum_metadata_cache', None) is not None and not independent_baseline:
         raise ValueError('Baseline adduct metadata requires independent checkpoint construction')
+    condition_settings = condition_model_settings(config.model.to_dict())
+    condition_path = getattr(args, 'spectrum_condition_cache', None)
+    if (condition_settings is not None) != (condition_path is not None):
+        raise ValueError('Global spectrum condition configuration and cache must be supplied together')
+    if condition_settings is not None and (
+            getattr(args, 'molecule_input', 'gine') != 'gine' or not getattr(args, 'optimize_alignment', False)
+            or getattr(args, 'prepared_data', None) is None
+            or getattr(args, 'alignment_training_candidates', None) is None
+            or adduct_settings is not None or score_pool_requested):
+        raise ValueError('Global spectrum conditioning requires fresh GINE candidate optimization inputs')
+    if getattr(args, 'baseline_spectrum_condition_cache', None) is not None and not independent_baseline:
+        raise ValueError('Baseline global condition metadata requires independent checkpoint construction')
     if independent_baseline and (not getattr(args, 'optimize_alignment', False)
                                   or getattr(args, 'prepared_validation_index', None) is None):
         raise ValueError('Independent baseline construction requires optimization and a prepared full validation index')
@@ -315,6 +349,7 @@ def preflight(args):
         inputs["prepared_validation_receipt"] = {"path": str(validation_path.with_suffix('.json')),
                                                  "sha256": prepared["receipt_sha256"]}
     graph_path = getattr(args, "validation_graph_cache", None)
+    binding_index = None
     if independent_baseline:
         baseline_index = load_validation_index(validation_path, args.prepared_data,
                                                config.fulltrain.expected_counts.to_dict(),
@@ -355,6 +390,26 @@ def preflight(args):
                 raise ValueError('Baseline adduct inputs differ from its own selected model')
             extra['baseline_spectrum_metadata'] = receipts
             inputs.update(spectrum_metadata_files(receipts, 'baseline_spectrum_metadata'))
+        baseline_condition_settings = condition_model_settings(model_receipt['model_config'])
+        baseline_condition_path = getattr(args, 'baseline_spectrum_condition_cache', None)
+        if (baseline_condition_settings is not None) != (baseline_condition_path is not None):
+            raise ValueError('Baseline global spectrum condition model requires its own explicit cache')
+        if baseline_condition_path is not None:
+            _, receipts = _load_condition_receipts(
+                args.prepared_data, baseline_condition_path, config.fulltrain.expected_counts.to_dict(),
+                config.fulltrain.exclude_val_query_indices, config.data.tokenizer.to_dict(),
+                baseline_condition_settings, baseline_index)
+            if receipts != parent_selection.get('spectrum_condition_metadata'):
+                raise ValueError('Baseline global spectrum condition inputs differ from its own selected model')
+            extra['baseline_spectrum_condition_metadata'] = receipts
+            inputs.update(condition_metadata_files(receipts, 'baseline_spectrum_condition_metadata'))
+        binding_index = baseline_index
+    if (metadata_path is not None or condition_path is not None) and binding_index is None:
+        if validation_path is None:
+            raise ValueError('Conditioned alignment inputs require a prepared full validation index')
+        binding_index = load_validation_index(
+            validation_path, args.prepared_data, config.fulltrain.expected_counts.to_dict(),
+            config.fulltrain.exclude_val_query_indices, config.data.tokenizer.to_dict())
     if graph_path is not None:
         if validation_path is None:
             raise ValueError("Validation graph cache requires a verified prepared validation index")
@@ -426,9 +481,16 @@ def preflight(args):
     if metadata_path is not None:
         _, receipts = load_spectrum_metadata(args.prepared_data, metadata_path,
             counts=config.fulltrain.expected_counts.to_dict(), exclusions=config.fulltrain.exclude_val_query_indices,
-            tokenizer_config=config.data.tokenizer.to_dict(), settings=adduct_settings, index=baseline_index)
+            tokenizer_config=config.data.tokenizer.to_dict(), settings=adduct_settings, index=binding_index)
         extra['spectrum_metadata'] = receipts
         inputs.update(spectrum_metadata_files(receipts))
+    if condition_path is not None:
+        _, receipts = _load_condition_receipts(
+            args.prepared_data, condition_path, config.fulltrain.expected_counts.to_dict(),
+            config.fulltrain.exclude_val_query_indices, config.data.tokenizer.to_dict(), condition_settings,
+            binding_index)
+        extra['spectrum_condition_metadata'] = receipts
+        inputs.update(condition_metadata_files(receipts))
     if target_path is not None:
         targets = load_spectrum_target_cache(args.prepared_data, target_path, config.fulltrain.expected_counts.to_dict(),
             config.fulltrain.exclude_val_query_indices, config.data.tokenizer.to_dict(), auxiliary_settings['target'])
@@ -524,12 +586,28 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
         raise ValueError("Score-pool training completion evidence is missing")
     metadata = metadata_receipts = None
     metadata_hashes = {}
-    if adduct_model_settings(selection['model_config']) is not None or selection.get('spectrum_metadata') is not None:
-        manifest = json.loads((args.output_root / 'inputs_and_commands.json').read_text())
+    condition_metadata = condition_receipts = None
+    condition_hashes = {}
+    condition_initialization = condition_initialization_hashes = None
+    if (adduct_model_settings(selection['model_config']) is not None
+            or selection.get('spectrum_metadata') is not None
+            or condition_model_settings(selection['model_config']) is not None
+            or selection.get('spectrum_condition_metadata') is not None):
+        if manifest is None:
+            manifest = json.loads((args.output_root / 'inputs_and_commands.json').read_text())
         validation_index = load_validation_index(args.output_root / 'validation/mass_val_topk256.pt', data,
             config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices,
             config.data.tokenizer.to_dict())
-        metadata, metadata_receipts, metadata_hashes = audit_model_spectrum_metadata(manifest, selection, data, validation_index)
+        if (adduct_model_settings(selection['model_config']) is not None
+                or selection.get('spectrum_metadata') is not None):
+            metadata, metadata_receipts, metadata_hashes = audit_model_spectrum_metadata(
+                manifest, selection, data, validation_index)
+        if (condition_model_settings(selection['model_config']) is not None
+                or selection.get('spectrum_condition_metadata') is not None):
+            condition_metadata, condition_receipts, condition_hashes = audit_model_spectrum_conditions(
+                manifest, selection, data, validation_index)
+        condition_initialization, condition_initialization_hashes = audit_condition_initialization(
+            args.output_root, selection)
     candidate_report, candidate_hashes = audit_candidate_training(
         directory, stage, candidate_input, alignment_settings.get("candidate_supervision"), selection["seed"],
         alignment_settings["batch_size"], data, config.fulltrain.expected_counts.to_dict(),
@@ -537,6 +615,7 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
         fingerprint_cache=selection.get('training_fingerprint_cache'),
         graph_fingerprint=selection['model_config'].get('type', 'gine') == 'gine_fingerprint',
         **({} if metadata is None else {'spectrum_metadata': metadata['train']}),
+        **({} if condition_metadata is None else {'spectrum_condition_metadata': condition_metadata['train']}),
         **({
             "score_pool_settings": score_pool_settings,
             "score_pool_input_path": score_pool_input,
@@ -552,6 +631,9 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
         score_pool_report = candidate_report
         candidate_report = score_pool_report["candidate_training"]
     candidate_hashes.update(metadata_hashes)
+    candidate_hashes.update(condition_hashes)
+    if condition_initialization_hashes is not None:
+        candidate_hashes.update(condition_initialization_hashes)
     target_cache = auxiliary_weight = None
     if (auxiliary_model_settings(selection['model_config']) is not None or selection.get('spectrum_targets') is not None
             or hasattr(config.model, 'spectrum_auxiliary')):
@@ -568,6 +650,9 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
             "candidate_training": candidate_report, "candidate_artifact_sha256": candidate_hashes,
             **({"score_pool_training": score_pool_report} if score_pool_report is not None else {}),
             **({} if metadata_receipts is None else {'spectrum_metadata': metadata_receipts}),
+            **({} if condition_receipts is None else {'spectrum_condition_metadata': condition_receipts}),
+            **({} if condition_initialization is None else {
+                'spectrum_condition_initialization': condition_initialization}),
             **({} if initialization is None else {'spectrum_initialization': initialization}),
             **({} if auxiliary_report is None else {'spectrum_auxiliary': auxiliary_report})}
 
@@ -730,6 +815,8 @@ def execute(args, manifest):
                     raise ValueError('Baseline model construction changed after preflight')
                 if progress['audit'].get('spectrum_metadata') != manifest.get('baseline_spectrum_metadata'):
                     raise ValueError('Baseline adduct inputs changed after preflight')
+                if progress['audit'].get('spectrum_condition_metadata') != manifest.get('baseline_spectrum_condition_metadata'):
+                    raise ValueError('Baseline global spectrum condition inputs changed after preflight')
                 baseline_fingerprint = manifest.get('baseline_fingerprint_input')
                 if progress['audit'].get('validation_fingerprint_cache') != (
                     baseline_fingerprint['cache'] if baseline_fingerprint else None
@@ -772,12 +859,14 @@ def main(argv=None):
     parser.add_argument('--validation-fingerprint-cache', type=Path)
     parser.add_argument('--baseline-fingerprint-cache', type=Path)
     parser.add_argument('--spectrum-metadata-cache', type=Path)
+    parser.add_argument('--spectrum-condition-cache', type=Path)
     parser.add_argument('--spectrum-target-cache', type=Path)
     parser.add_argument('--spectrum-pretraining-input', type=Path,
                         help='Pinned train-only CPU input check; run original-spectrum pretraining and audit before alignment')
     parser.add_argument('--prepared-spectrum-pretraining', type=Path,
                         help='Explicitly reuse a completed audited bundle in a NEW run; requires its original CPU input check')
     parser.add_argument('--baseline-spectrum-metadata-cache', type=Path)
+    parser.add_argument('--baseline-spectrum-condition-cache', type=Path)
     parser.add_argument("--alignment-batching", choices=["random", "mass_blocks"],
                         help="Optimization trial: override only the training batch assembly; block size comes from params.yaml")
     parser.add_argument("--alignment-mol-augmentation", action=argparse.BooleanOptionalAction, default=None,
@@ -805,7 +894,8 @@ def main(argv=None):
     if args.baseline_fingerprint_cache and not (args.checkpoint_model_config or uses_fingerprints):
         parser.error('Baseline fingerprints require independent model loading')
     for key in ('fingerprint_training_index', 'training_fingerprint_cache', 'validation_fingerprint_cache',
-                'baseline_fingerprint_cache', 'spectrum_metadata_cache', 'baseline_spectrum_metadata_cache', 'spectrum_target_cache',
+                'baseline_fingerprint_cache', 'spectrum_metadata_cache', 'spectrum_condition_cache',
+                'baseline_spectrum_metadata_cache', 'baseline_spectrum_condition_cache', 'spectrum_target_cache',
                 'spectrum_pretraining_input', 'prepared_spectrum_pretraining', 'score_pool_training_input',
                 'score_pool_graph_cache'):
         if getattr(args, key) is not None:

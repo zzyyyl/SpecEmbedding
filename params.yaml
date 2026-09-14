@@ -62,6 +62,19 @@ adduct_conditioning_encoder:
   unknown_id: 2
   unknown_policy: identity
 
+# Inactive A26 component settings.  Activation requires model.spectrum_conditioning,
+# its independent train/val condition cache, and the formal runner input binding.
+spectrum_conditioning_encoder:
+  adducts: ["[M+H]+", "[M+Na]+"]
+  adduct_dim: 128
+  adduct_unknown_id: 2
+  adduct_unknown_policy: learned
+  collision_energy_dim: 128
+  collision_energy_encoding: sinusoidal
+  collision_energy_transform: raw_reported_identity
+  collision_energy_unknown_policy: learned
+  initialization_seed: 2600042
+
 # Inactive A15 component preset; formal construction does not accept this feature yet.
 attention_output_gate_encoder:
   granularity: headwise

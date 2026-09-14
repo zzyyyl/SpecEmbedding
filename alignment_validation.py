@@ -25,6 +25,10 @@ from SpecEmbedding.utils.retrieval_validation import (
     validation_index_receipt,
 )
 from SpecEmbedding.utils.runtime import resolve_device, setup_logging
+from SpecEmbedding.utils.spectrum_condition_metadata import (
+    condition_model_settings,
+    load_spectrum_condition_cache,
+)
 
 
 def main(argv=None):
@@ -40,6 +44,8 @@ def main(argv=None):
     parser.add_argument('--fingerprint-cache', type=Path, help='The fingerprint checkpoint\'s own audited validation inputs')
     parser.add_argument('--spectrum-metadata-cache', type=Path,
                         help='The conditioned checkpoint\'s own complete observed-adduct inputs')
+    parser.add_argument('--spectrum-condition-cache', type=Path,
+                        help='The global-conditioned checkpoint\'s own complete adduct/CE inputs')
     parser.add_argument("--checkpoint-model-config", action="store_true",
                         help="Construct the baseline from its own verified selection metadata; preserve shared data/tokenizer protocol")
     parser.add_argument("--spectrum-control", choices=("permuted", "constant", "precursor_only"),
@@ -53,6 +59,8 @@ def main(argv=None):
         parser.error('Fingerprint validation requires independent checkpoint construction')
     if args.spectrum_metadata_cache and (args.prepare_only or not args.checkpoint_model_config):
         parser.error('Adduct validation requires independent checkpoint construction')
+    if args.spectrum_condition_cache and (args.prepare_only or not args.checkpoint_model_config):
+        parser.error('Global spectrum condition validation requires independent checkpoint construction')
     if args.spectrum_control is not None and args.prepare_only:
         parser.error("Spectrum controls require checkpoint evaluation, not index preparation")
     if args.prepare_only:
@@ -84,7 +92,13 @@ def main(argv=None):
         adduct_settings is not None or adduct_model_settings(config.model.to_dict()) is not None
     ):
         raise ValueError('Adduct validation requires independently bound checkpoint construction')
+    condition_settings = condition_model_settings(selection['model_config'])
+    if (condition_settings is not None) != bool(args.spectrum_condition_cache):
+        raise ValueError('Global spectrum condition model and explicit condition cache disagree')
+    if not args.checkpoint_model_config and condition_settings is not None:
+        raise ValueError('Global spectrum condition validation requires independently bound checkpoint construction')
     metadata = metadata_receipts = None
+    condition_metadata = condition_metadata_receipts = None
     if args.spectrum_metadata_cache:
         if args.spectrum_control is not None:
             raise ValueError('Adduct spectrum controls require a separately registered metadata policy')
@@ -93,6 +107,21 @@ def main(argv=None):
             tokenizer_config=config.data.tokenizer.to_dict(), settings=adduct_settings, index=index)
         if metadata_receipts != selection.get('spectrum_metadata'):
             raise ValueError('Baseline adduct inputs differ from its own selected model')
+    if args.spectrum_condition_cache:
+        condition_metadata = {
+            split: load_spectrum_condition_cache(
+                args.data_path, args.spectrum_condition_cache, split,
+                expected_counts=config.fulltrain.expected_counts.to_dict(),
+                exclusions=config.fulltrain.exclude_val_query_indices,
+                tokenizer_config=config.data.tokenizer.to_dict(), settings=condition_settings,
+                index=index if split == 'val' else None)
+            for split in ('train', 'val')
+        }
+        condition_metadata_receipts = {
+            split: item.provenance for split, item in condition_metadata.items()
+        }
+        if condition_metadata_receipts != selection.get('spectrum_condition_metadata'):
+            raise ValueError('Global spectrum condition inputs differ from its own selected model')
     if (kind in ('fingerprint', 'gine_fingerprint')) != bool(args.fingerprint_cache):
         raise ValueError('Baseline model type and molecular inputs disagree')
     if kind == 'fingerprint' and args.graph_cache:
@@ -114,6 +143,8 @@ def main(argv=None):
                'control_settings': config.retrieval_validation.spectrum_controls if args.spectrum_control is not None else None}
     if metadata is not None:
         control['spectrum_metadata'] = metadata['val']
+    if condition_metadata is not None:
+        control['spectrum_condition_metadata'] = condition_metadata['val']
     fingerprint_input = None
     if args.fingerprint_cache:
         expected_cache = selection.get('validation_fingerprint_cache')
@@ -187,6 +218,19 @@ def main(argv=None):
         if after != metadata_receipts:
             raise ValueError('Adduct validation inputs changed during encoding')
         extra['spectrum_metadata'] = metadata_receipts
+    if condition_metadata is not None:
+        observed = {
+            split: load_spectrum_condition_cache(
+                args.data_path, args.spectrum_condition_cache, split,
+                expected_counts=config.fulltrain.expected_counts.to_dict(),
+                exclusions=config.fulltrain.exclude_val_query_indices,
+                tokenizer_config=config.data.tokenizer.to_dict(), settings=condition_settings,
+                index=index if split == 'val' else None).provenance
+            for split in ('train', 'val')
+        }
+        if observed != condition_metadata_receipts:
+            raise ValueError('Global spectrum condition inputs changed during encoding')
+        extra['spectrum_condition_metadata'] = condition_metadata_receipts
     write_json(args.output / "metrics.json", {"metrics": metrics, "checkpoint_sha256": sha256_file(args.checkpoint),
                                               "index_sha256": sha256_file(args.index), "protocol": index["protocol"],
                                               "device": str(device), "split": "val", "test_evaluated": False,

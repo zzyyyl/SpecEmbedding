@@ -116,11 +116,14 @@ def read_candidate_training_input(path, data_path, settings, expected_counts, ex
 
 def audit_candidate_training(directory, stage, input_path, settings, seed, batch_size, data_path, counts, exclusions,
                              *, fingerprint_cache=None, graph_fingerprint=False, spectrum_metadata=None,
+                             spectrum_condition_metadata=None,
                              score_pool_settings=None, score_pool_input_path=None, selection=None,
                              manifest=None, status=None, runtime_config_path=None,
                              runtime_config_sha256=None, tokenizer_config=None):
     """Replay every observed query's negative sample; never run a model or use test labels."""
     if isinstance(score_pool_settings, dict) and score_pool_settings.get("enabled"):
+        if spectrum_condition_metadata is not None:
+            raise ValueError("Global spectrum conditioning is not supported by the score-pool audit path")
         if input_path is None or score_pool_input_path is None:
             raise ValueError("Opt-in score-pool audit requires both candidate and score-pool receipts")
         from SpecEmbedding.utils.score_pool_audit import audit_score_pool_training
@@ -143,6 +146,7 @@ def audit_candidate_training(directory, stage, input_path, settings, seed, batch
         validate_candidate_settings(settings)
     if settings is None or not settings["enabled"]:
         if (record is not None or input_path is not None or spectrum_metadata is not None
+                or spectrum_condition_metadata is not None
                 or (Path(directory) / "candidate_training").exists()):
             raise ValueError("Unexpected candidate supervision in an inactive/legacy run")
         return {"state": "disabled"}, {}
@@ -177,6 +181,15 @@ def audit_candidate_training(directory, stage, input_path, settings, seed, batch
                 or not np.array_equal(spectrum_metadata.raw_query_indices, np.arange(len(index)))):
             raise ValueError('Candidate audit requires the complete bound training adduct input')
         expected_provenance['spectrum_metadata'] = spectrum_metadata.provenance
+    if spectrum_condition_metadata is not None:
+        from SpecEmbedding.utils.spectrum_condition_metadata import SpectrumConditionMetadata
+        if (not isinstance(spectrum_condition_metadata, SpectrumConditionMetadata)
+                or spectrum_condition_metadata.payload['split'] != 'train'
+                or spectrum_condition_metadata.provenance['source']['dataset_manifest_sha256']
+                != index.provenance['dataset_manifest_sha256']
+                or not np.array_equal(spectrum_condition_metadata.raw_query_indices, np.arange(len(index)))):
+            raise ValueError('Candidate audit requires the complete bound training spectrum condition input')
+        expected_provenance['spectrum_condition_metadata'] = spectrum_condition_metadata.provenance
     corrected = 'partition_correction' in settings
     populations = uniform_negative_population(index) if corrected else None
     expected_loss = PARTITION_LOSS_NAME if corrected else LOSS_NAME
@@ -210,7 +223,28 @@ def audit_candidate_training(directory, stage, input_path, settings, seed, batch
                 raise ValueError('Observed candidate population differs from complete raw-query binding')
         elif 'observed_partition_population_sha256' in saved:
             raise ValueError('Unexpected population trace in an uncorrected candidate epoch')
-        if spectrum_metadata is None:
+        if spectrum_condition_metadata is not None:
+            if 'observed_spectrum_condition_order_sha256' not in saved:
+                raise ValueError('Missing spectrum condition order trace in a conditioned candidate run')
+            saved_batch_sizes = saved.get('batch_sizes')
+            if (not isinstance(saved_batch_sizes, list)
+                    or any(type(size) is not int or size <= 0 for size in saved_batch_sizes)
+                    or sum(saved_batch_sizes) != len(order)):
+                raise ValueError('Candidate condition order trace has invalid observed batch sizes')
+            digest = hashlib.sha256()
+            offset = 0
+            for observed_batch_size in saved_batch_sizes:
+                queries = order[offset:offset + observed_batch_size]
+                pairs = np.column_stack((queries, spectrum_condition_metadata.adduct_ids[queries],
+                                         spectrum_condition_metadata.collision_energy_known[queries].astype(np.int64))).astype('<i8')
+                digest.update(pairs.tobytes())
+                digest.update(spectrum_condition_metadata.collision_energy[queries].astype('<f4').tobytes())
+                offset += observed_batch_size
+            if saved['observed_spectrum_condition_order_sha256'] != digest.hexdigest():
+                raise ValueError('Observed spectrum condition order differs from the complete raw-query binding')
+            if 'observed_adduct_order_sha256' in saved:
+                raise ValueError('Unexpected peak-level adduct order in a global spectrum condition run')
+        elif spectrum_metadata is None:
             if 'observed_adduct_order_sha256' in saved:
                 raise ValueError('Unexpected adduct order in an unconditioned candidate run')
         else:

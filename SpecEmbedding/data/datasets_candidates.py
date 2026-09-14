@@ -21,6 +21,8 @@ class CandidateExample:
     sample: NegativeCandidates
     raw_query_index: int
     adduct_id: int | None = None
+    collision_energy: float | None = None
+    collision_energy_known: bool | None = None
 
 
 @dataclass
@@ -32,6 +34,8 @@ class CandidateAlignmentBatch:
     candidate_indices: torch.Tensor
     source_positions: torch.Tensor
     adduct_ids: torch.Tensor | None = None
+    collision_energy: torch.Tensor | None = None
+    collision_energy_known: torch.Tensor | None = None
 
 
 class CandidateAlignDataset(Dataset):
@@ -122,8 +126,17 @@ class CandidateAlignDataset(Dataset):
                 graphs.append(self.base.aug_mol(graph))
             else:
                 graphs.append(graph.clone())
-        adduct_id = int(self.adduct_ids_by_dataset[index]) if hasattr(self, 'spectrum_metadata') else None
-        return CandidateExample(anchor, graphs, sampled, raw_query, adduct_id)
+        if hasattr(self, 'spectrum_condition_metadata'):
+            adduct_id = int(self.adduct_ids_by_dataset[index])
+            collision_energy = float(self.collision_energy_by_dataset[index])
+            collision_energy_known = bool(self.collision_energy_known_by_dataset[index])
+        elif hasattr(self, 'spectrum_metadata'):
+            adduct_id = int(self.adduct_ids_by_dataset[index])
+            collision_energy, collision_energy_known = None, None
+        else:
+            adduct_id, collision_energy, collision_energy_known = None, None, None
+        return CandidateExample(anchor, graphs, sampled, raw_query, adduct_id,
+                                collision_energy, collision_energy_known)
 
 
 def candidate_align_collate_fn(examples):
@@ -147,6 +160,16 @@ def make_candidate_batch(examples, anchor, negative_molecules):
         adducts = torch.tensor(adducts, dtype=torch.long)
     else:
         adducts = None
+    ces = [example.collision_energy for example in examples]
+    ce_known = [example.collision_energy_known for example in examples]
+    if any(value is not None for value in ces) or any(value is not None for value in ce_known):
+        if (any(value is None for value in ces) or any(value is None for value in ce_known)
+                or any(type(value) is not bool for value in ce_known)):
+            raise ValueError('Mixed or invalid collision-energy inputs in candidate batch')
+        collision_energy = torch.tensor(ces, dtype=torch.float32)
+        collision_energy_known = torch.tensor(ce_known, dtype=torch.bool)
+    else:
+        collision_energy = collision_energy_known = None
     counts = [len(example.negative_graphs) for example in examples]
     if any(count != len(example.sample.molecule_indices) or count != len(example.sample.source_positions)
            or count != len(example.sample.identity_2d) for count, example in zip(counts, examples, strict=True)):
@@ -159,4 +182,6 @@ def make_candidate_batch(examples, anchor, negative_molecules):
         candidate_indices=torch.tensor([int(i) for example in examples for i in example.sample.molecule_indices], dtype=torch.long),
         source_positions=torch.tensor([int(i) for example in examples for i in example.sample.source_positions], dtype=torch.long),
         adduct_ids=adducts,
+        collision_energy=collision_energy,
+        collision_energy_known=collision_energy_known,
     )

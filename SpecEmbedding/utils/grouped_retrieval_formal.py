@@ -52,6 +52,8 @@ _FORMAL_SOURCE_MODULES = (
     'SpecEmbedding.models_graph_context',
     'SpecEmbedding.models_spectrum_aux',
     'SpecEmbedding.models_qk_norm',
+    'SpecEmbedding.models_spectrum_conditioning',
+    'SpecEmbedding.utils.spectrum_condition_metadata',
     'SpecEmbedding.utils.grouped_retrieval_query_binding',
 )
 
@@ -491,7 +493,9 @@ def _load_runtime(checkpoint, input_dir, manifest_path, freeze_path, *, device, 
         'checkpoint_sha256': checkpoint_sha, 'selection': selected, 'formal_receipt': formal_receipt,
         'freeze_receipt': freeze_receipt, 'index': index, 'manifest': manifest,
         'input_receipt': input_receipt, 'index_path': index_path, 'manifest_path': manifest_path,
-        'caches': caches, 'binding': binding, 'adduct_settings': formal_receipt['model_config']['spec_encoder'].get('adduct_conditioning'),
+        'caches': caches, 'binding': binding,
+        'adduct_settings': formal_receipt['model_config']['spec_encoder'].get('adduct_conditioning'),
+        'spectrum_conditioning': formal_receipt['model_config'].get('spectrum_conditioning'),
         'source': source, 'evaluator': evaluator,
         'simulation_profile': protocol.get('simulation_profile'),
         'settings': settings, 'settings_receipt': settings_receipt,
@@ -626,7 +630,8 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
         result = encode_test_scores(
             runtime['model'], device, runtime['index'], settings, molecules=molecules,
             model_kind=runtime['model_kind'], final_dim=runtime['final_dim'], manifest=runtime['manifest'],
-            adduct_settings=runtime['adduct_settings'])
+            adduct_settings=runtime['adduct_settings'],
+            spectrum_conditioning=runtime.get('spectrum_conditioning'))
         if cuda_event_ended is not None:
             cuda_event_ended.record(cuda_stream)
             torch.cuda.synchronize(device)
@@ -645,7 +650,9 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
             binding_error = RuntimeError('Formal source, evaluator, or fixed cache binding changed during model prediction')
             result['execution_error'] = {'stage': 'post_forward_binding', 'type': type(binding_error).__name__,
                                          'message': str(binding_error)}
-            conditions = prediction_conditions(runtime['manifest'], adduct_settings=runtime['adduct_settings'])
+            conditions = prediction_conditions(
+                runtime['manifest'], adduct_settings=runtime['adduct_settings'],
+                spectrum_conditioning=runtime.get('spectrum_conditioning'))
             records = records_from_scores(
                 result['scores'], result['candidate_predicted'], result['query_encoded'], result['failure_reasons'],
                 runtime['index'], runtime['manifest'], checkpoint_sha256=runtime['checkpoint_sha256'],
@@ -665,7 +672,9 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
                 selection_receipt=runtime['freeze_receipt'], model_receipt=model_receipt,
                 conditions=conditions, runtime=runtime_info,
                 state_override='quarantined_post_forward_binding_change', output_claimed=True)
-        conditions = prediction_conditions(runtime['manifest'], adduct_settings=runtime['adduct_settings'])
+        conditions = prediction_conditions(
+            runtime['manifest'], adduct_settings=runtime['adduct_settings'],
+            spectrum_conditioning=runtime.get('spectrum_conditioning'))
         records = records_from_scores(
             result['scores'], result['candidate_predicted'], result['query_encoded'], result['failure_reasons'],
             runtime['index'], runtime['manifest'], checkpoint_sha256=runtime['checkpoint_sha256'],
@@ -695,7 +704,9 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
                 if result.get('execution_error') is None:
                     result['execution_error'] = {
                         'stage': 'after_model_forward', 'type': type(exc).__name__, 'message': str(exc)}
-                conditions = prediction_conditions(runtime['manifest'], adduct_settings=runtime['adduct_settings'])
+                conditions = prediction_conditions(
+                    runtime['manifest'], adduct_settings=runtime['adduct_settings'],
+                    spectrum_conditioning=runtime.get('spectrum_conditioning'))
                 records = records_from_scores(
                     result['scores'], result['candidate_predicted'], result['query_encoded'],
                     result['failure_reasons'], runtime['index'], runtime['manifest'],

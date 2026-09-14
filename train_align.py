@@ -13,7 +13,14 @@ from rdkit import rdBase
 from torch.utils.data import DataLoader
 
 from SpecEmbedding.config import config
-from SpecEmbedding.data.datasets_adduct import AdductAlignmentDataset, adduct_align_collate_fn, bind_candidate_adducts
+from SpecEmbedding.data.datasets_adduct import (
+    AdductAlignmentDataset,
+    SpectrumConditionAlignmentDataset,
+    adduct_align_collate_fn,
+    bind_candidate_adducts,
+    bind_candidate_spectrum_conditions,
+    spectrum_condition_align_collate_fn,
+)
 from SpecEmbedding.data.datasets_align import AlignGraphDataset, align_collate_fn
 from SpecEmbedding.data.datasets_candidates import CandidateAlignDataset, candidate_align_collate_fn
 from SpecEmbedding.data.datasets_fingerprint import (
@@ -30,6 +37,7 @@ from SpecEmbedding.data.overlap import filter_classified_validation
 from SpecEmbedding.models_align import GINEEncoder, SpecMolAlignModel
 from SpecEmbedding.models_precursor_delta import build_spectrum_encoder
 from SpecEmbedding.models_spectrum_aux import attach_spectrum_auxiliary, auxiliary_model_settings
+from SpecEmbedding.models_spectrum_conditioning import condition_initialization_descriptor
 from SpecEmbedding.trainer.trainer import set_seed
 from SpecEmbedding.trainer.trainer_align import TrainerAlign
 from SpecEmbedding.trainer.trainer_candidates import CandidateTrainerAlign
@@ -68,6 +76,12 @@ from SpecEmbedding.utils.score_pool_alignment_inputs import (
     validate_score_pool_settings,
 )
 from SpecEmbedding.utils.spectrum_auxiliary_inputs import auxiliary_training_weight
+from SpecEmbedding.utils.spectrum_condition_metadata import (
+    SpectrumConditionMetadata,
+    condition_metadata_files,
+    condition_model_settings,
+    load_spectrum_condition_cache,
+)
 from SpecEmbedding.utils.spectrum_pretraining import (
     initialization_protocol,
     initialize_spectrum,
@@ -160,6 +174,7 @@ def train_align(
     fingerprint_inputs=None,
     fingerprint_smiles=None,
     spectrum_metadata=None,
+    spectrum_condition_metadata=None,
     spectrum_targets=None,
     spectrum_initialization=None,
 ):
@@ -283,6 +298,26 @@ def train_align(
     uses_fingerprints = kind in ('fingerprint', 'gine_fingerprint')
     if kind not in ('gine', 'fingerprint', 'gine_fingerprint'):
         raise ValueError('Unknown alignment model type')
+    condition_settings = condition_model_settings(config.model.to_dict())
+    if (condition_settings is not None) != (spectrum_condition_metadata is not None):
+        raise ValueError('Global spectrum conditioning requires both explicit configuration and complete metadata inputs')
+    condition_receipts = None
+    if condition_settings is not None:
+        if (kind != 'gine' or not formal_fulltrain or retrieval_validator is None or spec_encoder is not None
+                or not candidate_settings['enabled'] or set(spectrum_condition_metadata) != {'train', 'val'}
+                or any(not isinstance(item, SpectrumConditionMetadata)
+                       for item in spectrum_condition_metadata.values())):
+            raise ValueError('Global spectrum conditioning requires fresh full GINE candidate training and validation')
+        if adduct_settings is not None:
+            raise ValueError('Global spectrum conditioning cannot combine with peak-level adduct conditioning')
+        formal_model_type(config.model.to_dict())
+        condition_receipts = {split: item.provenance for split, item in spectrum_condition_metadata.items()}
+        condition_metadata_files(condition_receipts)
+        if (condition_receipts['train']['source']['settings'] != condition_settings
+                or getattr(retrieval_validator, 'spectrum_condition_metadata_fingerprint', None)
+                != condition_receipts['val']
+                or selection_metadata.get('spectrum_condition_metadata', condition_receipts) != condition_receipts):
+            raise ValueError('Global spectrum condition model, selection and validation metadata bindings disagree')
     if score_pool_enabled and kind != 'gine':
         raise ValueError('A22 score-pool training is pinned to the original GINE alignment model')
     if score_pool_enabled and getattr(config.train.align, 'spectrum_initialization', None) is not None:
@@ -389,8 +424,14 @@ def train_align(
     if spectrum_metadata is not None:
         bind_candidate_adducts(train_dataset, spectrum_metadata['train'])
         val_dataset = AdductAlignmentDataset(val_dataset, spectrum_metadata['val'])
+    if spectrum_condition_metadata is not None:
+        bind_candidate_spectrum_conditions(train_dataset, spectrum_condition_metadata['train'])
+        val_dataset = SpectrumConditionAlignmentDataset(val_dataset, spectrum_condition_metadata['val'])
     paired_collate = fingerprint_align_collate_fn if fingerprint_model else align_collate_fn
-    validation_collate = adduct_align_collate_fn if spectrum_metadata is not None else paired_collate
+    if spectrum_condition_metadata is not None:
+        validation_collate = spectrum_condition_align_collate_fn
+    else:
+        validation_collate = adduct_align_collate_fn if spectrum_metadata is not None else paired_collate
     candidate_collate = candidate_fingerprint_collate_fn if fingerprint_model else candidate_align_collate_fn
     train_loader = DataLoader(
         train_dataset,
@@ -435,19 +476,26 @@ def train_align(
             hidden_dim=config.model.align.final_dim,
             final_dim=config.model.align.final_dim,
             dropout_rate=config.model.align.dropout_rate,
-            tau=config.model.align.tau
-    )
+            tau=config.model.align.tau,
+            spectrum_conditioning=condition_settings,
+        )
     if auxiliary_settings is not None:
         attach_spectrum_auxiliary(model, auxiliary_settings)
     profile_initialization = bool(
         selection_metadata and selection_metadata.get("fulltrain_audit", {}).get("formal_profile") is True
     )
+    condition_initialization = condition_settings is not None
     random_initialization_audit = profile_initialization or (
-        weight_averaging["enabled"] and formal_fulltrain and not has_pretrained_spec
+        (weight_averaging["enabled"] and formal_fulltrain and not has_pretrained_spec)
+        or condition_initialization
     )
     if random_initialization_audit:
         model_parameter_names = [name for name, _ in model.named_parameters()]
         profile = selection_metadata.get("fulltrain_audit", {}).get("profile") if selection_metadata else None
+        condition_initialization_receipt = None
+        if condition_initialization:
+            condition_initialization_receipt = condition_initialization_descriptor(
+                model, condition_settings, alignment_seed=seed)
         if profile_initialization:
             # Keep the A24 receipt schema and digest byte-for-byte compatible;
             # the new A23 receipt is opt-in on the original full protocol.
@@ -496,9 +544,23 @@ def train_align(
                 ),
                 "model_config": config.model.to_dict(),
             }
+            if condition_initialization_receipt is not None:
+                initial_payload.update(
+                    protocol="full_v15_conditioned",
+                    condition_initialization=condition_initialization_receipt,
+                    construction=[
+                        "GINEEncoder", "build_spectrum_encoder",
+                        "SpecMolAlignModel(global_spectrum_conditioning)",
+                    ],
+                    construction_order_note=(
+                        "This records the actual train_align construction order: molecular encoder, "
+                        "fresh spectrum encoder, then global condition module and widened projection; "
+                        "the formal checkpoint-loader order is not a training-order claim."
+                    ),
+                )
         initialization_path = Path(save_dir) / "initialization_receipt.json"
         if initialization_path.exists():
-            raise FileExistsError(f"A24 initialization receipt already exists: {initialization_path}")
+            raise FileExistsError(f"Initialization receipt already exists: {initialization_path}")
         initialization_path.write_text(
             json.dumps(initial_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
@@ -512,6 +574,8 @@ def train_align(
             selection_metadata["initialization"]["state_tensor_sha256"] = initial_tensor_sha256
             selection_metadata["initialization"]["parameter_names"] = model_parameter_names
             selection_metadata["initialization"]["parameter_names_sha256"] = parameter_names_sha256(model_parameter_names)
+        if condition_initialization_receipt is not None:
+            selection_metadata["initialization"]["condition_initialization"] = condition_initialization_receipt
     initialization_receipt = initialization_arguments = None
     if spectrum_initialization is not None:
         # Copy after the original GINE-first construction. Leave has_pretrained_spec
@@ -600,6 +664,8 @@ def train_align(
         {'params': model.mol_proj.parameters(), 'lr': lr},
         {'params': [model.logit_scale], 'lr': lr},
     ]
+    if getattr(model, 'spectrum_conditioning', None) is not None:
+        stage2_params.append({'params': model.spectrum_conditioning.parameters(), 'lr': lr})
     if auxiliary_settings is not None:
         stage2_params.append({'params': model.spectrum_auxiliary.parameters(), 'lr': lr})
 
@@ -646,6 +712,8 @@ def train_align(
         }
     if metadata_receipts is not None:
         selection_summary['spectrum_metadata'] = metadata_receipts
+    if condition_receipts is not None:
+        selection_summary['spectrum_condition_metadata'] = condition_receipts
     if spectrum_targets is not None:
         selection_summary['spectrum_targets'] = spectrum_targets.provenance
     if score_pool_enabled:
@@ -706,7 +774,7 @@ def _run_simulation_profile(args, parser):
         parser.error("A23 weight averaging is reserved for the complete full-training protocol")
     if args.dataset_type != "massspecgym" or args.pretrained_spec or args.tokenset_cache:
         parser.error("A24 requires MassSpecGym random initialization and forbids legacy weights/caches")
-    if args.spectrum_initialization or args.spectrum_metadata_cache or args.spectrum_target_cache:
+    if args.spectrum_initialization or args.spectrum_metadata_cache or args.spectrum_condition_cache or args.spectrum_target_cache:
         parser.error("A24 cannot combine clean initialization, adduct, or auxiliary inputs")
     if args.score_pool_training_input or args.score_pool_refresh_root:
         parser.error("A24 cannot combine score-pool training")
@@ -935,6 +1003,8 @@ def main():
     parser.add_argument('--validation-fingerprint-cache', type=Path)
     parser.add_argument('--spectrum-metadata-cache', type=Path,
                         help='Complete audited observed-adduct cache required by the conditioned spectrum tower')
+    parser.add_argument('--spectrum-condition-cache', type=Path,
+                        help='Complete audited adduct/CE cache required by global spectrum conditioning')
     parser.add_argument('--spectrum-target-cache', type=Path,
                         help='Audited complete train-only peak targets required by the auxiliary prediction head')
     parser.add_argument(
@@ -966,7 +1036,8 @@ def main():
         not args.formal_fulltrain or args.validation_index is None or args.pretrained_spec
         or not args.candidate_training_input
         or args.tokenset_cache or args.score_pool_training_input or args.score_pool_refresh_root
-        or args.spectrum_initialization or args.spectrum_metadata_cache or args.spectrum_target_cache
+        or args.spectrum_initialization or args.spectrum_metadata_cache or args.spectrum_condition_cache
+        or args.spectrum_target_cache
         or getattr(config.model, "type", "gine") != "gine"
         or set(config.model.to_dict()) - {"type", "spec_encoder", "mol_encoder", "align"}
         or auxiliary_model_settings(config.model.to_dict()) is not None
@@ -1011,6 +1082,14 @@ def main():
         not args.formal_fulltrain or not args.validation_index or args.pretrained_spec or not args.candidate_training_input
     ):
         parser.error('Adduct conditioning requires fresh formal candidate training and full retrieval selection')
+    condition_settings = condition_model_settings(config.model.to_dict())
+    if (condition_settings is not None) != bool(args.spectrum_condition_cache):
+        parser.error('Global spectrum conditioning and --spectrum-condition-cache must be supplied together')
+    if condition_settings is not None and (
+        getattr(config.model, 'type', 'gine') != 'gine' or not args.formal_fulltrain
+        or not args.validation_index or args.pretrained_spec or not args.candidate_training_input
+        or adduct_settings is not None):
+        parser.error('Global spectrum conditioning requires fresh full GINE candidate training without peak-level adduct conditioning')
     if hasattr(config.model.spec_encoder, 'attention_pool'):
         if not args.formal_fulltrain or not args.validation_index or args.pretrained_spec:
             parser.error('Attention pooling requires fresh formal training and full retrieval selection')
@@ -1107,6 +1186,7 @@ def main():
     retrieval_validator = None
     graph_receipt = None
     spectrum_metadata = metadata_receipts = None
+    spectrum_condition_metadata = condition_metadata_receipts = None
     spectrum_targets = None
     if args.spectrum_target_cache:
         spectrum_targets = load_spectrum_target_cache(args.data_path, args.spectrum_target_cache,
@@ -1116,7 +1196,22 @@ def main():
         spectrum_metadata, metadata_receipts = load_spectrum_metadata(
             args.data_path, args.spectrum_metadata_cache, counts=config.fulltrain.expected_counts.to_dict(),
             exclusions=args.exclude_val_query_indices, tokenizer_config=config.data.tokenizer.to_dict(), settings=adduct_settings)
-    metadata_extra = {} if spectrum_metadata is None else {'spectrum_metadata': spectrum_metadata['val']}
+    if args.spectrum_condition_cache:
+        spectrum_condition_metadata = {
+            split: load_spectrum_condition_cache(
+                args.data_path, args.spectrum_condition_cache, 'val' if split == 'val' else 'train',
+                expected_counts=config.fulltrain.expected_counts.to_dict(), exclusions=args.exclude_val_query_indices,
+                tokenizer_config=config.data.tokenizer.to_dict(), settings=condition_settings)
+            for split in ('train', 'val')
+        }
+        condition_metadata_receipts = {
+            split: item.provenance for split, item in spectrum_condition_metadata.items()
+        }
+    metadata_extra = {}
+    if spectrum_metadata is not None:
+        metadata_extra['spectrum_metadata'] = spectrum_metadata['val']
+    if spectrum_condition_metadata is not None:
+        metadata_extra['spectrum_condition_metadata'] = spectrum_condition_metadata['val']
     fingerprint_inputs = fingerprint_smiles = None
     if uses_fingerprints:
         fingerprint_inputs, fingerprint_smiles = {}, {}
@@ -1235,6 +1330,7 @@ def main():
         fingerprint_inputs=fingerprint_inputs,
         fingerprint_smiles=fingerprint_smiles,
         spectrum_metadata=spectrum_metadata,
+        spectrum_condition_metadata=spectrum_condition_metadata,
         spectrum_targets=spectrum_targets,
         spectrum_initialization=args.spectrum_initialization,
         selection_metadata={
@@ -1259,6 +1355,8 @@ def main():
             "fulltrain_audit": fulltrain_audit,
             **({'training_fingerprint_cache': fingerprint_inputs['train']['cache'],
                 'validation_fingerprint_cache': fingerprint_inputs['validation']['cache']} if uses_fingerprints else {}),
+            **({'spectrum_condition_metadata': condition_metadata_receipts}
+               if condition_metadata_receipts is not None else {}),
         },
     )
 
@@ -1281,6 +1379,17 @@ def main():
             tokenizer_config=config.data.tokenizer.to_dict(), settings=adduct_settings, index=index)
         if observed != metadata_receipts:
             raise ValueError('Adduct inputs changed during training')
+    if spectrum_condition_metadata is not None:
+        observed_conditions = {
+            split: load_spectrum_condition_cache(
+                args.data_path, args.spectrum_condition_cache, split,
+                expected_counts=config.fulltrain.expected_counts.to_dict(), exclusions=args.exclude_val_query_indices,
+                tokenizer_config=config.data.tokenizer.to_dict(), settings=condition_settings,
+                index=index if split == 'val' else None).provenance
+            for split in ('train', 'val')
+        }
+        if observed_conditions != condition_metadata_receipts:
+            raise ValueError('Global spectrum condition inputs changed during training')
     if spectrum_targets is not None:
         observed = load_spectrum_target_cache(args.data_path, args.spectrum_target_cache,
             config.fulltrain.expected_counts.to_dict(), args.exclude_val_query_indices,

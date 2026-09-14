@@ -10,6 +10,7 @@ from pathlib import Path
 import torch
 import yaml
 
+from SpecEmbedding.models_spectrum_conditioning import CONDITION_INITIALIZATION_SEED_OFFSET
 from SpecEmbedding.utils.adduct_alignment_inputs import (
     adduct_model_settings,
     audit_model_spectrum_metadata,
@@ -19,7 +20,14 @@ from SpecEmbedding.utils.adduct_alignment_inputs import (
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.retrieval_validation import PROTOCOL, load_validation_graph_cache, load_validation_index
 from SpecEmbedding.utils.spectrum_auxiliary_audit import audit_model_spectrum_targets, audit_spectrum_auxiliary_training
+from SpecEmbedding.utils.spectrum_condition_metadata import (
+    audit_model_spectrum_conditions,
+    condition_metadata_files,
+    condition_model_settings,
+    load_spectrum_condition_cache,
+)
 from SpecEmbedding.utils.training_resources import audit_resource_profiles
+from SpecEmbedding.utils.weight_averaging import parameter_names_sha256
 
 METRICS = ("top1", "top5", "top10", "top20", "mrr")
 TOLERANCE = {key: .002 for key in METRICS}  # Top-k: 0.2 percentage points; MRR: 0.002 raw.
@@ -46,8 +54,82 @@ def compare_metrics(candidate, baseline):
     return {"delta_raw": delta, "topk_gains": gains, "material_regressions": losses, "outcome": outcome}
 
 
+def audit_condition_initialization(run, selection):
+    """Verify the A26 fresh constructor receipt and its selection binding."""
+    settings = condition_model_settings(selection.get("model_config", {}))
+    if settings is None:
+        return None, {}
+    path = Path(run).resolve() / "alignment42_topk256" / "initialization_receipt.json"
+    require(path.is_file(), "A26 run has no random-initialization receipt")
+    digest = sha256_file(path)
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    require(receipt.get("state") == "complete_random_initialization_audit"
+            and receipt.get("protocol") == "full_v15_conditioned"
+            and receipt.get("formal_fulltrain") is True
+            and receipt.get("formal_profile") is False
+            and receipt.get("simulation_profile") is None
+            and receipt.get("parent_checkpoint") is None
+            and receipt.get("parent_selection") is None
+            and receipt.get("inherited_weights") is False
+            and receipt.get("pretrained_spec") is None
+            and receipt.get("loaded_checkpoint_paths") == []
+            and receipt.get("initialization_sources") == [],
+            "A26 initialization receipt is not an independent fresh full-protocol start")
+    require(receipt.get("seed") == selection.get("seed") == 42
+            and receipt.get("model_config") == selection.get("model_config"),
+            "A26 initialization model or seed differs from selected runtime")
+    for key in ("state_dict_sha256", "state_tensor_sha256"):
+        value = receipt.get(key)
+        require(isinstance(value, str) and len(value) == 64 and not set(value) - set("0123456789abcdef"),
+                f"A26 initialization {key} is malformed")
+    names = receipt.get("parameter_names")
+    require(isinstance(names, list) and all(isinstance(name, str) for name in names)
+            and len(names) == len(set(names))
+            and receipt.get("parameter_names_sha256") == parameter_names_sha256(names),
+            "A26 initialization parameter list is malformed")
+    descriptor = receipt.get("condition_initialization")
+    require(isinstance(descriptor, dict)
+            and descriptor.get("schema") == "global_spectrum_conditioning_v1"
+            and descriptor.get("alignment_seed") == selection["seed"]
+            and descriptor.get("initialization_seed") == settings["initialization_seed"]
+            and descriptor.get("initialization_seed") == selection["seed"] + CONDITION_INITIALIZATION_SEED_OFFSET
+            and descriptor.get("seed_rule") == "alignment_seed+2600000"
+            and descriptor.get("stream") == "single_cpu_generator_sequential"
+            and descriptor.get("distribution") == "standard_normal_float32"
+            and descriptor.get("draw_order") == ["adduct_embedding.weight", "ce_unknown"],
+            "A26 condition initialization stream receipt is incomplete")
+    projection = descriptor.get("projection")
+    require(isinstance(projection, dict)
+            and projection.get("layer") == "spec_proj.0"
+            and descriptor.get("condition_features") == settings["adduct_dim"] + settings["collision_energy_dim"]
+            and projection.get("added_input_features") == settings["adduct_dim"] + settings["collision_energy_dim"]
+            and projection.get("added_columns_zero") is True
+            and projection.get("added_columns_nonzero") == 0
+            and projection.get("bias_copied") is True,
+            "A26 added projection-column initialization receipt is incomplete")
+    binding = selection.get("initialization")
+    require(isinstance(binding, dict)
+            and binding.get("path") == str(path)
+            and binding.get("sha256") == digest
+            and binding.get("state_dict_sha256") == receipt["state_dict_sha256"]
+            and binding.get("state_tensor_sha256") == receipt["state_tensor_sha256"]
+            and binding.get("parameter_names") == names
+            and binding.get("parameter_names_sha256") == receipt.get("parameter_names_sha256")
+            and binding.get("condition_initialization") == descriptor,
+            "A26 selection does not bind its initialization receipt")
+    return {
+        "state": receipt["state"],
+        "path": str(path),
+        "sha256": digest,
+        "state_dict_sha256": receipt["state_dict_sha256"],
+        "state_tensor_sha256": receipt["state_tensor_sha256"],
+        "condition_initialization": descriptor,
+    }, {str(path): digest}
+
+
 def audit_snapshot(path, index, *, expected_spectrum_control=None, expected_graph_cache=None,
-                   expected_fingerprint_cache=None, expected_spectrum_metadata=None):
+                   expected_fingerprint_cache=None, expected_spectrum_metadata=None,
+                   expected_spectrum_condition_metadata=None):
     """Independently reconstruct all ranks from saved float32 scores, including missing positives."""
     snapshot = torch.load(path, map_location="cpu", weights_only=False)
     require(snapshot.get("spectrum_control") == expected_spectrum_control, "Unexpected spectrum control in validation snapshot")
@@ -56,6 +138,8 @@ def audit_snapshot(path, index, *, expected_spectrum_control=None, expected_grap
             "Unexpected fingerprint cache in validation snapshot")
     require(snapshot.get('spectrum_metadata') == expected_spectrum_metadata,
             'Unexpected adduct metadata in validation snapshot')
+    require(snapshot.get('spectrum_condition_metadata') == expected_spectrum_condition_metadata,
+            'Unexpected global spectrum condition metadata in validation snapshot')
     require(snapshot["protocol"] == index["protocol"] == PROTOCOL, "Snapshot protocol mismatch")
     require(snapshot["raw_query_indices"] == index["raw_query_indices"], "Snapshot query order/coverage mismatch")
     scores, labels = snapshot["scores"], index["positive_mask"]
@@ -86,7 +170,8 @@ def audit_snapshot(path, index, *, expected_spectrum_control=None, expected_grap
 
 
 def audit_trajectory(directory, index, stage, baseline, *, expected_graph_cache=None, expected_fingerprint_cache=None,
-                     expected_attention_pool=False, expected_spectrum_metadata=None, expected_graph_context=False,
+                     expected_attention_pool=False, expected_spectrum_metadata=None,
+                     expected_spectrum_condition_metadata=None, expected_graph_context=False,
                      expected_spectrum_auxiliary=False):
     history = stage["retrieval_history"]
     require([row["epoch"] for row in history] == list(range(1, stage["stop_epoch"] + 1)), "Incomplete epoch trajectory")
@@ -100,7 +185,8 @@ def audit_trajectory(directory, index, stage, baseline, *, expected_graph_cache=
         path = directory / "validation_retrieval" / f"stage2_epoch{epoch:03d}.pt"
         metrics = audit_snapshot(path, index, expected_graph_cache=expected_graph_cache,
                                  expected_fingerprint_cache=expected_fingerprint_cache,
-                                 expected_spectrum_metadata=expected_spectrum_metadata)
+                                 expected_spectrum_metadata=expected_spectrum_metadata,
+                                 expected_spectrum_condition_metadata=expected_spectrum_condition_metadata)
         hashes[str(path)] = sha256_file(path)
         for key, value in metrics.items():
             require(math.isclose(value, record[key], rel_tol=0, abs_tol=1e-12), f"Trajectory metric mismatch: epoch {epoch} {key}")
@@ -127,11 +213,14 @@ def audit_trajectory(directory, index, stage, baseline, *, expected_graph_cache=
         hashes[str(path)] = sha256_file(path)
     selected = torch.load(directory / "best_model_stage2.pth", map_location="cpu", weights_only=True)
     adduct = expected_spectrum_metadata is not None
+    conditioned = expected_spectrum_condition_metadata is not None
     pool_prefix = 'spec_encoder.encoder.pool.' if adduct else 'spec_encoder.pool.'
     require(any(key.startswith(pool_prefix) for key in selected) == expected_attention_pool,
             'Attention pooling weights and explicit model configuration disagree')
     require(any(key.startswith('spec_encoder.conditioning.') for key in selected) == adduct,
             'Adduct weights and explicit input configuration disagree')
+    require(any(key.startswith('spectrum_conditioning.') for key in selected) == conditioned,
+            'Global spectrum condition weights and explicit input configuration disagree')
     require(any(key.startswith('mol_encoder.context_branches.') for key in selected) == expected_graph_context,
             'Graph context weights and explicit model configuration disagree')
     require(any(key.startswith('spectrum_auxiliary.') for key in selected) == expected_spectrum_auxiliary,
@@ -263,6 +352,11 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
     metadata, metadata_receipts, metadata_hashes = audit_model_spectrum_metadata(
         manifest, selection, run / 'data/MassSpecGym', index)
     hashes.update(metadata_hashes)
+    condition_metadata, condition_receipts, condition_hashes = audit_model_spectrum_conditions(
+        manifest, selection, run / 'data/MassSpecGym', index)
+    hashes.update(condition_hashes)
+    condition_initialization, condition_initialization_hashes = audit_condition_initialization(run, selection)
+    hashes.update(condition_initialization_hashes)
     candidate_input = candidate_path if candidate_path.exists() else None
     candidate_fingerprint = ({"path": str(candidate_path), "sha256": fingerprint(candidate_path)}
                              if candidate_input is not None else None)
@@ -287,6 +381,7 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         fingerprint_cache=selection.get('training_fingerprint_cache'),
         graph_fingerprint=selection['model_config'].get('type', 'gine') == 'gine_fingerprint',
         **({} if metadata is None else {'spectrum_metadata': metadata['train']}),
+        **({} if condition_metadata is None else {'spectrum_condition_metadata': condition_metadata['train']}),
         **({
             "score_pool_settings": score_pool_settings,
             "score_pool_input_path": run / "score_pool_training_input.json",
@@ -319,6 +414,9 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         require(checkpoint_model is not None, 'Attention pooling requires independently bound baseline construction')
     if metadata is not None:
         require(checkpoint_model is not None, 'Adduct conditioning requires independently bound baseline construction')
+    if condition_metadata is not None:
+        require(checkpoint_model is not None,
+                'Global spectrum conditioning requires independently bound baseline construction')
     if target_cache is not None:
         require(checkpoint_model is not None, 'Spectrum auxiliary requires independently bound baseline construction')
     graph_context = 'graph_global_context' in selection['model_config']
@@ -327,13 +425,13 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         require(candidate_input is not None and settings.get('candidate_supervision', {}).get('enabled') is True
                 and candidate_report.get('state') == 'verified_full_candidate_replay',
                 'Graph context requires audited full candidate supervision')
-    if (fingerprint_report is not None or attention_pool or metadata is not None or graph_context
+    if (fingerprint_report is not None or attention_pool or metadata is not None or condition_metadata is not None or graph_context
             or target_cache is not None or initialization is not None):
         from SpecEmbedding.utils.formal_alignment import load_formal_alignment
         restored, _, _ = load_formal_alignment(directory / 'best_model_stage2.pth', torch.device('cpu'),
                               dataset_outputs=index['dataset_outputs'], dataset_manifest_sha256=index['dataset_manifest_sha256'],
                               tokenizer_config=runtime['data']['tokenizer'], expected_counts=expected, exclusions=exclusions)
-        if graph_context or target_cache is not None:
+        if graph_context or condition_metadata is not None or target_cache is not None:
             for record in stage['pareto_frontier']:
                 checkpoint = directory / f"candidate_stage2_epoch{record['epoch']:03d}.pth"
                 fingerprint(checkpoint)
@@ -363,6 +461,30 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
             counts=counts, exclusions=exclusions, tokenizer_config=runtime['data']['tokenizer'],
             settings=baseline_adduct_settings, index=index)
         require(observed == baseline_metadata, 'Baseline adduct input changed')
+        for item in files.values():
+            fingerprint(item['path'], item['sha256'])
+    baseline_condition = manifest.get('baseline_spectrum_condition_metadata')
+    require(baseline_receipt.get('spectrum_condition_metadata') == baseline_condition,
+            'Baseline global spectrum condition metadata differs from preflight')
+    baseline_condition_settings = (condition_model_settings(checkpoint_model['model_config'])
+                                   if checkpoint_model is not None else None)
+    require((baseline_condition_settings is not None) == (baseline_condition is not None),
+            'Baseline global spectrum condition model and fixed inputs disagree')
+    if baseline_condition is not None:
+        require(checkpoint_model is not None
+                and parent_selection.get('spectrum_condition_metadata') == baseline_condition,
+                'Baseline global spectrum condition checkpoint source changed')
+        files = condition_metadata_files(baseline_condition, 'baseline_spectrum_condition_metadata')
+        require(all(manifest['inputs'].get(name) == item for name, item in files.items()),
+                'Baseline global spectrum condition input files differ from preflight')
+        observed = {}
+        for split in ('train', 'val'):
+            observed[split] = load_spectrum_condition_cache(
+                run / 'data/MassSpecGym', baseline_condition[split]['directory'], split,
+                expected_counts=counts, exclusions=exclusions, tokenizer_config=runtime['data']['tokenizer'],
+                settings=baseline_condition_settings, index=index if split == 'val' else None)
+        require({split: item.provenance for split, item in observed.items()} == baseline_condition,
+                'Baseline global spectrum condition input changed')
         for item in files.values():
             fingerprint(item['path'], item['sha256'])
     baseline_fingerprint = manifest.get('baseline_fingerprint_input')
@@ -402,7 +524,9 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
             fingerprint(path, digest)
     baseline = audit_snapshot(baseline_path, index, expected_graph_cache=None if baseline_fingerprint_model else graph_fingerprint,
                               expected_fingerprint_cache=baseline_fingerprint_cache,
-                              expected_spectrum_metadata=None if baseline_metadata is None else baseline_metadata['val'])
+                              expected_spectrum_metadata=None if baseline_metadata is None else baseline_metadata['val'],
+                              expected_spectrum_condition_metadata=(
+                                  None if baseline_condition is None else baseline_condition['val']))
     fingerprint(baseline_path)
     require(all(math.isclose(baseline[key], baseline_receipt["metrics"][key], rel_tol=0, abs_tol=1e-12) for key in baseline),
             "Baseline receipt metrics mismatch")
@@ -411,7 +535,9 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
                               expected_spectrum_auxiliary=target_cache is not None,
                               expected_graph_cache=None if fingerprint_model else graph_fingerprint,
                               expected_fingerprint_cache=selection.get('validation_fingerprint_cache'),
-                              expected_spectrum_metadata=None if metadata_receipts is None else metadata_receipts['val'])
+                              expected_spectrum_metadata=None if metadata_receipts is None else metadata_receipts['val'],
+                              expected_spectrum_condition_metadata=(
+                                  None if condition_receipts is None else condition_receipts['val']))
     report['validation_graph_cache'] = graph_receipt
     resource_report, resource_hashes = audit_resource_profiles(directory, stage, expected, selection["device"])
     report["resource_measurements"] = resource_report
@@ -422,6 +548,10 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         report['fingerprint_inputs'] = fingerprint_report
     if metadata_receipts is not None:
         report['spectrum_metadata'] = metadata_receipts
+    if condition_receipts is not None:
+        report['spectrum_condition_metadata'] = condition_receipts
+    if condition_initialization is not None:
+        report['spectrum_condition_initialization'] = condition_initialization
     if auxiliary_report is not None:
         report['spectrum_auxiliary'] = auxiliary_report
     if initialization is not None:

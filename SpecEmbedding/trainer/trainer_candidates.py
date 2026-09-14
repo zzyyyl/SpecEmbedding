@@ -9,7 +9,11 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from SpecEmbedding.data.datasets_adduct import forward_alignment_batch, validate_bound_adducts
+from SpecEmbedding.data.datasets_adduct import (
+    forward_alignment_batch,
+    validate_bound_adducts,
+    validate_bound_spectrum_conditions,
+)
 from SpecEmbedding.data.datasets_candidates import CandidateAlignDataset, CandidateAlignmentBatch
 from SpecEmbedding.loss_candidates import candidate_alignment_loss
 from SpecEmbedding.trainer.trainer_align import TrainerAlign
@@ -79,13 +83,23 @@ class CandidateTrainerAlign(TrainerAlign):
             raise ValueError("Candidate batch has invalid original query indices")
         local = self._local_positions(raw)
         metadata = getattr(self.train_loader.dataset, 'spectrum_metadata', None)
-        if metadata is not None:
+        condition_metadata = getattr(self.train_loader.dataset, 'spectrum_condition_metadata', None)
+        if condition_metadata is not None:
+            validate_bound_spectrum_conditions(condition_metadata, raw, batch.adduct_ids,
+                                               batch.collision_energy, batch.collision_energy_known)
+            self._condition_order_hash.update(torch.stack(
+                (raw, batch.adduct_ids, batch.collision_energy_known.to(torch.long)), dim=1
+            ).numpy().astype('<i8').tobytes())
+            self._condition_order_hash.update(batch.collision_energy.numpy().astype('<f4').tobytes())
+        elif metadata is not None:
             validate_bound_adducts(metadata, raw, batch.adduct_ids)
             self._adduct_order_hash.update(torch.stack((raw, batch.adduct_ids), dim=1).numpy().astype('<i8').tobytes())
-        elif batch.adduct_ids is not None:
+        elif batch.adduct_ids is not None or batch.collision_energy is not None or batch.collision_energy_known is not None:
             raise ValueError('Unbound candidate adduct input')
         (f_spec, f_positive, scale), labels, _ = forward_alignment_batch(
-            self.model, batch.anchor, self.device, adduct_ids=batch.adduct_ids)
+            self.model, batch.anchor, self.device, adduct_ids=batch.adduct_ids,
+            collision_energy=batch.collision_energy,
+            collision_energy_known=batch.collision_energy_known)
         f_negative = (f_positive[:0] if batch.negative_graphs is None
                       else self.model.encode_mol(batch.negative_graphs.to(self.device)))
         if len(f_negative) != len(batch.candidate_indices) or len(f_negative) != len(batch.source_positions):
@@ -123,6 +137,7 @@ class CandidateTrainerAlign(TrainerAlign):
         self._candidate_query_order = []
         self._candidate_batch_sizes = []
         self._adduct_order_hash = hashlib.sha256()
+        self._condition_order_hash = hashlib.sha256()
         self._partition_order_hash = hashlib.sha256()
         loss = super().train_epoch(optimizer, epoch, stage_name)
         if not torch.all(self._candidate_seen == 1):
@@ -145,6 +160,8 @@ class CandidateTrainerAlign(TrainerAlign):
         }
         if hasattr(dataset, 'spectrum_metadata'):
             record['observed_adduct_order_sha256'] = self._adduct_order_hash.hexdigest()
+        if hasattr(dataset, 'spectrum_condition_metadata'):
+            record['observed_spectrum_condition_order_sha256'] = self._condition_order_hash.hexdigest()
         if self.partition_population is not None:
             record['observed_partition_population_sha256'] = self._partition_order_hash.hexdigest()
         with order_path.with_suffix(".json").open("x") as handle:

@@ -267,6 +267,8 @@ class GradientBatch:
     negative_graphs: Any | None = None
     negative_embeddings: Tensor | None = None
     adduct_ids: Tensor | None = None
+    collision_energy: Tensor | None = None
+    collision_energy_known: Tensor | None = None
 
     def validate(self) -> None:
         tensors = (self.spec_mz, self.spec_intensity, self.spec_mask)
@@ -277,6 +279,16 @@ class GradientBatch:
         if self.spec_mask.shape != self.spec_mz.shape or self.spec_mask.dtype != torch.bool:
             raise ValueError("Diagnostic batch mask must be boolean and match spectrum shape")
         batch = self.spec_mz.shape[0]
+        if (self.collision_energy is None) != (self.collision_energy_known is None):
+            raise ValueError("Diagnostic collision-energy values and known mask must be supplied together")
+        if self.collision_energy is not None:
+            if (not isinstance(self.collision_energy, Tensor) or self.collision_energy.ndim != 1
+                    or self.collision_energy.shape[0] != batch or not self.collision_energy.is_floating_point()):
+                raise ValueError("Diagnostic collision-energy values must be a floating batch vector")
+            if (not isinstance(self.collision_energy_known, Tensor) or self.collision_energy_known.ndim != 1
+                    or self.collision_energy_known.shape[0] != batch
+                    or self.collision_energy_known.dtype is not torch.bool):
+                raise ValueError("Diagnostic collision-energy known mask must be a boolean batch vector")
         if torch.is_tensor(self.labels):
             if self.labels.ndim != 1 or self.labels.shape[0] != batch:
                 raise ValueError("Diagnostic labels must have one entry per query")
@@ -388,8 +400,14 @@ def forward_diagnostic_batch(model: torch.nn.Module, batch: GradientBatch, devic
     intensity = batch.spec_intensity.to(target_device)
     mask = batch.spec_mask.to(target_device)
     adduct_ids = None if batch.adduct_ids is None else batch.adduct_ids.to(target_device)
+    collision_energy = (None if batch.collision_energy is None
+                        else batch.collision_energy.to(target_device))
+    collision_energy_known = (None if batch.collision_energy_known is None
+                              else batch.collision_energy_known.to(target_device))
     if hasattr(model, "encode_spec") and hasattr(model, "encode_mol"):
         kwargs = {} if adduct_ids is None else {"adduct_ids": adduct_ids}
+        if collision_energy is not None:
+            kwargs.update(collision_energy=collision_energy, collision_energy_known=collision_energy_known)
         f_spec = model.encode_spec(mz, intensity, mask, **kwargs)
         f_mol = model.encode_mol(_move_graph(batch.molecules, target_device))
         if batch.negative_embeddings is not None:
@@ -400,6 +418,8 @@ def forward_diagnostic_batch(model: torch.nn.Module, batch: GradientBatch, devic
             f_negative = f_mol.new_empty((0, f_mol.shape[1]))
     else:
         kwargs = {} if adduct_ids is None else {"adduct_ids": adduct_ids}
+        if collision_energy is not None:
+            kwargs.update(collision_energy=collision_energy, collision_energy_known=collision_energy_known)
         result = model(mz, intensity, mask, _move_graph(batch.molecules, target_device), **kwargs)
         if not isinstance(result, (tuple, list)) or len(result) != 3:
             raise ValueError("Diagnostic model forward must return (spectrum, molecule, scale)")

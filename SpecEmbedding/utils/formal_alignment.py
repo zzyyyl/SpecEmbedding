@@ -11,7 +11,11 @@ from SpecEmbedding.models_align import GINEEncoder, SpecMolAlignModel
 from SpecEmbedding.models_fingerprint import FingerprintAlignmentModel
 from SpecEmbedding.models_graph_fingerprint import GraphFingerprintAlignmentModel, validate_fingerprint_residual
 from SpecEmbedding.models_precursor_delta import build_spectrum_encoder, validate_spectrum_config
+from SpecEmbedding.models_spectrum_conditioning import validate_spectrum_conditioning
 from SpecEmbedding.utils.fulltrain import sha256_file
+from SpecEmbedding.utils.spectrum_condition_metadata import (
+    validate_selection_spectrum_conditions,
+)
 
 ALIGN_FIELDS = {'final_dim', 'dropout_rate', 'tau'}
 GINE_FIELDS = {'emb_dim', 'n_layers', 'dropout_rate', 'size_feature_dim', 'norm_type', 'norm_eps', 'graph_policy'}
@@ -42,6 +46,9 @@ def formal_model_type(model_config):
             raise ValueError('Graph context formal alignment requires a GINE parent branch')
         validate_graph_context(model_config['graph_global_context'])
         fields.add('graph_global_context')
+    if 'spectrum_conditioning' in model_config:
+        validate_spectrum_conditioning(model_config['spectrum_conditioning'])
+        fields.add('spectrum_conditioning')
     if set(model_config) != fields:
         raise ValueError('Incomplete formal model configuration')
     if kind == 'gine_fingerprint':
@@ -49,6 +56,10 @@ def formal_model_type(model_config):
     validate_spectrum_config(model_config['spec_encoder'])
     if 'adduct_conditioning' in model_config['spec_encoder'] and kind == 'fingerprint':
         raise ValueError('Adduct formal alignment supports the registered GINE parent branches')
+    if 'spectrum_conditioning' in model_config:
+        if (kind != 'gine' or 'adduct_conditioning' in model_config['spec_encoder']
+                or 'graph_global_context' in model_config or 'spectrum_auxiliary' in model_config):
+            raise ValueError('Global spectrum conditioning is restricted to the plain GINE alignment path')
     if (set(model_config['align']) != ALIGN_FIELDS
             or set(model_config['mol_encoder']) != (FINGERPRINT_FIELDS if kind == 'fingerprint' else GINE_FIELDS)
             or model_config['mol_encoder']['graph_policy'] != 'rdkit_sanitized'):
@@ -91,7 +102,8 @@ def build_formal_alignment(model_config):
                                                fingerprint_config=model_config['fingerprint_residual'])
     return SpecMolAlignModel(spec_encoder=build_spectrum_encoder(spec), mol_encoder=GINEEncoder(**molecule),
                              spec_dim=spec['dim_target'], hidden_dim=align['final_dim'], final_dim=align['final_dim'],
-                             dropout_rate=align['dropout_rate'], tau=align['tau'])
+                             dropout_rate=align['dropout_rate'], tau=align['tau'],
+                             spectrum_conditioning=model_config.get('spectrum_conditioning'))
 
 
 def _validate_simulation_profile(simulation_profile, selection, *, dataset_manifest_sha256,
@@ -203,6 +215,9 @@ def read_formal_alignment_checkpoint(checkpoint, *, dataset_outputs, dataset_man
     spectrum_metadata = validate_selection_spectrum_metadata(
         selection, dataset_manifest_sha256=dataset_manifest_sha256, tokenizer_config=tokenizer_config,
         expected_counts=expected_counts, exclusions=exclusions)
+    spectrum_conditions = validate_selection_spectrum_conditions(
+        selection, dataset_manifest_sha256=dataset_manifest_sha256, tokenizer_config=tokenizer_config,
+        expected_counts=expected_counts, exclusions=exclusions)
     from SpecEmbedding.utils.spectrum_auxiliary_inputs import validate_selection_spectrum_targets
     spectrum_targets = validate_selection_spectrum_targets(
         selection, dataset_manifest_sha256=dataset_manifest_sha256, tokenizer_config=tokenizer_config,
@@ -221,6 +236,8 @@ def read_formal_alignment_checkpoint(checkpoint, *, dataset_outputs, dataset_man
         receipt['simulation_profile'] = profile_receipt
     if spectrum_metadata is not None:
         receipt['spectrum_metadata'] = spectrum_metadata
+    if spectrum_conditions is not None:
+        receipt['spectrum_condition_metadata'] = spectrum_conditions
     if spectrum_targets is not None:
         receipt['spectrum_targets'] = spectrum_targets
     if spectrum_initialization is not None:

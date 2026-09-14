@@ -128,7 +128,8 @@ class SpecMolAlignModel(nn.Module):
         hidden_dim: int,
         final_dim: int,
         dropout_rate: float,
-        tau: float
+        tau: float,
+        spectrum_conditioning=None,
     ):
         super().__init__()
         self.spec_encoder = spec_encoder
@@ -152,15 +153,45 @@ class SpecMolAlignModel(nn.Module):
             raise ValueError("tau must be greater than 0")
         self.logit_scale = nn.Parameter(torch.tensor(math.log(1 / tau), dtype=torch.float32))
 
-    def encode_spec(self, spec_mz, spec_intensity, spec_mask, normalize: bool = False, *, adduct_ids=None):
+        # Construct every A12 projection parameter first.  The optional branch
+        # then widens only the first spectrum projection under an isolated RNG
+        # context and initializes its added columns to zero.
+        self.spectrum_conditioning = None
+        if spectrum_conditioning is not None:
+            from SpecEmbedding.models_spectrum_conditioning import (
+                GlobalSpectrumConditioning,
+                validate_spectrum_conditioning,
+                widen_spec_projection,
+            )
+
+            validate_spectrum_conditioning(spectrum_conditioning)
+            if hasattr(spec_encoder, "conditioning"):
+                raise ValueError("Global spectrum conditioning cannot combine with peak-level adduct conditioning")
+            conditioner = GlobalSpectrumConditioning(spectrum_conditioning)
+            widen_spec_projection(self.spec_proj, spec_dim=spec_dim,
+                                  condition_dim=conditioner.output_dim)
+            self.spectrum_conditioning = conditioner
+
+    def encode_spec(self, spec_mz, spec_intensity, spec_mask, normalize: bool = False, *, adduct_ids=None,
+                    collision_energy=None, collision_energy_known=None):
         from SpecEmbedding.models_adduct import AdductConditionedEncoder
 
         if isinstance(self.spec_encoder, AdductConditionedEncoder):
             f_spec = self.spec_encoder(spec_mz, spec_intensity, spec_mask, adduct_ids)
         else:
-            if adduct_ids is not None:
+            if adduct_ids is not None and self.spectrum_conditioning is None:
                 raise ValueError('Adduct input supplied to an unconditioned spectrum tower')
             f_spec = self.spec_encoder(spec_mz, spec_intensity, spec_mask)
+        if self.spectrum_conditioning is None:
+            if collision_energy is not None or collision_energy_known is not None:
+                raise ValueError('Collision-energy input supplied to an unconditioned alignment model')
+        else:
+            if adduct_ids is None or collision_energy is None or collision_energy_known is None:
+                raise ValueError('Global spectrum conditioning requires adduct, CE and explicit CE mask inputs')
+            condition = self.spectrum_conditioning(adduct_ids.to(f_spec.device),
+                                                   collision_energy.to(f_spec.device),
+                                                   collision_energy_known.to(f_spec.device))
+            f_spec = torch.cat((f_spec, condition.to(dtype=f_spec.dtype)), dim=-1)
         f_spec = self.spec_proj(f_spec)
         if normalize:
             f_spec = F.normalize(f_spec, dim=-1)
@@ -182,8 +213,15 @@ class SpecMolAlignModel(nn.Module):
     def get_logit_scale(self):
         return self.logit_scale.exp().clamp(max=100)
 
-    def forward(self, spec_mz, spec_intensity, spec_mask, mol_graph, *, adduct_ids=None):
-        kwargs = {} if adduct_ids is None else {'adduct_ids': adduct_ids}
+    def forward(self, spec_mz, spec_intensity, spec_mask, mol_graph, *, adduct_ids=None,
+                collision_energy=None, collision_energy_known=None):
+        kwargs = {}
+        if adduct_ids is not None:
+            kwargs['adduct_ids'] = adduct_ids
+        if collision_energy is not None:
+            kwargs['collision_energy'] = collision_energy
+        if collision_energy_known is not None:
+            kwargs['collision_energy_known'] = collision_energy_known
         f_spec = self.encode_spec(spec_mz, spec_intensity, spec_mask, **kwargs)
         f_mol = self.encode_mol(mol_graph)
 

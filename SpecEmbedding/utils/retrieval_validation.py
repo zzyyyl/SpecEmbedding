@@ -244,7 +244,7 @@ def retrieval_metrics(scores, positive, valid, top_k=(1, 5, 10, 20)):
 
 class AlignmentRetrievalValidator:
     def __init__(self, index, settings, output_dir=None, *, spectrum_control=None, control_settings=None, graph_cache=None,
-                 spectrum_metadata=None, index_binding=None):
+                 spectrum_metadata=None, spectrum_condition_metadata=None, index_binding=None):
         self.index = index
         self.settings = settings
         self.output_dir = Path(output_dir) if output_dir is not None else None
@@ -267,12 +267,19 @@ class AlignmentRetrievalValidator:
             self.spectra = ControlledValidationSpectra(index, spectrum_control, control_settings)
             self.control_metadata = self.spectra.metadata
         self.spectrum_metadata_fingerprint = None
+        self.spectrum_condition_metadata_fingerprint = None
         if spectrum_metadata is not None:
             from SpecEmbedding.data.datasets_adduct import AdductValidationSpectra
             if spectrum_control is not None:
                 raise ValueError('Adduct spectrum controls require a separately registered metadata policy')
             self.spectra = AdductValidationSpectra(self.spectra, index, spectrum_metadata)
             self.spectrum_metadata_fingerprint = spectrum_metadata.provenance
+        if spectrum_condition_metadata is not None:
+            from SpecEmbedding.data.datasets_adduct import SpectrumConditionValidationSpectra
+            if spectrum_control is not None or spectrum_metadata is not None:
+                raise ValueError('Global spectrum conditions require an unmodified validation spectrum dataset')
+            self.spectra = SpectrumConditionValidationSpectra(self.spectra, index, spectrum_condition_metadata)
+            self.spectrum_condition_metadata_fingerprint = spectrum_condition_metadata.provenance
 
     def bind_model_state(self, state_sha256, *, checkpoint_kind, epoch, artifact):
         if not isinstance(state_sha256, str) or len(state_sha256) != 64:
@@ -293,6 +300,8 @@ class AlignmentRetrievalValidator:
             extra['validation_graph_cache'] = self.graph_cache_fingerprint
         if self.spectrum_metadata_fingerprint is not None:
             extra['spectrum_metadata'] = self.spectrum_metadata_fingerprint
+        if self.spectrum_condition_metadata_fingerprint is not None:
+            extra['spectrum_condition_metadata'] = self.spectrum_condition_metadata_fingerprint
         if self.index_binding is not None:
             extra["validation_index_binding"] = self.index_binding
         if self._model_state_binding is not None:
@@ -329,6 +338,9 @@ class AlignmentRetrievalValidator:
         offset = 0
         for batch in spec_loader:
             kwargs = {'adduct_ids': batch['adduct_id'].to(device)} if 'adduct_id' in batch else {}
+            if 'collision_energy' in batch:
+                kwargs['collision_energy'] = batch['collision_energy'].to(device)
+                kwargs['collision_energy_known'] = batch['collision_energy_known'].to(device)
             spec = model.encode_spec(batch["spec_mz"].to(device), batch["spec_intensity"].to(device),
                                      batch["spec_mask"].to(device), normalize=True, **kwargs).float()
             if not torch.isfinite(spec).all():
