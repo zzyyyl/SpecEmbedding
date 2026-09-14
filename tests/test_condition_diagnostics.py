@@ -257,6 +257,7 @@ def test_output_directory_is_exclusive_and_manifest_hashes_outputs(tmp_path):
     assert Path(written["manifest"]).is_file()
     manifest = json.loads(Path(written["manifest"]).read_text(encoding="utf-8"))
     assert manifest["outputs"]["summary.json"]["sha256"] == sha256_file(written["summary"])
+    assert manifest["identity_audit"]["annotation_mismatches"] == 0
     with pytest.raises(FileExistsError):
         write_condition_diagnostic(report, output)
 
@@ -355,3 +356,36 @@ def test_metadata_identity_is_required_or_derived_from_smiles():
         _condition_row(base, 0)
     derived = _condition_row({**base, "smiles": "CC"}, 0)
     assert len(derived["metadata_identity_2d"]) == 14
+
+
+def test_smiles_graph_identity_precedes_inconsistent_annotation():
+    base = {"identifier": "q", "adduct": "[M+H]+", "collision_energy": "30", "smiles": "CC"}
+    row = _condition_row({**base, "inchikey": "ANNOTATED"}, 0)
+    assert row["identity_source"] == "smiles_graph"
+    assert row["annotated_identity_2d"] == "ANNOTATED"
+    assert row["identity_annotation_match"] is False
+    assert row["metadata_identity_2d"] != row["annotated_identity_2d"]
+
+
+def test_validation_metadata_reports_all_effective_identity_annotation_mismatches(tmp_path):
+    path = tmp_path / "metadata.tsv"
+    fields = ["identifier", "smiles", "inchikey", "adduct", "instrument_type",
+              "collision_energy", "fold"]
+    rows = [
+        {"identifier": "v0", "smiles": "CC", "inchikey": "BAD0", "adduct": "[M+H]+",
+         "instrument_type": "Orbitrap", "collision_energy": "20", "fold": "val"},
+        {"identifier": "v1", "smiles": "CCC", "inchikey": "BAD1", "adduct": "[M+Na]+",
+         "instrument_type": "QTOF", "collision_energy": "", "fold": "val"},
+    ]
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, delimiter="\t")
+        writer.writeheader()
+        writer.writerows(rows)
+    result = load_validation_metadata(path, expected_source_query_count=2,
+                                      expected_validation_queries=2, exclusions=())
+    audit = result["identity_audit"]
+    assert audit["effective_validation_rows"] == 2
+    assert audit["rows_with_smiles_graph_identity"] == 2
+    assert audit["annotation_compared_rows"] == 2
+    assert audit["annotation_mismatches"] == 2
+    assert [row["raw_query_index"] for row in audit["mismatch_records"]] == [0, 1]

@@ -148,12 +148,20 @@ Top-k/MRR并核对全部8项输入SHA，与诊断一致。
 `result.json`、`receipt.json`和`project_projection.py`包含准确指标、三个rank差异、原始工件
 路径、输入SHA与运行命令。本次只重用验证分数作CPU统计，未新增forward或读取test预测。
 
-### G5条件诊断预登记：尚未执行
+### G5条件诊断：身份来源修复已验收，待重新执行
 
 2026-09-14完成现有工件盘点后，固定以下CPU诊断；本节先于新分组数值计算提交。
 D14已有A04条件分组，D30已有A12身份平衡描述，D29已有train重复身份可行性；
 它们均未给出A13相对本run fresh A04的条件迁移，或val同身份、同候选的重复测量比较。
 仅填补这两个缺口，不重复生成原报告，也不新增正式attempt。
+
+固定源码`ae4ec7d`的16项专项测试通过；真实CPU执行因raw val 10388的原TSV InChIKey
+注释与既定SMILES推导身份不同而拒绝，未生成最终分组结果。失败命令、日志和实际退出
+回执保留于外部项目根`audits/validation_condition_g5_execution_20260914/`。全部有效val中
+有7条原注释与图推导身份不同：raw 10388–10390与12378–12381。修复按既定SMILES
+图身份绑定index，保留原注释、来源与完整差异清单；18项专项回归通过。后续另用固定
+源码与新目录执行，不删除query或改变既定二维身份协议。合并运行的既有
+两worker验证集成测试停滞并已精确终止，仅专项16项可报告通过，不能写成全部回归完成。
 
 输入固定为A13选中epoch16与该run `baseline_validation/baseline_epoch000.pt`、
 A12选中epoch22的完整验证分数，以及各自候选index和官方v1.5原始TSV的train/val记录。

@@ -373,17 +373,37 @@ def _condition_row(row: Mapping[str, str], raw_query_index: int) -> dict[str, An
         ce_known = parsed_ce is not None
     else:
         raise ValueError("Metadata row has neither collision_energy nor collision_energy_available")
-    identity_value = _field(row, "identity_2d", "inchikey_2d", "inchikey")
-    if _is_missing(identity_value):
-        smiles = _field(row, "smiles", "canonical_smiles", "structure")
-        _require(not _is_missing(smiles),
-                 f"metadata row {raw_query_index} lacks a 2D identity and reliable SMILES")
+    identity_names = ("identity_2d", "inchikey_2d", "inchikey")
+    identity_field = next((name for name in identity_names if name in row), None)
+    annotated_identity = None
+    if identity_field is not None and not _is_missing(row.get(identity_field)):
+        annotated_identity = _canonical_identity(
+            row[identity_field], name=f"metadata row {raw_query_index} annotated identity"
+        )
+    smiles_names = ("smiles", "canonical_smiles", "structure")
+    smiles_field = next((name for name in smiles_names if name in row), None)
+    smiles = _field(row, *smiles_names)
+    if not _is_missing(smiles):
+        # The audited v1.5 identity protocol is the graph-derived 2D
+        # InChIKey.  Keep a source annotation only as an audit comparison:
+        # an inconsistent annotation must not replace the graph identity used
+        # to bind the processed index.
         identity_value = _identity_from_smiles(smiles, name=f"metadata row {raw_query_index}")
-    identity_value = _canonical_identity(identity_value, name=f"metadata row {raw_query_index} identity")
+        identity_source = f"{smiles_field}_graph" if smiles_field is not None else "smiles_graph"
+        annotation_matches = (None if annotated_identity is None else annotated_identity == identity_value)
+    else:
+        _require(annotated_identity is not None,
+                 f"metadata row {raw_query_index} lacks a 2D identity and reliable SMILES")
+        identity_value = annotated_identity
+        identity_source = f"{identity_field}_annotation" if identity_field is not None else "annotated_identity"
+        annotation_matches = None
     return {
         "raw_query_index": int(raw_query_index),
         "identifier": identifier.strip(),
         "metadata_identity_2d": identity_value,
+        "annotated_identity_2d": annotated_identity,
+        "identity_source": identity_source,
+        "identity_annotation_match": annotation_matches,
         "adduct": adduct_text,
         "adduct_group": adduct_group,
         "instrument": instrument_text,
@@ -465,6 +485,27 @@ def load_validation_metadata(
     ordered = [rows[int(index)] for index in expected_indices]
     identifiers = [row["identifier"] for row in ordered]
     _require(len(set(identifiers)) == len(identifiers), "Validation metadata identifiers are not unique")
+    compared = [row for row in ordered if row["identity_annotation_match"] is not None]
+    mismatches = [row for row in compared if not row["identity_annotation_match"]]
+    identity_audit = {
+        "protocol": "massspecgym_v15.identity_from_smiles_preferred",
+        "effective_validation_rows": len(ordered),
+        "rows_with_smiles_graph_identity": sum(row["identity_source"].endswith("_graph") for row in ordered),
+        "rows_with_annotation": sum(row["annotated_identity_2d"] is not None for row in ordered),
+        "annotation_compared_rows": len(compared),
+        "annotation_matches": sum(row["identity_annotation_match"] for row in compared),
+        "annotation_mismatches": len(mismatches),
+        "annotation_missing": sum(row["annotated_identity_2d"] is None for row in ordered),
+        "mismatch_records": [
+            {
+                "raw_query_index": int(row["raw_query_index"]),
+                "identifier": row["identifier"],
+                "annotated_identity_2d": row["annotated_identity_2d"],
+                "computed_identity_2d": row["metadata_identity_2d"],
+            }
+            for row in mismatches
+        ],
+    }
     return {
         "record": record,
         "rows": ordered,
@@ -476,6 +517,7 @@ def load_validation_metadata(
         "raw_query_index_source": "official_val_order" if raw_field is None else "provided_raw_query_index",
         "source_validation_rows": validation_position,
         "excluded_rows_observed": excluded_rows_observed,
+        "identity_audit": identity_audit,
         "source_already_excluded": bool(
             raw_field is not None and validation_position == expected_validation_queries
             and excluded_rows_observed == 0
@@ -931,6 +973,7 @@ def analyze_condition_artifacts(
             "excluded_rows_observed": metadata["excluded_rows_observed"],
             "source_already_excluded": metadata["source_already_excluded"],
         },
+        "identity_audit": metadata["identity_audit"],
         "validation": {
             "queries": len(rows),
             "source_query_count": expected_source_query_count,
@@ -982,7 +1025,8 @@ def write_condition_diagnostic(
     _write_json_exclusive(summary_path, summary)
 
     field_names = [
-        "raw_query_index", "identifier", "identity_2d", "adduct", "adduct_group", "instrument",
+        "raw_query_index", "identifier", "identity_2d", "annotated_identity_2d", "identity_source",
+        "identity_annotation_match", "adduct", "adduct_group", "instrument",
         "instrument_group", "collision_energy_available", "ce_group", "rank_a13", "rank_fresh_a04",
         "rank_a12_epoch022",
     ]
@@ -1010,6 +1054,7 @@ def write_condition_diagnostic(
         "forward_executed": False,
         "selection_or_promotion": False,
         "argv": None if command is None else list(command),
+        "identity_audit": report.get("identity_audit"),
         "inputs": report.get("inputs", {}),
         "outputs": outputs,
         "summary_sha256": outputs["summary.json"]["sha256"],
