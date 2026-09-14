@@ -7,7 +7,7 @@
 | --- | --- | --- |
 | v1.5 全量迁移 | 原矩阵已按用户要求中断，已有部分全量结果；转为单 baseline 优化，论文更新暂停 | [执行计划](../docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)、[数据泄露与准确率排查报告](../docs/massspecgym_data_leakage_report_zh.md)、[身份转换修复](massspecgym_v15_inchi_fix.md) |
 | v1.5 单 baseline 优化 | 全量单seed迭代中，已完成尝试和后续预登记分别记录；Top-k/MRR 的 SOTA 目标未完成 | [逐轮状态](../attempts.md)、[实验卡与决策索引](massspecgym_optimization.md) |
-| 2026-09-15 训练身份频次诊断 | 复用完整 train 分数，检验候选损失与残余 logit 梯度幅度的身份集中度；未登记新模型 | [固定诊断与决策条件](identity_frequency_20260915.md) |
+| 2026-09-15 训练身份频次诊断 | 完整 train 候选损失统计及独立复核已完成；未通过本项训练筛选，未登记新模型 | [诊断、结果与决定](identity_frequency_20260915.md) |
 | 2026-09-12 受控优化批次 | 竞争性假设、原文检索与可证伪诊断；本批最多新增两项正式尝试 | [集中证据与决策](optimization_batch_20260912.md) |
 | 2026-09-13 后续模型优化 | A23/A24验证审计、决定及固定分组补测已完成，均未晋升；A25延后；用户另授权A26条件输入，训练中 | [集中证据与决策](research_generalization_20260913.md)、[A23](../attempt_23.md)、[A24](../attempt_24.md)、[A25](../attempt_25.md)、[A26](../attempt_26.md) |
 | v1.5 测量条件分组补测 | 原冻结21模型及A23/A24完整test、分组审计与原parent配对已完成；A26最终选优后的测试待执行 | [口径与交付索引](grouped_test_evaluation_v15_20260912.md) |
