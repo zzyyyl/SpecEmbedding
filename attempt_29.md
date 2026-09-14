@@ -1,0 +1,101 @@
+# A29：正例均值的批内成对sigmoid
+
+## 状态与主要假设
+
+状态：**实现与预检准备中，未排队、未训练；暂无最终结果**。
+本项属于[多正例目标受控批次](analysis/pairwise_alignment_20260915.md)，本批先执行一项，
+完成审计后才决定是否需要第二项。已审计A12仍为完整协议incumbent。
+
+唯一主要假设：当前平均多正例softmax对异质同结构谱图的概率竞争可能限制检索；
+逐正例独立、强度有界的sigmoid监督有机会改变这种取舍。它不是已发现的训练bug，
+也不是“梯度冲突已被证实”的修复。H2原分数与原论文的支持、反证、协议差异和候选
+比较集中于批次文档。与去耦分母、集合边缘化和负例采样均不同。
+
+## 固定目标与初始化
+
+对本批B条query，`z_ij = scale * cosine(spec_i, mol_j)`，二维身份相同为`M_ij=1`，
+`m_i=sum_j M_ij`，`a_ij=z_ij+b`，固定：
+
+```text
+L_IB = ( sum_ij M_ij/m_i * softplus(-a_ij)
+       + sum_ij (1-M_ij) * softplus(a_ij) ) / B
+L = L_IB + 2 * L_candidate
+```
+
+所有非对角二维正例保留。相同身份的m相同，因此上式转置对称，不再重复计算两遍。
+每query正例项总权重1，负例逐pair权重1，保留A12正例均值的语义；一正例时与SigLIP
+的sum/B相同。此多正例归约是明示本地适配，不声称复现FFF/SigLIP整套模型。
+不引入真值分子式、同义新标签、外部预训练、reranker、负例挖掘或其它未晋升改动。
+
+两塔按seed42原顺序从头初始化，A12权重只用作fresh验证对照，不用于续训。
+原共有参数及随机状态须与A12构造一致；增加一个不消耗RNG的可学习float32 bias。
+共享缩放继承`tau=0.07`的初始定义及学习方式，不另改候选CE温度。
+
+bias在首个真实训练batch的**既有forward**上初始化一次：固定detached logits和M，
+在CPU float64中以80次二分解加权BCE的一维驻点：
+
+```text
+sum_ij [ M_ij/m_i * (sigmoid(z_ij+b)-1)
+       + (1-M_ij) * sigmoid(z_ij+b) ] = 0
+```
+
+边界为`±(max(abs(z))+80)`；必须有正负pair且输入有限。记录原logits/mask、query清单、
+float64根、实际float32 bias及其残差。校准不读取val/test，不另取batch、不额外编码，
+首批照常反传，完整训练计数不减少。validation/eval不得触发校准。bias及已校准标记
+须进入checkpoint，并把bias加入stage2优化器和全局裁剪；检索编码与cosine不使用bias。
+此首批单次校准与FFF先读取多个训练batch不同，不能声称完全隔离了归约或初始化效应。
+
+## Parent、参数与完整协议
+
+Parent为A12 epoch22，checkpoint SHA256
+`dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`；
+本次重新编码完整有效验证集后比较，不直接使用实验卡四舍五入数字。
+
+继承MassSpecGym v1.5完整train194,119、有效val19,423、seed42、六条既定排除索引
+`[7686,7687,7688,8464,8465,8466]`、Mass自然候选最多256、二维身份和无forcing。
+batch128、质量block32、均匀16个自然负身份、候选CE权重2；原GINE/谱图塔、增强、
+AdamW lr及weight_decay均1e-4、100轮及余弦T_max100、patience5、全局梯度裁剪1不变。
+不借此次目标替换改动学习率、batch、预训练或样本范围。
+
+## 诊断、反证与验收
+
+实现先验证独立手算及梯度oracle、正负号、归约、转置、重复身份、首次校准、同批
+继续训练、默认路径一致、bias真实优化及strict保存重载，缺配置/权重/校准标记拒绝。
+完整输入预检绑定固定源码、参数、缓存、query、parent和命令后才使用现有GPU准入。
+
+原始训练记录保存每轮批内正/负项、正例数量分布、bias与scale、反事实softmax正例
+排斥质量；这类统计不直接决定checkpoint。数学上移除正例排斥只是实施检查。
+机制预测是：保留困难测量监督时，完整验证前列收益不再以明显较深排名退步为代价。
+选优后复用完整验证排名，按fresh parent的rank=1、2–20、>20以及验证二维身份
+单/多次测量分组报告配对迁移，检查改善是否集中于少数组、是否伴随原正确query退步。
+这些组仅作机制解释，不改完整验证选优规则，不据组分数追加参数扫描。
+
+既定checkpoint规则为完整验证Top-1优先、MRR破同分。至少一项Top-k提高超过0.2个
+百分点，全部Top-1/5/10/20退步不超过0.2个百分点且MRR退步不超过0.002，才进入晋升
+复核。训练结束不等于完成审计；须核对每轮全量计数、实际loss配置、同一checkpoint、
+原轨迹、fresh parent和最终决定。若只改善辅助统计、前列改善伴深层超容差退步，或无
+检索收益，记录未晋升，不以数学性质解释成成功；不把本地适配失败外推为原论文无效。
+
+冻结验证选择与决定后，保留checkpoint并补测完整test17,556条、simulation及全部
+既定条件组，分别报告Mass/Formula、覆盖和失败分母。同query同evaluator比较，不用
+test或其子集选择设置。单seed及反复验证选模的限制保留，不宣称显著性、泛化或SOTA。
+
+## 缓存、资源与工件入口
+
+token/规范图/候选构造不变，来源匹配时只读复用；新的loss配置、首批校准、学习
+embedding、checkpoint、日志与runtime独立保存，不能继承旧模型分数。
+所有数据工件位于`/data1/zyl/SpecEmbedding/`，固定源码位于`/data1/zyl/repos/`。
+预计不增加峰/候选图编码量，仅增加一个参数和B×B小矩阵运算；实际耗时及显存仍须
+测量。A12的27轮累计5.284小时只作已知成本参照，不是本次时长承诺。
+
+GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、连续120秒及最终复查；
+每卡最多一个本项目阶段。使用独立固定源码/config/output/runtime，后台单次派发，
+每GPU阶段重新等待，不叠加监测器或自动重试。
+
+拟定运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a29_20260915_topk256/`。
+拟定审计根：`/data1/zyl/SpecEmbedding/audits/optimization_a29_sigmoid_20260915/`。
+这些目前仅为预登记路径。准备完成后集中绑定source commit、输入预检、派发请求及
+首批校准回执；正式工件为运行根的`alignment42_topk256/alignment_selection.json`、
+`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
+`alignment42_topk256/resources/`、`status.json`和`runner.log`。独立完成审计、晋升决定
+及固定测试分组入口须在实际生成后回填，不预填运行结果。
