@@ -994,7 +994,7 @@ def analyze_condition_artifacts(
             "Associations are descriptive and do not establish that CE or instrument inputs would improve A13.",
             "A13 only used observed adduct FiLM; CE comparisons are known versus missing, not numeric CE matching.",
             "Matched diagnostics require identical candidate indices, valid masks and positive masks within identity.",
-            "Fewer than 20 identities or 100 queries on one side are descriptive-insufficient; no p-values are computed.",
+            "Fewer than 20 identities or 100 queries in the matched union are descriptive-insufficient; no p-values are computed.",
             "No training, forward pass, test score, final decision or promotion is performed.",
         ],
     }

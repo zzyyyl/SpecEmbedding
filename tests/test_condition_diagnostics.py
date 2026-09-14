@@ -205,6 +205,9 @@ def test_missing_ce_is_retained_and_empty_or_small_contrasts_are_descriptive(tmp
                     if item["name"] == "ce_known_vs_missing")
     assert contrast["status"] == "matched"
     assert contrast["descriptive_insufficient"] is True
+    assert contrast["descriptive_limit"] == (
+        "fewer than 20 identities or 100 queries in the matched union"
+    )
     assert contrast["a_queries"] > 0 and contrast["b_queries"] > 0
     empty = next(item for item in report["models"]["a13"]["matched"]["contrasts"]
                  if item["name"] == "orbitrap_vs_qtof")
@@ -283,6 +286,7 @@ def test_descriptive_threshold_uses_matched_union_not_each_side():
     assert result["a_queries"] == result["b_queries"] == 50
     assert result["matched_union_denominator_coverage"] == pytest.approx(1.0)
     assert result["descriptive_insufficient"] is False
+    assert result["descriptive_limit"] is None
 
 
 def test_library_requires_all_seven_sha_bindings_unless_fixture_is_explicit(tmp_path):
