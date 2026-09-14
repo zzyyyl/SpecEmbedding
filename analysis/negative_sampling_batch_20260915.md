@@ -44,8 +44,7 @@ split及冻结的外部基础编码器，不能直接排到本项目官方split�
 另已读取[arXiv 2210.11773v1](https://arxiv.org/html/2210.11773v1)。§4.1 Eq.(4)以
 `exp(-a*(s_negative-s_positive-b)^2)`分配概率；§5.3/Table5替换两种检索器的采样，
 Table6比较确定性近邻与概率采样。参考取值a=0.5、b=0来自该文，非本地调优结果。
-[官方代码](https://github.com/microsoft/SimXNS/tree/main/SimANS)的精确采样接线与版本
-仍须完成核验后绑定。原文是文本检索、外部语言预训练与已有模型续训；本地固定
+原文是文本检索、外部语言预训练与已有模型续训；本地固定
 Mass池、二维去重、随机初始化及热身属于明确适配。尤其不能把合法异构体负例称为
 原论文讨论的漏标正例，不能预设“去除伪负例”是本地收益原因。
 
@@ -53,12 +52,31 @@ Mass池、二维去重、随机初始化及热身属于明确适配。尤其不�
 [TriSampler，arXiv 2402.11855v1](https://arxiv.org/html/2402.11855v1)，Method Eq.(5)
 先按正负得分差构造中间池，Eq.(6)再用`ReLU(s(pos,neg)-s(query,neg))`采样。
 实验Table4/5分别检查候选来源与分布；并非单独增加正负分子相似度就代表完整方法。
-官方代码来源、两阶段数量及零支持处理仍待核验。文本点积尺度和模型续训与本地归一化
+本轮未找到可核验的原作者官方实现；论文没有给出唯一中间池数量及零支持处理。
+不以ReSa2仓库替代TriSampler原作者实现。文本点积尺度和模型续训与本地归一化
 跨模态空间不同；直接复用数值阈值或把第二阶段删掉都不能当成原方法复现。
 
 原文已归档为`/data1/zyl/papers/SimANS_EMNLP2022.pdf`与
 `/data1/zyl/papers/2402.11855v1_TriSampler.pdf`，各自相邻`.source.json`保存来源、字节数
 和SHA-256；未下载外部模型权重或训练数据。
+
+### SimANS官方实现与原文的区别
+
+主代理独立沿MS-Pas训练入口核验官方commit
+`0163380c69533be0112142ee6ba25f43bc9246bc`：
+
+- [README示例](https://github.com/microsoft/SimXNS/blob/0163380c69533be0112142ee6ba25f43bc9246bc/SimANS/README.md)
+  为平方分数差核及`random.choices`；不能以README代表全部实际接线。
+- [实际数据集类](https://github.com/microsoft/SimXNS/blob/0163380c69533be0112142ee6ba25f43bc9246bc/SimANS/utils/MARCO_until_new.py#L124)
+  的`Rocketqa_v2Dataset`使用`exp(-3*abs(negative-positive))`，再以重复抽样、set去重、
+  移除已选条目和截断构造最终集合。最终集合非有放回，也不应声称等同标准加权无放回。
+- [候选生成](https://github.com/microsoft/SimXNS/blob/0163380c69533be0112142ee6ba25f43bc9246bc/SimANS/co_training/co_training_generate.py#L153)
+  取前200条并排除已知正例，未召回的正例分数置0；数据集类对此另取尾部负例。
+  本地不能把真实零分数当成缺失，也不沿用该隐式分支。
+
+A27诊断明确采用论文平方核，不在上述核之间扫描；精确正例分数、二维去重及稳定
+无放回是本地明示定义。只读源码归档在`/data1/zyl/repos/SimXNS/`，版本及逐文件SHA见
+`/data1/zyl/papers/simans_source_20260915_r1.json`；没有执行外部实现。
 
 ## 竞争解释、诊断与决定
 
@@ -74,6 +92,13 @@ Mass池、二维去重、随机初始化及热身属于明确适配。尤其不�
 原始目录为`/data1/zyl/SpecEmbedding/audits/train_candidate_refresh_feasibility_20260912/`
 下`gpu_queue/measurement/`，以及A22运行根`score_pool_refresh/`。
 新增诊断另存`/data1/zyl/SpecEmbedding/audits/negative_sampling_20260915/`，当前尚未生成结果。
+
+首轮N1诊断已交由指定Luna/max子代理实现，尚未运行真实数据。正例分数固定取该query
+监督exact-target-SMILES在自然池中的源分数；缺失时明确记录并阻止正式准入，不改为
+有利的正例聚合。负身份分数沿用A22的logmeanexp，使用来源checkpoint的同一scale。
+概率核在log空间用无放回采样重放，核验小池、别名与数值极端；按原正例rank1、2–20、
+>20分层报告，不从这些结果挑核参数。N2先检查同源分子表示的几何支持，不假造完整
+两阶段实现，也不将几何支持当作梯度改善或检索收益。
 
 在写入实际训练配置前，固定正例/别名分数定义、无放回规则、短池与零支持处理和
 数值尺度；完成官方代码对照、真实全量CPU重放及成本检查。若需要修改这些选择，
