@@ -45,7 +45,8 @@ Mass 自然候选不同，不能把分类器平衡收益移植为本地检索预
   二维身份，最多16个原均匀负身份，所有正例别名从负池排除。
 - 直接复用 N1 输出保存的 `a12_reference_counts`、molecule/source positions；从 D33
   float32 cosine 分数还原这些源位置，乘同一 scale `20.204153060913086`。
-  不重新抽负例，不用 N1/N2 的改动采样替代 A12。
+  scale 同时核对原 checkpoint 绑定的回执。每个负身份使用原来抽中的单个 source 分数，
+  不作 logmeanexp/max 等身份分数聚合，不重新抽负例，不用 N1/N2 的改动采样替代 A12。
 - 对每 query 保存 `CE=logsumexp(z_positive,z_negatives)-z_positive`、
   `q=1-p_positive=-expm1(-CE)`。`2*q` 是该 query 未归约 CE 对其 logits 的 L1 梯度幅度，
   **不是参数梯度范数**，不衡量方向、跨 query 抵消、in-batch 项或 Adam 的实际更新。
@@ -55,8 +56,10 @@ Mass 自然候选不同，不能把分类器平衡收益移植为本地检索预
 - 固定频数组：1、2–3、4–7、8–15、16–31、32–63、64–127、128+。
   另取训练身份数最高10%，截止频数的并列身份全部纳入并报告实际比例。
   汇总各组身份数、query数、CE/q总贡献与均值、身份等权均值；保留完整逐身份表。
+  同时报告 `q_share / query_share`，区分数量占比与每 query 残余强度。
 - 固定合法负身份数量层：11–64、65–128、129–255。分层不是独立化学难度控制，
-  不消除结构/测量混杂。报告空层，不因结果改分层。
+  不消除结构/测量混杂。报告空层，不因结果改分层；“主要层”固定指 query 数最多的一层，
+  在层内比较同一全局高频身份集合的 `q` 占比是否过半及每 query `q` 是否不高于其余身份。
 - 从 A12 `stage2_epoch022.npy` 及 JSON `batch_sizes` 核验完整 query 无重复遗漏，
   统计每 batch 独立身份数、重复列数、每 query 正身份 multiplicity；不生成新 batch。
 - 保存全部输入/源码 SHA-256、逐 query/身份输出、汇总、实际退出和成本；独立核验
