@@ -923,6 +923,18 @@ def _validate_prepared_arrays(prepared_dir: Path, manifest: Mapping[str, Any], s
     return arrays[0], arrays[1], arrays[2], rows
 
 
+def _initialize_encode_device(model: nn.Module, target_device: torch.device) -> nn.Module:
+    """Move the model before resetting CUDA peak-memory accounting.
+
+    ``Module.to`` may create the CUDA context and allocator for a previously
+    untouched device.  Resetting peak statistics before that move can therefore
+    fail with ``Invalid device argument`` on a fresh process.
+    """
+    model = model.to(target_device)
+    torch.cuda.reset_peak_memory_stats(target_device)
+    return model
+
+
 def encode_prepared(*, prepared_dir: str | Path, output_dir: str | Path, runtime_root: str | Path,
                     kind: str, checkpoint: str | Path | None = None,
                     pretraining_dir: str | Path | None = None,
@@ -946,8 +958,7 @@ def encode_prepared(*, prepared_dir: str | Path, output_dir: str | Path, runtime
     )
     _validate_model_dataset_binding(model_receipt, prepare_manifest)
     target_device = torch.device(device)
-    torch.cuda.reset_peak_memory_stats(target_device)
-    model = model.to(target_device)
+    model = _initialize_encode_device(model, target_device)
     model_state_before = _tensor_state_digest(model.state_dict())
     result: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,

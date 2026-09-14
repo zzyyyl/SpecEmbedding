@@ -15,6 +15,7 @@ from SpecEmbedding.utils.spectrum_transfer_diagnostic import (
     DiagnosticError,
     _extract_spectrum_state,
     _fixed_pairs,
+    _initialize_encode_device,
     _load_audit_inventory,
     _margin_stats,
     _model_spec_config,
@@ -148,6 +149,24 @@ def test_gpu_timing_synchronizes_before_wall_clock(monkeypatch):
     assert timing["process_max_rss_bytes"] == 33
     assert timing["cuda_peak_allocated_bytes"] == 11
     assert timing["cuda_peak_reserved_bytes"] == 22
+
+
+def test_encode_device_is_initialized_before_peak_memory_reset(monkeypatch):
+    events = []
+
+    class FakeModel:
+        def to(self, device):
+            events.append(("to", device))
+            return self
+
+    monkeypatch.setattr(torch.cuda, "reset_peak_memory_stats",
+                        lambda device: events.append(("reset", device)))
+    device = torch.device("cuda:0")
+
+    model = _initialize_encode_device(FakeModel(), device)
+
+    assert events == [("to", device), ("reset", device)]
+    assert isinstance(model, FakeModel)
 
 
 def test_nonfinite_input_is_rejected_before_forward():
