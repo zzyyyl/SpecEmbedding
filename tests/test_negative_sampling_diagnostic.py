@@ -532,6 +532,13 @@ def test_per_query_npz_fields_preserve_a12_and_a22_source_pairs() -> None:
 
 def test_input_record_map_strips_pool_metadata_before_rehash(tmp_path: Path) -> None:
     candidates, measurement = _synthetic_bundles()
+    measurement_path = tmp_path / "measurement.bin"
+    measurement_path.write_bytes(b"nested measurement")
+    measurement_record = _record(measurement_path)
+    measurement.artifact_records["nested"] = {
+        "expected": {**measurement_record, "dtype": "<f4", "shape": [1]},
+        "observed": measurement_record,
+    }
     pool_path = tmp_path / "pool.pkl"
     pool_path.write_bytes(b"synthetic pool")
     artifact = {
@@ -549,6 +556,8 @@ def test_input_record_map_strips_pool_metadata_before_rehash(tmp_path: Path) -> 
     records = _input_record_map(candidates, measurement, {
         "checkpoint": _record(pool_path),
     }, reference, reference)
+    assert records["measurement.nested"] == measurement_record
+    assert input_records_after({"measurement.nested": records["measurement.nested"]})["measurement.nested"] == measurement_record
     assert records["a22_sample"] == _record(pool_path)
     assert "artifact_kind" not in records["a22_sample"]
     assert input_records_after({"a22_sample": records["a22_sample"]})["a22_sample"] == records["a22_sample"]

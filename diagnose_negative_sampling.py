@@ -81,6 +81,9 @@ def _input_record_map(candidates: Any, measurement: Any, checkpoint: dict[str, A
 
         if not isinstance(record, dict):
             return record
+        observed = record.get("observed")
+        if isinstance(observed, dict):
+            record = observed
         return {
             key: record[key]
             for key in ("path", "bytes", "sha256")
