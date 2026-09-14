@@ -349,7 +349,7 @@ A25也继续延后，不能因已有实现或测试子集得分启动。当前�
 ## 谱图预训练的后续诊断计划
 
 2026-09-15用户提出将谱图预训练纳入后续计划，并指出旧权重可能需要重训。
-状态为**诊断待执行，未登记或派发新的正式模型尝试**。A12及A26采用随机初始化；
+状态为**G6后台诊断已启动，未登记或派发新的正式模型尝试**。A12及A26采用随机初始化；
 当前A26的实际`initialization_receipt.json`记录未加载parent或谱图预训练权重。
 
 已有证据分成两类：
@@ -416,8 +416,23 @@ A20下游选中epoch16、A12选中epoch22。预训练权重同时是A20下游的
 下游终点下降，只支持进一步区分目标错配与迁移变化，不直接判定灾难性遗忘。
 有效秩高低、谱间margin和固定权重差异均不能代替正式检索收益。
 
-当前为实现审核与CPU输入准备阶段，尚无表示结果或新增正式训练。新输出、runtime和
+实现与实际CPU严格加载核验完成，后台流程已单次启动，尚无表示结果或新增正式训练。新输出、runtime和
 固定源码独立；GPU编码接入现有显存准入（10,000 MiB、利用率仅记录、30秒/120秒及
 最终复查），先使用物理GPU1以保持A26占用GPU0时每卡一个项目阶段。每个后续GPU
 阶段重新准入；失败保留工件并停止，不自动覆盖重试。全量`h/z`三状态约2.6 GB，
 实际GPU时间、显存和CPU成本随执行回执记录，不作提速或检索收益承诺。
+
+固定源码为`/data1/zyl/repos/SpecEmbedding-g6-transfer-20260915/`，commit `edac8fb`；
+相关测试57通过、1项可选tmux集成跳过，Ruff、compileall与diff检查通过；编排的顺序、
+逐GPU阶段准入、失败停止和永久单次锁经独立合成验证。只读CPU加载还核验三个模型
+与实际数据/tokenizer绑定且未初始化CUDA；实现核验不代表诊断或实验完成。
+
+实际工件根为`/data1/zyl/SpecEmbedding/audits/spectrum_transfer_20260915/`：
+`dispatch/request.json`保存精确七阶段命令、配置与输入SHA，`dispatch/review.json`
+记录实现验收，`dispatch/submission.json`仅记录tmux提交；真实阶段/退出码查看
+`controller/controller_status.json`、`controller/stages/`与`controller/logs/`，GPU等待
+日志为`controller/controller.log`。`inputs/prepare_manifest.json`、`encoded/`和
+`summary/`分别保存全量输入、逐模型表示和诊断统计；尚未生成的工件不是完成证据。
+独立socket为`/data1/zyl/SpecEmbedding/rt/g6.sock`，runtime位于同级`g6/`。
+流程直接复用`gpu_pool.wait_for_any_gpu`，不叠加外部tmux派发监测器；后续任务需先确认
+本流程GPU阶段/进程终态，不能因显存仍有余量就与其占用同一卡。
