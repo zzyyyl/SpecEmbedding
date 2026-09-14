@@ -196,6 +196,81 @@ def _audit_saved_scores(payload: dict[str, Any], index: dict[str, Any]) -> dict[
     return metrics
 
 
+def _relative_artifact_path(value: Any, field: str, *, basename: bool = False) -> Path:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"Missing terminal diagnostic {field}")
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts or path == Path("."):
+        raise ValueError(f"Terminal diagnostic {field} must be a relative artifact path")
+    if basename and path.name != value:
+        raise ValueError(f"Terminal diagnostic {field} must be a file name")
+    return path
+
+
+def _load_terminal_weight_records(output: Path, epochs: list[int], history: dict[int, dict[str, Any]],
+                                  state_audit: dict[str, Any]) -> dict[int, dict[str, Any]]:
+    """Load producer receipts for fields omitted from the compact audit report.
+
+    ``audit_weight_averaging`` validates each receipt but deliberately returns a
+    compact record.  The terminal consumer needs the source and artifact fields
+    from the original ``epochNNN.json`` receipt, so resolve and validate that
+    contract before any optional model construction or GPU work.
+    """
+
+    audit_records = state_audit.get("records")
+    if not isinstance(audit_records, list):
+        raise ValueError("Weight-averaging audit has no compact records")
+    weight_root = output / "weight_averaging" / "stage2"
+    records: dict[int, dict[str, Any]] = {}
+    expected_receipt_keys = {
+        "schema_version", "policy", "stage", "epoch", "window_size", "source_epochs",
+        "source_student_state_sha256", "source_student_artifact_sha256", "student_artifact",
+        "student_artifact_sha256", "student_state_tensor_sha256", "mean_artifact", "mean_artifact_sha256",
+        "mean_state_tensor_sha256", "parameter_names", "receipt_sha256", "accumulation_dtype",
+    }
+    for epoch in epochs:
+        audit_index = epoch - 1
+        if audit_index >= len(audit_records) or not isinstance(audit_records[audit_index], dict):
+            raise ValueError(f"Weight-averaging audit has no record for terminal epoch {epoch}")
+        audit_record = audit_records[audit_index]
+        receipt_path = weight_root / f"epoch{epoch:03d}.json"
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except FileNotFoundError as error:
+            raise ValueError(f"Missing weight-averaging receipt at epoch {epoch}") from error
+        if not isinstance(receipt, dict) or set(receipt) != expected_receipt_keys:
+            raise ValueError(f"Invalid terminal weight-averaging receipt schema at epoch {epoch}")
+        if (receipt.get("epoch") != epoch or audit_record.get("epoch") != epoch
+                or audit_record.get("mean_state_tensor_sha256") != receipt["mean_state_tensor_sha256"]
+                or audit_record.get("source_epochs") != receipt["source_epochs"]):
+            raise ValueError(f"Terminal weight-averaging receipt/audit binding mismatch at epoch {epoch}")
+        source_hashes = receipt["source_student_state_sha256"]
+        source_epochs = receipt["source_epochs"]
+        if (not isinstance(source_hashes, list) or not source_hashes
+                or not isinstance(source_epochs, list) or not source_epochs
+                or source_epochs[-1] != epoch
+                or source_hashes[-1] != receipt["student_state_tensor_sha256"]):
+            raise ValueError(f"Invalid terminal student source binding at epoch {epoch}")
+        student_name = _relative_artifact_path(receipt["student_artifact"], "student_artifact", basename=True)
+        mean_name = _relative_artifact_path(receipt["mean_artifact"], "mean_artifact", basename=True)
+        if not (weight_root / student_name).is_file() or not (weight_root / mean_name).is_file():
+            raise ValueError(f"Missing terminal weight-averaging artifact at epoch {epoch}")
+
+        history_record = history.get(epoch)
+        if not isinstance(history_record, dict):
+            raise ValueError(f"Missing retrieval history record at epoch {epoch}")
+        mean_validation_name = _relative_artifact_path(
+            history_record.get("mean_validation_artifact"), "mean_validation_artifact"
+        )
+        validation_name = _relative_artifact_path(history_record.get("validation_artifact"), "validation_artifact")
+        if mean_validation_name != validation_name:
+            raise ValueError(f"Mean/raw validation artifact binding differs at epoch {epoch}")
+        if not (output / mean_validation_name).is_file():
+            raise ValueError(f"Missing mean validation artifact at epoch {epoch}")
+        records[epoch] = receipt
+    return records
+
+
 def run_diagnostic(args: argparse.Namespace) -> dict[str, Any]:
     if args.diagnostic_output.exists():
         raise FileExistsError(f"Diagnostic output must be new: {args.diagnostic_output}")
@@ -218,6 +293,7 @@ def run_diagnostic(args: argparse.Namespace) -> dict[str, Any]:
         expected_parameter_names=parameter_names,
     )
     history = {record["epoch"]: record for record in stage["retrieval_history"]}
+    weight_records = _load_terminal_weight_records(output, epochs, history, state_audit)
     expected_index = selection.get("validation_index")
     if not isinstance(expected_index, dict):
         raise ValueError("Selection has no validation-index binding")
@@ -287,12 +363,14 @@ def run_diagnostic(args: argparse.Namespace) -> dict[str, Any]:
     raw_ranks, mean_ranks, rows = [], [], []
     for epoch in epochs:
         record = history[epoch]
-        weight_record = state_audit["records"][epoch - 1]
-        student_path = output / "weight_averaging" / "stage2" / f"student_epoch{epoch:03d}.pth"
+        weight_record = weight_records[epoch]
+        weight_root = output / "weight_averaging" / "stage2"
+        student_path = weight_root / weight_record["student_artifact"]
         student_payload = torch.load(student_path, map_location="cpu", weights_only=False)
         student_state = student_payload["state_dict"]
         student_sha = state_tensor_sha256(student_state)
-        if student_sha != weight_record["source_student_state_sha256"][-1]:
+        if (student_sha != weight_record["source_student_state_sha256"][-1]
+                or student_sha != weight_record["student_state_tensor_sha256"]):
             raise ValueError(f"Terminal student state binding mismatch at epoch {epoch}")
         model.load_state_dict(student_state, strict=True)
         raw_artifact_name = f"raw_validation/raw_terminal_epoch{epoch:03d}.pt"
@@ -312,7 +390,7 @@ def run_diagnostic(args: argparse.Namespace) -> dict[str, Any]:
         _check_artifact_binding(mean_payload, expected_index, index, expected_queries, mean_sha, "fixed_window_mean", epoch,
                                 mean_name)
         mean_model_name = weight_record["mean_artifact"]
-        mean_model_path = output / "weight_averaging" / "stage2" / mean_model_name
+        mean_model_path = weight_root / mean_model_name
         mean_model_payload = torch.load(mean_model_path, map_location="cpu", weights_only=False)
         if (mean_model_payload.get("kind") != "mean"
                 or mean_model_payload.get("state_tensor_sha256") != mean_sha
