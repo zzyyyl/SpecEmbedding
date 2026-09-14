@@ -116,6 +116,11 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
 原失败目录保留。新缓存完整绑定train194,119/有效val19,423，原始CE与实际输入独立
 复核通过，缺失样本保留且无预处理CE丢失，未改动CE变换、候选或划分。
 
+完整test的Mass/Formula输入与分子图缓存已在训练期间完成CPU准备和审计。新旧输入的
+全部query、候选顺序、二维身份及峰序列一致；因评价构造代码指纹变化，使用重新绑定的
+独立缓存，未放宽来源检查。该准备不产生模型分数。最终验证选优、完成审计和决定冻结后，
+A12与A26将使用同一新版evaluator重新推理并作配对分组比较，不直接混用旧版A12预测。
+
 当前集中工件入口：
 
 - 正式固定源码：`/data1/zyl/repos/SpecEmbedding-a26-conditions-r1-20260914/`（`5bdb5a6`）；
@@ -134,6 +139,12 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
   `controller/start.json`与日志记录原进程，结束后才生成`controller/exit.json`。
 - 实际设备、原进程与初始化验收：同审计根的`formal_start_review.json`，对应运行根
   `alignment42_topk256/initialization_receipt.json`；只证明正式启动与配置一致。
+- 分组评价CPU准备验收：同审计根的`grouped_cpu_readiness.json`，对应
+  `grouped_input_review/`、`grouped_input_preparation/`及`grouped_graph_preparation/`；
+  两种候选各保留17,556条query，图缓存分别完整审计782,687/549,672个分子。
+- 测试输入与图缓存：`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a24_20260914_topk256/a26_new_evaluator/`，
+  读取`inputs/{mass,formula}/receipt.json`及`graph_cache/{mass,formula}/audit.json`。
+  审核后的后续命令与依赖集中在上述审计根`completion_plan/`；模型相关阶段仍须绑定最终选优与决定，尚未派发。
 - 实际运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a26_20260914_topk256/`，
   `inputs_and_commands.json`固定全量输入与阶段命令；`status.json`、`runner.log`为实时入口。
   独立socket为`/data1/zyl/SpecEmbedding/rt/a26.sock`，运行缓存为`/data1/zyl/SpecEmbedding/rt/a26/`。
