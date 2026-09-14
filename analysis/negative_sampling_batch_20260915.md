@@ -1,6 +1,6 @@
 # 自然负例采样后续受控批次
 
-状态：**N1主诊断及独立读回已完成，待早晚训练阶段敏感性检查；尚未派发新增训练**。
+状态：**N1主诊断及独立读回已完成，早晚阶段敏感性检查在CPU运行；尚未派发新增训练**。
 用户已授权比较不同负例采样，并在资源允许时使用物理GPU0/1运行独立实验。
 本批最多新增两项，先核验A27，再依据诊断与完整验证决定是否执行A28；不以填满两卡或
 尝试数量代替依据。A26及其完成审计、分组评价保持原计划。
@@ -38,6 +38,13 @@ JESTR正式版§2.3采用末段附加候选余弦正则；MSAlign v1 §3 Eq.(5)�
 原文：[JESTR](https://academic.oup.com/bioinformatics/article/41/7/btaf354/8165426)、
 [MSAlign v1](https://arxiv.org/html/2605.19752v1)。MSAlign相关消融使用其formula-based
 split及冻结的外部基础编码器，不能直接排到本项目官方split成绩旁。
+
+重新联网读取[MS-MOLE v1附录D/Table 5](https://arxiv.org/html/2602.16507v1#A4)：
+其Emb-Cos模型改用PubChem中按Morgan Tanimoto排序的负例，并未超过原Mass候选训练。
+这同时改变候选来源、结构分布与池大小，不能隔离证明“难负例无效”，也不是模型分数
+采样；它支持本轮保留自然池、只检验池内选择。其指纹身份与逐指标checkpoint选优差异、
+官方源码版本和已保存PDF沿用[R02](massspecgym_optimization.md#r02指纹学习目标与额外输入条件)，
+本次重读不改变既有候选预算及评价协议。
 
 **N1：正例相对分数采样。**
 [SimANS，EMNLP 2022正式版](https://aclanthology.org/2022.emnlp-industry.56.pdf)，
@@ -136,6 +143,17 @@ N1与均匀参考总体仅重合1.07个身份，与A22重合4.32个；它并未�
 主快照同时支持“困难query上有独立选择”与“已排对query上强化高分挖掘”两种解释；
 需要确认训练早晚是否同样集中，再判断其信息价值与A22深层排名退步风险。固定分数
 分布改变不证明梯度、训练或验证收益，也不根据这些结果扫描Gaussian核参数。
+
+阶段敏感性检查已用独立CPU进程实际启动，每阶段完整194,119条，分别绑定A22自身
+source epoch5/30的模型状态、scale、scores/mask及query映射。复用固定`8459cf4`的
+N1纯数组诊断，不重复采样A12/A22参考，不读取分子embedding bank、val或test；输出
+明确标为`sensitivity_only`，缺少参考所致的`formal_report_eligible=false`不代表数据失败。
+工件根为`/data1/zyl/SpecEmbedding/audits/n1_a22_stage_sensitivity_20260915/`：
+`dispatch/`保存固定适配器、单次启动器、测试及精确请求，`controller/`保存实际身份、
+日志、永久锁及最终退出回执，`results/`保存两个来源各自的summary/逐query NPZ与总manifest。
+runtime为外部`rt/n1stage/`，独立socket为`rt/n1stage.sock`；CPU显式隐藏CUDA、线程数1。
+审核修正了丰富文件记录比较及分析后重哈希的位置，独立11项合成检查通过；
+尚无阶段检查结论，不将启动或测试通过视为正式模型收益。
 
 原CLI在汇总嵌套工件记录时漏存了部分后置指纹，独立读回发现后已用原绑定D33回执
 逐项重哈希scores、mask、query映射及encoded标记，全部一致；未使用的分子bank只核对
