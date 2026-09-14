@@ -5,6 +5,7 @@
 
 当前完整协议incumbent为A12；[A24 simulation专项](attempt_24.md)已完成、未晋升，后续候选依据见[研究记录](analysis/research_generalization_20260913.md)。
 每次只改一个主要假设，按本轮fresh parent比较，不自动组合未晋升改动。
+谱图预训练已完成A20对照；后续先做[预训练迁移诊断](analysis/research_generalization_20260913.md#谱图预训练的后续诊断计划)，尚未登记新的正式训练。
 
 - [x] ~~**[A01](analysis/massspecgym_optimization.md#a01按完整验证检索选择-alignment-checkpoint)**｜按完整验证检索选择checkpoint｜已完成，未晋升｜Top-1 5.67%，MRR 0.1305；MRR及其余Top-k下降。~~
 - [x] **[A02](analysis/massspecgym_optimization.md#a02质量邻近分组的全量-batch)**｜改用质量邻近batch｜已完成，已晋升｜Top-1 7.57%，MRR 0.1816；各项指标改善。
