@@ -2,10 +2,13 @@
 
 ## 状态与结果
 
-状态：**训练及入口验证审计结束，独立复核与末段机制诊断中；暂无最终结果**。
+状态：**训练及独立验证复核已完成，末段机制诊断失败待修复；最终决定尚未冻结，暂无最终结果**。
 用户优先要求的[A24 simulation专项](attempt_24.md)已完成且未晋升。
 本项实现经独立审核和主机CPU回归后，以`481f35d`提交并推送；真实完整输入预检已通过，
-fresh A12重编码、32轮完整训练及入口验证审计已完成；独立复核、末段诊断和最终决定仍待完成。
+fresh A12重编码、32轮完整训练及独立CPU重放已完成；两份完整审计报告一致。
+末段诊断的完整CPU预检通过，GPU阶段读取审计记录时因缺失
+`source_student_state_sha256`字段退出；正在核对生产与读取契约，原日志、目录和锁保留。
+修复后使用独立诊断源码与输出，不重训，不改末五轮窗口或选优。
 CPU独立重放与启动回执的两组完整state指纹及参数名指纹一致，确认seed42从头初始化。
 原控制器退出码为0，tmux保留的僵尸PID不代表训练仍在执行；各后续GPU阶段分别执行既定准入。
 本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)的预登记候选；
@@ -18,7 +21,17 @@ CPU独立重放与启动回执的两组完整state指纹及参数名指纹一致
 
 沿用MassSpecGym v1.5、官方structure-disjoint划分、Mass自然候选、二维InChIKey与
 既定候选/并列规则，seed42；完整train194,119条，val19,429条保留六项排除后19,423条。
-最终只报告同一选中checkpoint的Top-1/5/10/20和MRR，与本run fresh A12比较。
+已选中同一均值checkpoint为epoch27（来源raw epoch23–27），训练停止于epoch32。
+以下为已独立复核的完整验证指标，尚不代表末段诊断、最终决定或测试完成。
+
+| 同一选中模型 | Top-1（%） | Top-5（%） | Top-10（%） | Top-20（%） | MRR |
+| --- | --- | --- | --- | --- | --- |
+| 本run fresh A12 | 17.3351 | 40.7610 | 55.6454 | 67.5024 | 0.292646 |
+| A23 epoch27 | 18.4678 | 41.2295 | 54.5899 | 66.8434 | 0.300377 |
+| 差值（百分点，MRR为原值） | +1.1327 | +0.4685 | −1.0554 | −0.6590 | +0.007731 |
+
+同query Top-1新增命中1,523、丢失1,303，净增220。Top-10/20退步超过原门槛，
+不满足整体晋升条件；正式决定须结合预登记末段诊断后冻结，不临时放宽标准。
 实现、输入准备和诊断均不能写成模型完成或晋升；不以test或其条件组选择设置。
 
 ## Parent、主要假设与执行依据
@@ -117,7 +130,7 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 实际正式运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a23_20260914_topk256/`。
 固定源码：`/data1/zyl/repos/SpecEmbedding-a23-weightavg-20260914/`，detached
 `481f35d7dde9da2fdbff4bcfd1c46e2f8354f3d2`；独立runtime为外部项目根`rt/a23f0/`。
-训练轨迹已结束，原入口`optimization_audit.json`已生成；独立复核、末段诊断与最终决定尚未完成。
+训练轨迹已结束，原入口`optimization_audit.json`与独立重放逐字段一致；末段诊断与最终决定尚未完成。
 
 | 内容 | 计划位置 |
 | --- | --- |
@@ -131,6 +144,8 @@ cuda:0。分组补测如恢复，可独立安排在物理GPU1；当前不为填�
 | 单次派发与退出 | 外部项目根`audits/optimization_a23_launch_20260914/`，保留`request.json`、`dispatch.lock`、`process.json`、`controller.log`及退出后生成的`exit.json` |
 | 初始化及设备复核 | 同一launch目录`initialization_replay_review.json`，绑定原初始化回执、CPU重放指纹与训练进程身份 |
 | 完成审计、机制诊断与决定 | run内`optimization_audit.json`已生成；独立复核位于外部项目根`audits/optimization_a23_20260914/`，末段诊断位于run内`terminal_diagnostic/`，其余验收前不预填完成状态 |
+| 独立重放与证据口径 | 同一复核目录`independent_review.json`、`clarification.json`、`execution/`；无forcing依据为实际候选metadata与全轮采样重放，未使用的rerank配置不是证据 |
+| 末段诊断编排 | 外部项目根`audits/optimization_a23_terminal_20260914/`的固定脚本、请求、验收及派发回执；run内`postprocess/terminal_diagnostic_controller_{status,exit}.json`与两阶段日志/退出回执；固定CLI同时保存summary文件与stdout，两者需一致 |
 
 已生成的只读审查草稿为外部项目根
 `audits/optimization_a23_review_20260914/read_only_review.json`，绑定原归档与所读主线文件SHA；
