@@ -2,12 +2,13 @@
 
 ## 状态与范围
 
-状态：**已派发，等待GPU；尚未训练，暂无最终结果**。
+状态：**训练中；暂无最终结果，尚未完成最终选优与审计**。
 2026-09-14用户在讨论条件输入方法后明确授权安排本项。它是A23/A24批次之外新增的
 一次受控尝试，不扩大其他延后候选队列。A25继续延后；当前完整协议incumbent为A12。
 实现`baa35ce`及CE精度绑定修复`5bdb5a6`已通过相关回归；完整条件缓存、正式输入预检
-与固定数据导入均完成。独立入口按既定门槛等待GPU0，依次执行fresh A12完整验证和
-A26训练；GPU1原分组评价队列保留。输入审计及派发不代表模型检索已改善。
+与固定数据导入均完成。fresh A12完整验证已完成，A26已在GPU0进入全量stage2训练；
+GPU1原分组评价队列保留。正式初始化与预登记构造指纹一致，未加载parent或预训练权重。
+启动核验不代表模型检索已改善，完成后按本轮fresh A12比较。
 
 ## 假设、依据与反证
 
@@ -107,7 +108,7 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
 两组128维条件编码只增加全局投影计算，不增加候选图数或峰序列长度；按固定shape
 计算增加131,584参数（投影131,072、adduct384、CE unknown128），实际CPU构造为9,178,569。
 原模型116项state tensor及全局CPU随机流一致，新增投影列为零；正式运行初始化回执
-仍须在启动后与该构造指纹比对。实际显存和吞吐仍需测量，不承诺零成本或加速。总预算为一次原日程完整训练，
+已与该构造指纹比对通过。完整训练的显存和吞吐仍待汇总，不承诺零成本或加速。总预算为一次原日程完整训练，
 未晋升后不自动追加正式训练。
 
 首轮缓存准备拒绝的原因是pandas与Python解析各一条train/val CE时产生float64末位
@@ -131,11 +132,14 @@ evaluator；不能根据test或其子集得分选择CE处理、checkpoint或超�
   `/data1/zyl/SpecEmbedding/condition_cache/massspecgym_v15_a26_20260914/`保留，不作成功缓存复用。
 - 单次派发请求及审核：同审计根的`dispatch/request.json`、`dispatch/root_review.json`；
   `controller/start.json`与日志记录原进程，结束后才生成`controller/exit.json`。
+- 实际设备、原进程与初始化验收：同审计根的`formal_start_review.json`，对应运行根
+  `alignment42_topk256/initialization_receipt.json`；只证明正式启动与配置一致。
 - 实际运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a26_20260914_topk256/`，
   `inputs_and_commands.json`固定全量输入与阶段命令；`status.json`、`runner.log`为实时入口。
   独立socket为`/data1/zyl/SpecEmbedding/rt/a26.sock`，运行缓存为`/data1/zyl/SpecEmbedding/rt/a26/`。
 
-正式工件将在该运行根生成：`alignment42_topk256/alignment_selection.json`、
+正式工件集中于该运行根：`alignment42_topk256/alignment_selection.json`、
 `baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
-`alignment42_topk256/resources/`；当前仍待相应阶段完成。独立完成审计、决定及固定分组
+`alignment42_topk256/resources/`；fresh parent验证已完成，训练轨迹继续写入，选优文件以
+最终完成审计为准。独立完成审计、决定及固定分组
 测试尚未生成，后续回填实际路径，不将训练结束写成最终审计或晋升。
