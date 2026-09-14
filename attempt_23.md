@@ -2,7 +2,7 @@
 
 ## 状态与结果
 
-状态：**训练、验证审计、预登记末段诊断及最终决定已完成，未晋升；完整分组测试排队中**。
+状态：**训练、验证审计、预登记末段诊断、最终决定及完整分组测试均已完成，未晋升**。
 原完整训练审计与独立CPU重放一致，末段五轮的分数、排名和权重绑定也已独立复核。
 最终验证决定已冻结，incumbent保留A12；本项属于[2026-09-13受控批次](analysis/research_generalization_20260913.md)。
 
@@ -25,6 +25,9 @@
 末段窗口为epoch28–32，不能据此分离选中epoch27的因果收益。集中证据见上述批次文档。
 停止本配方，不自动扫描窗口或EMA decay；保留单seed验证与反复选模的边界。
 完整test及全部条件组只评价已冻结的这一checkpoint，结果不反过来改变模型选择。
+完整test上，Mass与Formula的五项指标均优于同清单A12，但部分仪器组仍有退步；
+这不改变测试前冻结的验证不晋升决定。完整指标、全部分组及配对变化见
+[分组结果](analysis/grouped_test_evaluation_v15_20260912.md#a23同一冻结checkpoint的分组补测)。
 
 诊断消费者曾将compact audit当作完整epoch回执，修复`8782b0a`通过专项回归后，
 以独立r1源码和目录完成诊断，未重训或修改窗口/选优；原失败日志与锁保留。
@@ -143,7 +146,8 @@ cuda:0。历史模型分组补测已独立安排在物理GPU1；不为填满双�
 | 独立重放与证据口径 | 同一复核目录`independent_review.json`、`clarification.json`、`execution/`；无forcing依据为实际候选metadata与全轮采样重放，未使用的rerank配置不是证据 |
 | 末段诊断编排 | 外部项目根`audits/optimization_a23_terminal_20260914/`的固定脚本、请求、验收及派发回执；run内`postprocess/terminal_diagnostic_controller_{status,exit}.json`与两阶段日志/退出回执；固定CLI同时保存summary文件与stdout，两者需一致 |
 | 诊断修复及独立恢复 | 上述原目录`failure_review.json`；修复源码`/data1/zyl/repos/SpecEmbedding-a23-terminal-r1-20260914/`固定`8782b0a`；新编排根`audits/optimization_a23_terminal_20260914_r1/`含`request.json`、`root_acceptance_and_dispatch_request.json`、`tmux_dispatch_receipt.json`与`initial_identity.json`；run内`terminal_diagnostic_precheck_r1/`、`terminal_diagnostic_r1/`及`postprocess/terminal_diagnostic_r1_*`，runtime为`rt/a23trc/` |
-| 固定分组补测 | 外部项目根`evaluations/grouped_a12_a24_20260914_topk256/metadata/a23_selection_freeze.json`已冻结；`a23_launch/`已单次派发，输出`a23/`和`a12_vs_a23_compare/`，复用已审计的`a12/report/`，执行状态见[分组索引](analysis/grouped_test_evaluation_v15_20260912.md) |
+| 固定分组补测 | 外部项目根`evaluations/grouped_a12_a24_20260914_topk256/metadata/a23_selection_freeze.json`；完整预测与分组报告为`a23/`，配对结果为`a12_vs_a23_compare_r1/`，复用已审计的`a12/report/` |
+| 测试恢复与完成回执 | 同一评价根`a23_launch/`保留原编排失败；`a23_recovery_r1/`及外部项目根`audits/optimization_a23_grouped_recovery_20260914/`保存仅CPU配对恢复；最终`audits/optimization_a23_completion_20260914/receipt.json`及相邻独立复核绑定完整结果和原验证决定 |
 
 已生成的只读审查草稿为外部项目根
 `audits/optimization_a23_review_20260914/read_only_review.json`，绑定原归档与所读主线文件SHA；
