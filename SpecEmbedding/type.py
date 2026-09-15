@@ -113,6 +113,7 @@ class AugmentationConfig(TypedDict):
     # [新增] 图结构扰动参数
     node_drop_rate: float  # 随机丢弃节点的比例
     edge_mask_rate: float  # 随机丢弃边的比例
+    edge_mask_mode: Literal["independent_rows", "bond_pairs"]
 
 
 DefaultAugmentationConifg = AugmentationConfig(
@@ -122,4 +123,5 @@ DefaultAugmentationConifg = AugmentationConfig(
     rate_intensity=0.15,
     node_drop_rate=0.1,    # 默认丢弃 10% 的原子
     edge_mask_rate=0.1,    # 默认丢弃 10% 的化学键
+    edge_mask_mode="independent_rows",
 )

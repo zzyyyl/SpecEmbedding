@@ -25,6 +25,7 @@ augmentation:
   rate_intensity: 0.15
   node_drop_rate: 0.1
   edge_mask_rate: 0.1
+  edge_mask_mode: "independent_rows"
 
 # Inactive component settings for a future single fingerprint-tower trial.
 fingerprint_encoder:

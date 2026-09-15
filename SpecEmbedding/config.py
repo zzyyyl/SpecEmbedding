@@ -4,6 +4,7 @@ from typing import Any
 
 import yaml
 
+from SpecEmbedding.utils.graph_augmentation import validate_edge_mask_mode
 from SpecEmbedding.utils.storage import expanded_path, external_storage_root, storage_path
 
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[1] / "params.yaml"
@@ -88,6 +89,9 @@ def load_config(config_path: str | Path | None = None) -> ConfigObject:
 
     if not isinstance(data, dict):
         raise ValueError(f"Config file must contain a mapping: {path}")
+    augmentation = data.get("augmentation")
+    if isinstance(augmentation, dict):
+        validate_edge_mask_mode(augmentation.get("edge_mask_mode"))
     storage = data.get("storage", {})
     if not isinstance(storage, dict):
         raise ValueError("storage must be a mapping")

@@ -6,6 +6,7 @@ from torch_geometric.data import Batch
 
 from SpecEmbedding.data.datasets import TrainDataset
 from SpecEmbedding.data.graph_utils import smiles_to_graph
+from SpecEmbedding.utils.graph_augmentation import sample_edge_mask, validate_edge_mask_mode
 
 
 class AlignGraphDataset(TrainDataset):
@@ -19,6 +20,7 @@ class AlignGraphDataset(TrainDataset):
             raise ValueError("graph_cache_size must be -1, 0, or a positive integer")
         self.graph_cache_size = graph_cache_size
         self.graph_policy = graph_policy
+        self.edge_mask_mode = validate_edge_mask_mode(self.augment_config.get("edge_mask_mode"))
         self._mol_cache = OrderedDict()
         self.full_spectra = full_spectra
         self._spectrum_indices = []
@@ -85,15 +87,16 @@ class AlignGraphDataset(TrainDataset):
                     mol_graph.edge_attr = mol_graph.edge_attr[mask]
 
         # B. 边遮盖 (Edge Masking / Dropping)
-        if self.augment_config.get("edge_mask_rate", 0) > 0 and mol_graph.edge_index.size(1) > 0:
-            num_edges = mol_graph.edge_index.size(1)
-            # 由于是无向图，edge_index 通常是成对出现的 [i,j] 和 [j,i]
-            # 这里为了简单直接按比例随机丢弃半数以上的边（保持对称性略复杂，此处采取简单独立采样）
-            keep_prob = 1 - self.augment_config["edge_mask_rate"]
-            edge_mask = torch.rand(num_edges) < keep_prob
-
+        edge_mask_rate = self.augment_config.get("edge_mask_rate", 0)
+        if self.edge_mask_mode == "bond_pairs" or (edge_mask_rate > 0 and mol_graph.edge_index.size(1) > 0):
+            edge_mask = sample_edge_mask(
+                mol_graph.edge_index,
+                getattr(mol_graph, "edge_attr", None),
+                edge_mask_rate,
+                self.edge_mask_mode,
+            )
             mol_graph.edge_index = mol_graph.edge_index[:, edge_mask]
-            if mol_graph.edge_attr is not None:
+            if getattr(mol_graph, "edge_attr", None) is not None:
                 mol_graph.edge_attr = mol_graph.edge_attr[edge_mask]
         return mol_graph
 
