@@ -1,7 +1,7 @@
 # 双塔目标与图增强：受控批次
 
 状态：**A29完成验证审计与决定，未晋升；A30准备中，未启动正式训练**。
-A29固定分组测试尚未完成。根据其完整验证结果，本批第二项转向独立的图增强假设，
+A29固定分组测试亦已完成。根据其完整验证结果，本批第二项转向独立的图增强假设，
 不继续扫描sigmoid设置。本批最多两项正式尝试，不沿用上一负例批次的名额或启动条件。
 目标仍为完整协议下提高Top-k、MRR为辅；A12是已审计parent，未接近SOTA，不能将
 损失重放、实现测试或单seed验证改善当成这一目标已经完成。
@@ -105,7 +105,8 @@ H2保存矩阵共有15,176个正例对，平均每query14.820个。直接求和�
 逐query记录、各组五项指标及SHA集中于
 `/data1/zyl/SpecEmbedding/audits/optimization_a29_sigmoid_20260915/paired_validation/`的
 `summary.json`与`rank_migration_per_query.npz`；CPU执行退出码见同审计根
-`paired_validation_control/exit_code.txt`。分组测试已排队但尚无最终结果；后续分组结果不用于改此决定。
+`paired_validation_control/exit_code.txt`。[固定分组测试](grouped_test_evaluation_v15_20260912.md#a29成对sigmoid模型的完整分组测试)
+已完成，完整Mass/Formula五项均退步；局部排名取舍不改变此决定。A30配方在这些测试结果前固定。
 
 ## S5化学键成对遮盖
 

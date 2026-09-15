@@ -2,7 +2,7 @@
 
 ## 最佳结果与决定
 
-状态：**已完成验证审计与决定，未晋升，保留A12；固定分组测试待执行**。
+状态：**训练、验证审计、决定与完整分组测试已完成，未晋升，保留A12**。
 训练共18轮，按patience5早停，既定Top-1优先、MRR破同分规则选中epoch13。
 完整训练计数、候选采样、首批校准、保存分数及资源审计通过，CPU配对诊断正常退出。
 以下五项均来自该同一checkpoint，比较值为本轮重新编码的A12。
@@ -22,6 +22,9 @@
 累计逐轮同步墙钟3.388小时，其中训练3.099小时；不含准备、排队、parent编码和
 独立审计。峰值PyTorch allocated 3.668 GiB、reserved 8.236 GiB，非部署延迟。
 单seed及反复使用验证集选模的边界保留；测试前选择已冻结，不用测试子集调参。
+完整test17,556条的Mass/Formula推理、独立CPU排名审计和A12配对分组比较已完成，
+两类检索的完整五项指标均退步；部分子集较深排名改善不改变验证决定。全部固定组、
+覆盖率、失败分母和测试成本集中于[A29分组结果](analysis/grouped_test_evaluation_v15_20260912.md#a29成对sigmoid模型的完整分组测试)。
 
 ## 主要假设
 
@@ -147,14 +150,14 @@ GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、�
 路径与完整指纹见审计根`grouped_reuse_review.json`及`grouped_reuse_root_verification.json`。
 原始查询清单和两类候选保持一致，模型/评价构造相关源码已逐项比较；无需重复准备缓存
 或推理A12。A29仍须在验证选优和决定冻结后，用自己的选中checkpoint生成全新预测，
-完成独立CPU重放、完整test及全部条件分组比较。当前选择与决定已冻结，分组测试尚无
-最终结果。首次预检因冻结清单额外时间字段失败，未进入模型forward；旧工件保留于
+完成独立CPU重放、完整test及全部条件分组比较。选择与决定在测试前已冻结，分组测试
+现已完成。首次预检因冻结清单额外时间字段失败，未进入模型forward；旧工件保留于
 `/data1/zyl/SpecEmbedding/audits/grouped_a29_20260915/`及对应评价根。修正版只移除该
 字段，未改模型选择或评价协议；真实固定evaluator验证见审计根
 `selection_freeze_r1_validation.json`。新单次队列位于
 `/data1/zyl/SpecEmbedding/audits/grouped_a29_20260915_r1/`，新评价输出为
 `/data1/zyl/SpecEmbedding/evaluations/grouped_a29_20260915_r1/`；运行身份及退出回执见
-其派发目录，后续完整原始轨迹不追加到本卡。
+其派发目录；八阶段及总体shell均正常退出，完整原始轨迹不追加到本卡。
 
 训练证据集中于运行根的`alignment42_topk256/alignment_selection.json`、
 `baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、

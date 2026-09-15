@@ -652,3 +652,56 @@ test谱图、模型checkpoint或scores tensor。
 修正后的r1审核结果为`review_r1.json`，状态`independent_read_only_review_complete`、
 issues为0；r1还保存`review_grouped_queue_r1.py`、`exit_r1.json`、`stdout_r1.json`和
 `archive_receipt_r1.json`。初始r0文件保留以便追溯，没有覆盖任何审核工件。
+
+## A29成对sigmoid模型的完整分组测试
+
+A29已按验证规则固定epoch13并作出未晋升决定后补测。Mass/Formula各17,556条完整test
+的模型推理、独立CPU排名重放、分组汇总与同evaluator的A12配对比较均完成；八阶段
+实际退出码和整个派发shell退出码均为0。测试仅用于预登记描述，不改变验证决定。
+
+| 完整test对象 | R@1 (%) | R@5 (%) | R@10 (%) | R@20 (%) | MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A12 Mass | 15.5275 | 37.7649 | 51.6746 | 65.1401 | 0.271393 |
+| A29 Mass | 12.7022 | 34.7687 | 47.0722 | 60.5605 | 0.239764 |
+| A12 Formula-conditioned | 12.8104 | 29.7847 | 41.3021 | 55.6334 | 0.220594 |
+| A29 Formula-conditioned | 10.8510 | 27.0107 | 38.5111 | 52.8936 | 0.197312 |
+
+完整分组绝对指标、所有分母与覆盖情况见
+[A29分组表](/data1/zyl/SpecEmbedding/evaluations/grouped_a29_20260915_r1/report/report.md)；
+精确机器值见同目录`metrics.json`。以下列出核心互斥组相对A12的变化，Recall单位为
+百分点，MRR仍为0–1差值；这些行与完整test、仪器附加视图不能重复相加。
+
+| 分组 | N | Mass ΔR@1 / ΔR@5 / ΔR@20 | Mass ΔMRR | Formula ΔR@1 / ΔR@5 / ΔR@20 | Formula ΔMRR |
+| --- | ---: | --- | ---: | --- | ---: |
+| simulation=True | 9,954 | −3.2449 / −6.4095 / −6.0378 | −0.046493 | −1.6275 / −4.1993 / −4.8925 | −0.025377 |
+| simulation=False | 7,602 | −2.2757 / +1.4733 / −2.6703 | −0.012166 | −2.3941 / −0.9077 / +0.0789 | −0.020540 |
+| 原始CE已知、[M+H]+ | 9,957 | −3.2439 / −6.4076 / −6.0360 | −0.046473 | −1.6270 / −4.1981 / −4.8910 | −0.025370 |
+| 原始CE已知、[M+Na]+ | 205 | 0.0000 / −4.3902 / −11.2195 | −0.017296 | −1.4634 / +1.9512 / −4.3902 | −0.018136 |
+| 原始CE缺失、[M+H]+ | 4,109 | −2.6771 / −1.4115 / −1.9713 | −0.021712 | −3.2125 / −2.2147 / −1.7279 | −0.030339 |
+| 原始CE缺失、[M+Na]+ | 3,285 | −1.9178 / +5.4490 / −3.0137 | +0.000066 | −1.4307 / +0.5479 / +2.6180 | −0.008451 |
+
+整体退步伴随局部取舍：Mass simulation=False的R@5提高，主要来自原始CE缺失的
+[M+Na]+群体，但其Top-1及Top-20下降；Formula同一群体的较深排名改善，Top-1/MRR仍降。
+仪器缺失组409条中，Mass R@10提高1.7115个百分点，其余四项下降；完整Orbitrap/QTOF
+视图的五项均下降。不能把这些关联解释为CE、加合物或仪器的独立因果作用，也不据此
+恢复sigmoid方向或调整已冻结的A30配方。
+
+两模型各组目标候选覆盖率均100%，所有可构图候选均产生预测，执行失败query为0。
+Mass原始候选4,457,058条，其中31条按既定图协议排除，可评价候选4,457,027条，
+原始候选预测覆盖为99.999304%，不能因格式四舍五入为100%而省略排除项；Formula
+2,909,859条均被预测。完整17,556条query始终保留，CE缺失没有自动计失败。
+simulation互斥组与四个CE×加合物互斥组均覆盖完整清单；仪器附加视图与逐query原始/
+实际条件来源保存在上述完整报告与记录中，不沿用GLACIER的填补CE分组或直接比较其数值。
+
+评价根为`/data1/zyl/SpecEmbedding/evaluations/grouped_a29_20260915_r1/`，集中工件包括
+`mass/prediction/`、`formula/prediction/`、各自`audit/audit.json`、`report/`及
+`a12_vs_a29_compare/paired_changes.json`。逐query文件为`report/mass_queries.jsonl`与
+`formula_queries.jsonl`，保留query ID、原始/实际测量条件、候选计数、身份覆盖、排名与失败原因。
+A12报告只读复用于`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a26_20260915/a12/report/`；
+查询清单、候选集合、二维身份、并列规则、评价源码及版本兼容性见[A29实验卡](../attempt_29.md)。
+
+单次派发及源码绑定位于`/data1/zyl/SpecEmbedding/audits/grouped_a29_20260915_r1/`；
+`controller/controller_status.json`记录8阶段，`dispatch/exit_code.txt`记录实际退出0。
+该队列墙钟731秒，包含GPU等待、预检、两次推理及CPU审计；两次forward合计241.096秒，
+不能称为训练时间或部署延迟。首次因冻结清单多余时间字段而在forward前失败的目录、
+锁和修复回执均保留；未改checkpoint、候选协议或测试前决定。
