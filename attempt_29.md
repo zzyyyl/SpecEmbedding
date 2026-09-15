@@ -1,11 +1,32 @@
 # A29：正例均值的批内成对sigmoid
 
-## 状态与主要假设
+## 最佳结果与决定
 
-状态：**训练已结束，完成审计中；暂无最终结果**。
-正式runner正常退出，完整轨迹与选中权重已保存；独立完成审计尚未通过，不预填晋升结论。
+状态：**已完成验证审计与决定，未晋升，保留A12；固定分组测试待执行**。
+训练共18轮，按patience5早停，既定Top-1优先、MRR破同分规则选中epoch13。
+完整训练计数、候选采样、首批校准、保存分数及资源审计通过，CPU配对诊断正常退出。
+以下五项均来自该同一checkpoint，比较值为本轮重新编码的A12。
+
+评价为MassSpecGym v1.5、Mass自然候选、二维身份、seed42、19,423条有效验证query。
+
+| 对象 | Top-1 (%) | Top-5 (%) | Top-10 (%) | Top-20 (%) | MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 本轮A12对照 | 17.3454 | 40.7661 | 55.6969 | 67.5436 | 0.292632 |
+| A29选中模型（epoch13） | 14.2872 | 36.4413 | 51.4699 | 64.3104 | 0.257826 |
+
+五项均退步超过原容差，全部Pareto候选未通过晋升规则。移除正例排斥的实现已核验，
+但“改善困难测量而不牺牲完整Top-k”的机制预测未出现；本地适配结果削弱了此次目标
+替换的实用性，不能推广为SigLIP/FFF或所有多正例方法无效。不自动扫描本变体的参数。
+配对迁移解释与局限集中于[批次结论](analysis/pairwise_alignment_20260915.md#A29结果与决定)。
+
+累计逐轮同步墙钟3.388小时，其中训练3.099小时；不含准备、排队、parent编码和
+独立审计。峰值PyTorch allocated 3.668 GiB、reserved 8.236 GiB，非部署延迟。
+单seed及反复使用验证集选模的边界保留；测试前选择已冻结，不用测试子集调参。
+
+## 主要假设
+
 本项属于[多正例目标受控批次](analysis/pairwise_alignment_20260915.md)，本批先执行一项，
-完成审计后才决定是否需要第二项。已审计A12仍为完整协议incumbent。
+完成审计后再判断独立的第二项。已审计A12仍为完整协议incumbent。
 
 唯一主要假设：当前平均多正例softmax对异质同结构谱图的概率竞争可能限制检索；
 逐正例独立、强度有界的sigmoid监督有机会改变这种取舍。它不是已发现的训练bug，
@@ -75,7 +96,8 @@ AdamW lr及weight_decay均1e-4、100轮及余弦T_max100、patience5、全局梯
 本轮fresh parent分数，复用既有CPU排名重放；互斥组保留空组并核验计数、指标贡献守恒。
 逐query排名、分组及输入SHA保存于新输出目录，不重新推理或改动原训练工件。
 诊断固定源码为`/data1/zyl/repos/SpecEmbedding-a29-audit-20260915/`（`40a2fa8`），
-实现验收见下述审计根的`paired_diagnostic_acceptance.json`；正式诊断仍待完成审计。
+实现验收见下述审计根的`paired_diagnostic_acceptance.json`；正式诊断已完成，
+结果为`paired_validation/summary.json`与`rank_migration_per_query.npz`。
 
 既定checkpoint规则为完整验证Top-1优先、MRR破同分。至少一项Top-k提高超过0.2个
 百分点，全部Top-1/5/10/20退步不超过0.2个百分点且MRR退步不超过0.002，才进入晋升
@@ -92,8 +114,8 @@ test或其子集选择设置。单seed及反复验证选模的限制保留，不
 token/规范图/候选构造不变，来源匹配时只读复用；新的loss配置、首批校准、学习
 embedding、checkpoint、日志与runtime独立保存，不能继承旧模型分数。
 所有数据工件位于`/data1/zyl/SpecEmbedding/`，固定源码位于`/data1/zyl/repos/`。
-预计不增加峰/候选图编码量，仅增加一个参数和B×B小矩阵运算；实际耗时及显存仍须
-测量。A12的27轮累计5.284小时只作已知成本参照，不是本次时长承诺。
+实际仅增加一个参数及B×B成对运算，不增加峰/候选图编码量；实测成本见开头与
+`resources/`。A12的27轮累计5.284小时仅作成本参照，不能因本轮更早停止就宣称提速。
 
 GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、连续120秒及最终复查；
 每卡最多一个本项目阶段。使用独立固定源码/config/output/runtime，后台单次派发，
@@ -116,17 +138,21 @@ GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、�
 真实首批校准与首轮完整query/正负例绑定的独立实现复核见审计根
 `first_epoch_implementation_review.json`，不作为模型收益或完成审计。
 首次完成审计因float32分项loss与总loss采用过严的相等容差而停止，原退出与日志保留于
-审计根`completion_audit/exit.json`及`audit.log`。修复仅针对数值一致性核验，不改训练权重、
-检索指标或晋升标准；修复后的独立审计须通过后再作决定。
+审计根`completion_audit/exit.json`及`audit.log`。修复`81b0b59`仅针对数值一致性核验，
+未改训练权重、检索指标或晋升标准；固定修复源码`SpecEmbedding-a29-audit-r1-20260915/`
+重审已通过。`completion_audit_r1/verification.json`记录最终工件及来源核验，也明确该次
+审计进程退出码未捕获，不虚填0；独立配对诊断的实际退出码另见`paired_validation_control/`。
 
 后续分组测试可只读复用既有输入、图缓存及同evaluator的A12报告；兼容性依据、精确
 路径与完整指纹见审计根`grouped_reuse_review.json`及`grouped_reuse_root_verification.json`。
 原始查询清单和两类候选保持一致，模型/评价构造相关源码已逐项比较；无需重复准备缓存
 或推理A12。A29仍须在验证选优和决定冻结后，用自己的选中checkpoint生成全新预测，
-完成独立CPU重放、完整test及全部条件分组比较。当前只完成复用核验，未执行A29测试。
+完成独立CPU重放、完整test及全部条件分组比较。当前选择与决定已冻结，未执行A29测试。
 
 训练证据集中于运行根的`alignment42_topk256/alignment_selection.json`、
 `baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
 `alignment42_topk256/resources/`、`status.json`和`runner.log`；首批校准记录位于
 `alignment42_topk256/inbatch_sigmoid_calibration/`。选优文件与训练统计须以实际写入为准，
-中间工件不代表完成。独立完成审计、晋升决定及固定测试分组入口在实际生成后回填。
+中间工件不代表完成。独立完成审计为运行根`optimization_audit.json`；审计根
+`decision.json`保存未晋升决定，`selection_freeze.json`固定测试前唯一选中checkpoint，
+SHA256为`837f85e1a6e8fc6c2293de91e53e6bb8bd8bc4a5ca6b7601dfe5c5d885a8fbb9`。
