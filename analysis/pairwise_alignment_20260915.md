@@ -75,5 +75,8 @@ H2保存矩阵共有15,176个正例对，平均每query14.820个。直接求和�
 
 原文归档：`/data1/zyl/papers/SigLIP_2303_15343.pdf`、`FFF_2405_10286v1.pdf`、
 `Sigmoid_Analysis_AISTATS2024.pdf`及各自`.source.json`。FFF的arXiv下载返回406后使用
-作者公开PDF；阅读使用上述完整HTML。独立原文/本地评审原稿待与实施验收一同外部归档，
-本文与实验卡保留最终采纳决定，不继承评审建议中的任意筛选门槛。
+作者公开PDF；阅读使用上述完整HTML。独立原文/本地评审原稿已归档于
+`/data1/zyl/SpecEmbedding/audits/optimization_a29_sigmoid_20260915/research/receipt.json`；
+同目录`siglip_version_binding.json`记录归档PDF与v4下载逐字节一致。
+原始评审包含讨论阶段的未加权求和建议；本文与实验卡保留最终采纳的正例均值定义，
+不继承评审建议中的任意筛选门槛。

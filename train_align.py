@@ -34,6 +34,10 @@ from SpecEmbedding.data.datasets_graph_fingerprint import (
     GraphFingerprintAlignmentDataset,
 )
 from SpecEmbedding.data.overlap import filter_classified_validation
+from SpecEmbedding.loss_align import (
+    POSITIVE_MEAN_SIGMOID_LOSS,
+    resolve_inbatch_loss_binding,
+)
 from SpecEmbedding.models_align import GINEEncoder, SpecMolAlignModel
 from SpecEmbedding.models_precursor_delta import build_spectrum_encoder
 from SpecEmbedding.models_spectrum_aux import attach_spectrum_auxiliary, auxiliary_model_settings
@@ -298,6 +302,8 @@ def train_align(
     uses_fingerprints = kind in ('fingerprint', 'gine_fingerprint')
     if kind not in ('gine', 'fingerprint', 'gine_fingerprint'):
         raise ValueError('Unknown alignment model type')
+    inbatch_loss, inbatch_sigmoid_settings = resolve_inbatch_loss_binding(
+        config.model.to_dict(), config.train.align.to_dict())
     condition_settings = condition_model_settings(config.model.to_dict())
     if (condition_settings is not None) != (spectrum_condition_metadata is not None):
         raise ValueError('Global spectrum conditioning requires both explicit configuration and complete metadata inputs')
@@ -318,6 +324,15 @@ def train_align(
                 != condition_receipts['val']
                 or selection_metadata.get('spectrum_condition_metadata', condition_receipts) != condition_receipts):
             raise ValueError('Global spectrum condition model, selection and validation metadata bindings disagree')
+    if inbatch_loss == POSITIVE_MEAN_SIGMOID_LOSS:
+        if (kind != 'gine' or not formal_fulltrain or retrieval_validator is None
+                or spec_encoder is not None or not candidate_settings['enabled']
+                or score_pool_enabled or weight_averaging['enabled']
+                or auxiliary_settings is not None or adduct_settings is not None
+                or condition_settings is not None or hasattr(config.model, 'graph_global_context')
+                or uses_fingerprints):
+            raise ValueError('A29 positive-mean sigmoid requires the fresh plain GINE candidate protocol')
+        formal_model_type(config.model.to_dict())
     if score_pool_enabled and kind != 'gine':
         raise ValueError('A22 score-pool training is pinned to the original GINE alignment model')
     if score_pool_enabled and getattr(config.train.align, 'spectrum_initialization', None) is not None:
@@ -478,6 +493,7 @@ def train_align(
             dropout_rate=config.model.align.dropout_rate,
             tau=config.model.align.tau,
             spectrum_conditioning=condition_settings,
+            inbatch_sigmoid=inbatch_sigmoid_settings,
         )
     if auxiliary_settings is not None:
         attach_spectrum_auxiliary(model, auxiliary_settings)
@@ -485,9 +501,10 @@ def train_align(
         selection_metadata and selection_metadata.get("fulltrain_audit", {}).get("formal_profile") is True
     )
     condition_initialization = condition_settings is not None
+    inbatch_initialization = inbatch_loss == POSITIVE_MEAN_SIGMOID_LOSS
     random_initialization_audit = profile_initialization or (
         (weight_averaging["enabled"] and formal_fulltrain and not has_pretrained_spec)
-        or condition_initialization
+        or condition_initialization or inbatch_initialization
     )
     if random_initialization_audit:
         model_parameter_names = [name for name, _ in model.named_parameters()]
@@ -558,6 +575,14 @@ def train_align(
                         "the formal checkpoint-loader order is not a training-order claim."
                     ),
                 )
+            if inbatch_initialization:
+                initial_payload["inbatch_sigmoid_initialization"] = {
+                    "loss": inbatch_loss,
+                    "settings": dict(inbatch_sigmoid_settings),
+                    "bias_parameter": "inbatch_bias",
+                    "bias_initial_value_float32": float(model.inbatch_bias.detach().cpu().item()),
+                    "calibrated_initial_value": bool(model.inbatch_bias_calibrated.item()),
+                }
         initialization_path = Path(save_dir) / "initialization_receipt.json"
         if initialization_path.exists():
             raise FileExistsError(f"Initialization receipt already exists: {initialization_path}")
@@ -600,6 +625,8 @@ def train_align(
         "retrieval_validator": retrieval_validator,
         "record_resources": formal_fulltrain,
     }
+    if inbatch_loss == POSITIVE_MEAN_SIGMOID_LOSS:
+        trainer_options["inbatch_loss"] = inbatch_loss
     if weight_averaging["enabled"]:
         trainer_options["weight_averaging"] = weight_averaging
     trainer = trainer_class(
@@ -664,6 +691,8 @@ def train_align(
         {'params': model.mol_proj.parameters(), 'lr': lr},
         {'params': [model.logit_scale], 'lr': lr},
     ]
+    if hasattr(model, 'inbatch_bias'):
+        stage2_params.append({'params': [model.inbatch_bias], 'lr': lr})
     if getattr(model, 'spectrum_conditioning', None) is not None:
         stage2_params.append({'params': model.spectrum_conditioning.parameters(), 'lr': lr})
     if auxiliary_settings is not None:
@@ -703,6 +732,13 @@ def train_align(
         "rdkit_version": rdBase.rdkitVersion,
         "device": str(device),
     }
+    if inbatch_sigmoid_settings is not None:
+        selection_summary["inbatch_loss"] = inbatch_loss
+        selection_summary["inbatch_sigmoid"] = {
+            "loss": inbatch_loss,
+            "settings": dict(inbatch_sigmoid_settings),
+            "calibration": trainer.inbatch_calibration_receipt,
+        }
     if weight_averaging["enabled"]:
         selection_summary["data_loader_rng"] = {
             "train_seed": seed,
@@ -1026,12 +1062,42 @@ def main():
 
     args = parser.parse_args()
     if args.simulation_profile:
+        try:
+            simulation_inbatch_loss, _ = resolve_inbatch_loss_binding(
+                config.model.to_dict(), config.train.align.to_dict())
+        except ValueError as error:
+            parser.error(str(error))
+        if simulation_inbatch_loss == POSITIVE_MEAN_SIGMOID_LOSS:
+            parser.error('positive_mean_sigmoid cannot run with the simulation profile')
         _run_simulation_profile(args, parser)
         return
     weight_averaging = validate_weight_averaging_settings(
         getattr(config.train.align, "weight_averaging", None).to_dict()
         if getattr(config.train.align, "weight_averaging", None) is not None else None
     )
+    try:
+        configured_inbatch_loss, _configured_inbatch_sigmoid = resolve_inbatch_loss_binding(
+            config.model.to_dict(), config.train.align.to_dict())
+    except ValueError as error:
+        parser.error(str(error))
+    if configured_inbatch_loss == POSITIVE_MEAN_SIGMOID_LOSS and (
+            not args.formal_fulltrain or args.validation_index is None or args.pretrained_spec
+            or not args.candidate_training_input or args.score_pool_training_input
+            or args.score_pool_refresh_root or args.spectrum_initialization
+            or args.spectrum_metadata_cache or args.spectrum_condition_cache
+            or args.spectrum_target_cache or getattr(config.model, "type", "gine") != "gine"
+            or auxiliary_model_settings(config.model.to_dict()) is not None
+            or adduct_model_settings(config.model.to_dict()) is not None
+            or condition_model_settings(config.model.to_dict()) is not None
+            or hasattr(config.model, "graph_global_context")
+            or not config.train.align.candidate_supervision.enabled
+            or config.train.align.candidate_supervision.negative_count != 16
+            or config.train.align.candidate_supervision.loss_weight != 2
+            or config.train.align.batch_size != 128
+            or config.train.align.batching != "mass_blocks"
+            or config.train.align.mass_block_size != 32
+            or weight_averaging["enabled"]):
+        parser.error("positive_mean_sigmoid requires the fresh A29 plain-GINE candidate protocol")
     if weight_averaging["enabled"] and (
         not args.formal_fulltrain or args.validation_index is None or args.pretrained_spec
         or not args.candidate_training_input

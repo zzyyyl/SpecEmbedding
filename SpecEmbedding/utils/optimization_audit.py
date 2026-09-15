@@ -3,13 +3,16 @@
 import json
 import logging
 import math
+import pickle
 import sys
 from importlib.metadata import version
 from pathlib import Path
 
+import numpy as np
 import torch
 import yaml
 
+from SpecEmbedding.loss_align import LEGACY_INBATCH_LOSS, resolve_inbatch_loss_binding
 from SpecEmbedding.models_spectrum_conditioning import CONDITION_INITIALIZATION_SEED_OFFSET
 from SpecEmbedding.utils.adduct_alignment_inputs import (
     adduct_model_settings,
@@ -19,6 +22,7 @@ from SpecEmbedding.utils.adduct_alignment_inputs import (
 )
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.retrieval_validation import PROTOCOL, load_validation_graph_cache, load_validation_index
+from SpecEmbedding.utils.sigmoid_audit import audit_first_batch
 from SpecEmbedding.utils.spectrum_auxiliary_audit import audit_model_spectrum_targets, audit_spectrum_auxiliary_training
 from SpecEmbedding.utils.spectrum_condition_metadata import (
     audit_model_spectrum_conditions,
@@ -242,6 +246,237 @@ def audit_trajectory(directory, index, stage, baseline, *, expected_graph_cache=
             "artifact_sha256": hashes}
 
 
+def _audit_a29_sigmoid_run(
+    run, selection, expected, directory, stage, hashes, candidate_metadata, candidate_metadata_sha256
+):
+    """Audit actual A29 producer files against candidate metadata and order."""
+
+    model_config = selection.get("model_config", {})
+    training_config = selection.get("training_config", {})
+    configured_loss, resolved_settings = resolve_inbatch_loss_binding(model_config, training_config)
+    if configured_loss == LEGACY_INBATCH_LOSS:
+        return None
+    require(configured_loss == "positive_mean_sigmoid" and isinstance(resolved_settings, dict),
+            "A29 loss binding is incomplete")
+    model_settings = model_config.get("inbatch_sigmoid")
+    require(model_settings == resolved_settings == {
+        "reduction": "positive_mean_negative_sum",
+        "bias_initialization": "first_train_batch_root",
+        "calibration_steps": 80,
+    }, "A29 model sigmoid settings differ from the frozen protocol")
+    require(training_config.get("batch_size") == 128
+            and training_config.get("batching") == "mass_blocks"
+            and training_config.get("mass_block_size") == 32,
+            "A29 batch protocol differs from A12")
+    candidate_settings = training_config.get("candidate_supervision")
+    require(isinstance(candidate_settings, dict)
+            and candidate_settings.get("enabled") is True
+            and candidate_settings.get("negative_count") == 16
+            and candidate_settings.get("loss_weight") == 2,
+            "A29 candidate CE protocol differs from A12")
+    require(expected == {"train": 194119, "val": 19423},
+            "A29 full-training denominator is incomplete")
+    require(isinstance(candidate_metadata, dict), "A29 candidate metadata was not independently loaded")
+    require(isinstance(candidate_metadata_sha256, str) and len(candidate_metadata_sha256) == 64
+            and not set(candidate_metadata_sha256) - set("0123456789abcdef"),
+            "A29 candidate metadata SHA is missing")
+    for name in ("raw_query_indices", "query_target_rows", "target_identity_2d"):
+        require(name in candidate_metadata, f"A29 candidate metadata lacks {name}")
+    raw_all = np.asarray(candidate_metadata["raw_query_indices"])
+    rows_all = np.asarray(candidate_metadata["query_target_rows"])
+    require(raw_all.dtype.kind in "iu" and rows_all.dtype.kind in "iu"
+            and raw_all.ndim == rows_all.ndim == 1 and raw_all.size == expected["train"]
+            and np.array_equal(raw_all, np.arange(expected["train"], dtype=raw_all.dtype)),
+            "A29 candidate metadata raw-query mapping is incomplete")
+
+    candidate_record = stage.get("candidate_training")
+    require(isinstance(candidate_record, dict), "A29 candidate training order is missing")
+    candidate_epochs = candidate_record.get("epochs")
+    require(isinstance(candidate_epochs, list) and candidate_epochs, "A29 candidate epoch order is missing")
+    first_candidate = next((row for row in candidate_epochs if row.get("epoch") == 1), None)
+    require(isinstance(first_candidate, dict), "A29 candidate epoch-1 order is missing")
+    first_batch_sizes = first_candidate.get("batch_sizes")
+    require(isinstance(first_batch_sizes, list)
+            and first_batch_sizes
+            and all(type(size) is int and size > 0 for size in first_batch_sizes)
+            and sum(first_batch_sizes) == expected["train"]
+            and first_batch_sizes[0] == 128,
+            "A29 candidate epoch-1 batch sizes are not the bound batch-128 order")
+    order_path = directory / "candidate_training" / str(first_candidate.get("query_order_file"))
+    require(order_path.is_file(), "A29 candidate epoch-1 query order file is missing")
+    order_digest = sha256_file(order_path)
+    require(order_digest == first_candidate.get("query_order_sha256"),
+            "A29 candidate epoch-1 query order SHA differs from its receipt")
+    hashes[str(order_path)] = order_digest
+    order = np.load(order_path, allow_pickle=False)
+    require(order.dtype == np.int64 and order.shape == (expected["train"],)
+            and np.array_equal(np.sort(order), np.arange(expected["train"], dtype=np.int64)),
+            "A29 candidate epoch-1 query order is not a full permutation")
+    calibration_dir = directory / "inbatch_sigmoid_calibration"
+    calibration_path = calibration_dir / "calibration.json"
+    npz_path = calibration_dir / "first_train_batch.npz"
+    require(calibration_path.is_file() and npz_path.is_file(), "A29 first-batch calibration artifacts are missing")
+    calibration_digest = sha256_file(calibration_path)
+    npz_digest = sha256_file(npz_path)
+    hashes[str(calibration_path)] = calibration_digest
+    hashes[str(npz_path)] = npz_digest
+    receipt = json.loads(calibration_path.read_text(encoding="utf-8"))
+    require(isinstance(receipt.get("batch_size"), int) and receipt["batch_size"] > 0,
+            "A29 first-batch size is missing")
+    batch_size = receipt["batch_size"]
+    require(batch_size == first_batch_sizes[0],
+            "A29 calibration batch is not the first observed candidate batch")
+    expected_first_raw = order[:batch_size]
+    raw_to_position = {int(raw): pos for pos, raw in enumerate(raw_all.tolist())}
+    require(all(int(raw) in raw_to_position for raw in expected_first_raw),
+            "A29 first-batch raw query is absent from candidate metadata")
+    positions = np.asarray([raw_to_position[int(raw)] for raw in expected_first_raw], dtype=np.int64)
+    target_rows = rows_all[positions]
+    target_ids = np.asarray(candidate_metadata["target_identity_2d"], dtype=object)[target_rows]
+    expected_mask = target_ids[:, None] == target_ids[None, :]
+    require(expected_mask.dtype == np.bool_ and expected_mask.shape == (batch_size, batch_size),
+            "A29 independently reconstructed identity mask is invalid")
+    top_sigmoid = selection.get("inbatch_sigmoid")
+    require(isinstance(top_sigmoid, dict)
+            and top_sigmoid.get("loss") == configured_loss
+            and top_sigmoid.get("settings") == model_settings,
+            "A29 selection is missing its top-level objective binding")
+    top_calibration = top_sigmoid.get("calibration")
+    require(isinstance(top_calibration, dict)
+            and top_calibration.get("path") == str(calibration_path.resolve())
+            and top_calibration.get("sha256") == calibration_digest,
+            "A29 selection does not bind its calibration receipt")
+    calibration = audit_first_batch(
+        npz_path,
+        calibration_path,
+        expected_raw_query_indices=expected_first_raw,
+        expected_positive_mask=expected_mask,
+        expected_scale=float(torch.exp(torch.tensor(
+            math.log(1.0 / float(model_config["align"]["tau"])), dtype=torch.float32
+        )).clamp(max=100.0).item()),
+    )
+    require(calibration.get("formal_ready") is True,
+            "Independent A29 first-batch NumPy audit is not formal-ready")
+
+    stages = selection.get("stages")
+    require(isinstance(stages, dict), "A29 selection has no stage summaries")
+    stage_reports = {}
+    for name, summary in stages.items():
+        sigmoid_summary = summary.get("inbatch_sigmoid") if isinstance(summary, dict) else None
+        if sigmoid_summary is None:
+            continue
+        require(isinstance(sigmoid_summary, dict)
+                and sigmoid_summary.get("loss") == configured_loss
+                and sigmoid_summary.get("settings") == model_settings,
+                f"A29 {name} stage objective binding is incomplete")
+        records = sigmoid_summary.get("epochs")
+        require(isinstance(records, list)
+                and [record.get("epoch") for record in records] == list(range(1, summary.get("stop_epoch", 0) + 1)),
+                f"A29 {name} epoch audit is incomplete")
+        checked = []
+        for record in records:
+            require(isinstance(record, dict)
+                    and isinstance(record.get("path"), str)
+                    and isinstance(record.get("sha256"), str),
+                    f"A29 {name} epoch record lacks its producer file binding")
+            epoch_path = Path(record["path"]).resolve()
+            require(epoch_path.is_file(), f"A29 {name} epoch JSON is missing")
+            epoch_digest = sha256_file(epoch_path)
+            require(epoch_digest == record["sha256"], f"A29 {name} epoch JSON SHA differs from selection")
+            file_record = json.loads(epoch_path.read_text(encoding="utf-8"))
+            expected_file_record = {key: value for key, value in record.items() if key not in ("path", "sha256")}
+            require(file_record == expected_file_record, f"A29 {name} epoch JSON differs from selection record")
+            hashes[str(epoch_path)] = epoch_digest
+            require(record.get("stage") == name
+                    and record.get("queries") == expected["train"]
+                    and isinstance(record.get("batches"), int) and record["batches"] > 0
+                    and isinstance(record.get("positive_pairs"), int) and record["positive_pairs"] >= record["queries"]
+                    and isinstance(record.get("negative_pairs"), int) and record["negative_pairs"] >= 0
+                    and record.get("bias_calibrated") is True,
+                    f"A29 {name} epoch coverage or calibration flag is invalid")
+            if name == "stage2":
+                candidate_epoch = next((row for row in candidate_epochs
+                                         if row.get("epoch") == record.get("epoch")), None)
+                require(isinstance(candidate_epoch, dict),
+                        f"A29 {name} epoch lacks candidate batch order")
+                batch_sizes = candidate_epoch.get("batch_sizes")
+                require(isinstance(batch_sizes, list)
+                        and all(type(size) is int and size > 0 for size in batch_sizes)
+                        and sum(batch_sizes) == expected["train"]
+                        and record["batches"] == len(batch_sizes),
+                        f"A29 {name} epoch batching differs from candidate order")
+                pair_count = sum(size * size for size in batch_sizes)
+                require(record["positive_pairs"] + record["negative_pairs"] == pair_count,
+                        f"A29 {name} epoch pair count differs from candidate batches")
+            require(math.isclose(float(record["positive_count_mean"]),
+                                 float(record["positive_pairs"]) / record["queries"],
+                                 rel_tol=0.0, abs_tol=1e-12),
+                    f"A29 {name} positive-count mean differs from its pair count")
+            require(math.isclose(float(record["loss"]),
+                                 float(record["positive_loss"]) + float(record["negative_loss"]),
+                                 rel_tol=0.0, abs_tol=1e-12),
+                    f"A29 {name} loss components do not sum to loss")
+            for key in ("loss", "positive_loss", "negative_loss", "positive_count_mean", "bias_start", "bias_end", "scale"):
+                require(isinstance(record.get(key), (int, float)) and math.isfinite(float(record[key])),
+                        f"A29 {name} epoch has a non-finite {key}")
+            require(record["positive_count_min"] >= 1
+                    and record["positive_count_max"] >= record["positive_count_min"],
+                    f"A29 {name} positive-count range is invalid")
+            checked.append({key: record[key] for key in (
+                "epoch", "queries", "batches", "positive_pairs", "negative_pairs",
+                "bias_start", "bias_end", "scale")})
+        stage_reports[name] = checked
+    require(stage_reports, "A29 selection has no sigmoid epoch audit")
+
+    selected_checkpoint = directory / "best_model_stage2.pth"
+    state = torch.load(selected_checkpoint, map_location="cpu", weights_only=True)
+    require(isinstance(state, dict)
+            and isinstance(state.get("inbatch_bias"), torch.Tensor)
+            and state["inbatch_bias"].dtype == torch.float32
+            and state["inbatch_bias"].shape == torch.Size([])
+            and torch.isfinite(state["inbatch_bias"]).all()
+            and isinstance(state.get("inbatch_bias_calibrated"), torch.Tensor)
+            and state["inbatch_bias_calibrated"].dtype == torch.bool
+            and state["inbatch_bias_calibrated"].shape == torch.Size([])
+            and bool(state["inbatch_bias_calibrated"].item()) is True,
+            "A29 selected checkpoint has no calibrated sigmoid bias state")
+    stage2_summary = stages.get("stage2")
+    require(isinstance(stage2_summary, dict) and isinstance(stage2_summary.get("best_epoch"), int),
+            "A29 stage2 selection lacks best_epoch")
+    stage2_records = stage_reports.get("stage2")
+    require(stage2_records is not None, "A29 stage2 has no sigmoid epoch audit")
+    best_epoch = stage2_summary["best_epoch"]
+    best_record = next((row for row in stage2_records if row["epoch"] == best_epoch), None)
+    require(best_record is not None, "A29 selected best_epoch lacks a sigmoid record")
+    state_bias = float(state["inbatch_bias"].item())
+    require(state_bias == float(best_record["bias_end"]),
+            "A29 selected checkpoint bias differs from stage2 best-epoch bias")
+    checkpoint_digest = sha256_file(selected_checkpoint)
+    require(selection.get("checkpoint_sha256") == checkpoint_digest,
+            "A29 selected checkpoint SHA differs from selection")
+    hashes[str(selected_checkpoint)] = checkpoint_digest
+    return {
+        "state": "complete_a29_sigmoid_audit",
+        "objective": configured_loss,
+        "settings": model_settings,
+        "first_batch": calibration,
+        "first_batch_binding": {
+            "source": "candidate_training_epoch1_query_order_and_metadata",
+            "raw_query_indices": expected_first_raw.tolist(),
+            "candidate_metadata_sha256": candidate_metadata_sha256,
+            "query_order_sha256": order_digest,
+        },
+        "epoch_records": stage_reports,
+        "selected_checkpoint": {
+            "path": str(selected_checkpoint.resolve()),
+            "sha256": checkpoint_digest,
+            "bias_float32": state_bias,
+            "best_epoch": best_epoch,
+            "calibrated": True,
+        },
+    }
+
+
 def audit_optimization_run(run, *, recovery_evidence_path=None):
     run = Path(run).resolve()
     hashes = {}
@@ -360,8 +595,14 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
     candidate_input = candidate_path if candidate_path.exists() else None
     candidate_fingerprint = ({"path": str(candidate_path), "sha256": fingerprint(candidate_path)}
                              if candidate_input is not None else None)
+    candidate_metadata_for_a29 = None
+    candidate_metadata_sha_for_a29 = None
     require(selection.get("candidate_training_input") == candidate_fingerprint,
             "Candidate training receipt differs from the actual training input")
+    a29_tagged = (
+        selection.get("model_config", {}).get("inbatch_sigmoid") is not None
+        or selection.get("training_config", {}).get("inbatch_loss") == "positive_mean_sigmoid"
+    )
     if candidate_input is not None:
         receipt = json.loads(candidate_path.read_text())
         require(receipt == manifest.get("candidate_training_input")
@@ -397,6 +638,21 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         score_pool_report = candidate_report
         candidate_report = score_pool_report["candidate_training"]
     hashes.update(candidate_hashes)
+    if candidate_input is not None and a29_tagged:
+        # The candidate audit above has already verified the source without
+        # exposing its in-memory index.  Read only the audited pickle here so
+        # the A29 first-batch mask can be rebuilt from source identities rather
+        # than accepted from a producer-declared binding.
+        candidate_provenance = receipt.get("provenance")
+        require(isinstance(candidate_provenance, dict)
+                and isinstance(candidate_provenance.get("path"), str)
+                and isinstance(candidate_provenance.get("sha256"), str),
+                "Candidate input provenance is incomplete for A29 mask reconstruction")
+        candidate_metadata_path = Path(candidate_provenance["path"]).resolve()
+        candidate_metadata_sha_for_a29 = fingerprint(
+            candidate_metadata_path, candidate_provenance["sha256"])
+        with candidate_metadata_path.open("rb") as handle:
+            candidate_metadata_for_a29 = pickle.load(handle)
     target_cache, auxiliary_weight, target_hashes = audit_model_spectrum_targets(
         manifest, selection, run / 'data/MassSpecGym')
     hashes.update(target_hashes)
@@ -538,6 +794,10 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
                               expected_spectrum_metadata=None if metadata_receipts is None else metadata_receipts['val'],
                               expected_spectrum_condition_metadata=(
                                   None if condition_receipts is None else condition_receipts['val']))
+    a29_report = _audit_a29_sigmoid_run(
+        run, selection, expected, directory, stage, hashes,
+        candidate_metadata_for_a29, candidate_metadata_sha_for_a29,
+    )
     report['validation_graph_cache'] = graph_receipt
     resource_report, resource_hashes = audit_resource_profiles(directory, stage, expected, selection["device"])
     report["resource_measurements"] = resource_report
@@ -556,6 +816,8 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         report['spectrum_auxiliary'] = auxiliary_report
     if initialization is not None:
         report['spectrum_initialization'] = initialization
+    if a29_report is not None:
+        report['inbatch_sigmoid'] = a29_report
     hashes.update(resource_hashes)
     report["artifact_sha256"].update(hashes)
     report.update(run=str(run), source_commit=manifest["git_commit"], protocol=PROTOCOL,

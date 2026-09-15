@@ -101,6 +101,13 @@ molecule_spectrum_auxiliary:
     unknown_id: 2
     unknown_policy: zero_condition
 
+# Inactive A29 preset. Formal use requires explicitly paired copies into
+# model.inbatch_sigmoid and train.align.inbatch_loss in a fresh plain-GINE run.
+inbatch_sigmoid_preset:
+  reduction: positive_mean_negative_sum
+  bias_initialization: first_train_batch_root
+  calibration_steps: 80
+
 # Inactive A14 preset; activation requires model.graph_global_context in a new pinned run.
 graph_global_context_encoder:
   hidden_dim: 64

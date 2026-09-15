@@ -7,6 +7,10 @@ from pathlib import Path
 import torch
 from rdkit import rdBase
 
+from SpecEmbedding.loss_align import (
+    resolve_inbatch_loss_binding,
+    validate_inbatch_sigmoid_settings,
+)
 from SpecEmbedding.models_align import GINEEncoder, SpecMolAlignModel
 from SpecEmbedding.models_fingerprint import FingerprintAlignmentModel
 from SpecEmbedding.models_graph_fingerprint import GraphFingerprintAlignmentModel, validate_fingerprint_residual
@@ -49,6 +53,14 @@ def formal_model_type(model_config):
     if 'spectrum_conditioning' in model_config:
         validate_spectrum_conditioning(model_config['spectrum_conditioning'])
         fields.add('spectrum_conditioning')
+    if 'inbatch_sigmoid' in model_config:
+        if (kind != 'gine' or 'spectrum_auxiliary' in model_config
+                or 'graph_global_context' in model_config
+                or 'spectrum_conditioning' in model_config
+                or 'adduct_conditioning' in model_config.get('spec_encoder', {})):
+            raise ValueError('inbatch sigmoid is restricted to the plain GINE alignment path')
+        validate_inbatch_sigmoid_settings(model_config['inbatch_sigmoid'])
+        fields.add('inbatch_sigmoid')
     if set(model_config) != fields:
         raise ValueError('Incomplete formal model configuration')
     if kind == 'gine_fingerprint':
@@ -103,7 +115,8 @@ def build_formal_alignment(model_config):
     return SpecMolAlignModel(spec_encoder=build_spectrum_encoder(spec), mol_encoder=GINEEncoder(**molecule),
                              spec_dim=spec['dim_target'], hidden_dim=align['final_dim'], final_dim=align['final_dim'],
                              dropout_rate=align['dropout_rate'], tau=align['tau'],
-                             spectrum_conditioning=model_config.get('spectrum_conditioning'))
+                             spectrum_conditioning=model_config.get('spectrum_conditioning'),
+                             inbatch_sigmoid=model_config.get('inbatch_sigmoid'))
 
 
 def _validate_simulation_profile(simulation_profile, selection, *, dataset_manifest_sha256,
@@ -191,6 +204,7 @@ def read_formal_alignment_checkpoint(checkpoint, *, dataset_outputs, dataset_man
     selection = json.loads(selection_path.read_text())
     model = selection['model_config']
     kind = formal_model_type(model)
+    resolve_inbatch_loss_binding(model, selection.get('training_config', {}))
     audit, snapshot = selection['fulltrain_audit'], selection['config_snapshot']
     profile_receipt = _validate_simulation_profile(
         simulation_profile, selection, dataset_manifest_sha256=dataset_manifest_sha256,
@@ -249,7 +263,17 @@ def load_formal_alignment(checkpoint, device, **protocol):
     selection, receipt = read_formal_alignment_checkpoint(checkpoint, **protocol)
     # No shape adaptation, missing-key fallback, or candidate-model configuration is allowed here.
     model = build_formal_alignment(receipt['model_config'])
-    model.load_state_dict(torch.load(checkpoint, map_location='cpu', weights_only=True), strict=True)
+    state = torch.load(checkpoint, map_location='cpu', weights_only=True)
+    if getattr(model, 'inbatch_sigmoid', None) is not None:
+        bias = state.get('inbatch_bias') if isinstance(state, dict) else None
+        calibrated = state.get('inbatch_bias_calibrated') if isinstance(state, dict) else None
+        if (not isinstance(bias, torch.Tensor) or bias.dtype != torch.float32 or bias.shape != torch.Size([])
+                or not bool(torch.isfinite(bias).item())):
+            raise ValueError('A29 checkpoint has an invalid inbatch_bias state item')
+        if (not isinstance(calibrated, torch.Tensor) or calibrated.dtype != torch.bool
+                or calibrated.shape != torch.Size([]) or not bool(calibrated.item())):
+            raise ValueError('A29 checkpoint was saved before first-train-batch bias calibration')
+    model.load_state_dict(state, strict=True)
     _, after = read_formal_alignment_checkpoint(checkpoint, **protocol)
     if receipt != after:
         raise ValueError('Formal checkpoint changed during model loading')

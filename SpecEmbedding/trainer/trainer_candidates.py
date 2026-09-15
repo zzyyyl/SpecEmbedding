@@ -113,7 +113,7 @@ class CandidateTrainerAlign(TrainerAlign):
             self._partition_order_hash.update(torch.stack((raw, population), dim=1).numpy().astype('<i8').tobytes())
         candidate_loss = candidate_alignment_loss(f_spec, f_positive, f_negative, batch.negative_ptr, scale,
                                                   **({'negative_population': population} if population is not None else {}))
-        base_loss = self.criterion(f_spec, f_positive, scale, labels)
+        base_loss, _ = self._inbatch_training_loss(f_spec, f_positive, scale, labels, batch)
         self._candidate_seen.index_add_(0, local, torch.ones_like(local))
         self._candidate_query_order.extend(raw.tolist())
         self._candidate_batch_sizes.append(n)

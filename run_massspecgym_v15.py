@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from SpecEmbedding.config import DEFAULT_CONFIG_PATH, ConfigObject, config
+from SpecEmbedding.loss_align import POSITIVE_MEAN_SIGMOID_LOSS, resolve_inbatch_loss_binding
 from SpecEmbedding.models_spectrum_aux import auxiliary_model_settings
 from SpecEmbedding.utils.adduct_alignment_inputs import (
     adduct_model_settings,
@@ -81,6 +82,122 @@ from SpecEmbedding.utils.spectrum_targets import load_spectrum_target_cache
 from SpecEmbedding.utils.storage import storage_receipt
 
 ROOT = Path(__file__).resolve().parent
+
+
+_A29_MODEL_FIELDS = frozenset({"spec_encoder", "mol_encoder", "align", "inbatch_sigmoid", "type"})
+_A29_SPEC_ENCODER_FIELDS = frozenset({
+    "embedding_dim", "n_head", "n_layer", "dim_feedward", "dim_target", "feedward_activation",
+})
+_A29_MOL_ENCODER_FIELDS = frozenset({
+    "emb_dim", "n_layers", "dropout_rate", "size_feature_dim", "norm_type", "norm_eps", "graph_policy",
+})
+_A29_ALIGN_FIELDS = frozenset({"final_dim", "dropout_rate", "tau"})
+_A29_EXCLUDE_VAL_QUERY_INDICES = (7686, 7687, 7688, 8464, 8465, 8466)
+
+
+def _validate_a29_scope(args, runtime_config):
+    """Validate the paired A29 binding and its fixed formal-run envelope.
+
+    The legacy objective remains the default when both new fields are absent.
+    A29 is intentionally fail-closed: a valid binding cannot silently turn into
+    a model or data feature trial, and missing historical optional fields remain
+    inactive for configs copied from the A12 selection receipt.
+    """
+
+    model_config = runtime_config.get("model", {})
+    align_config = runtime_config.get("train", {}).get("align", {})
+    inbatch_loss, sigmoid_settings = resolve_inbatch_loss_binding(model_config, align_config)
+    if inbatch_loss != POSITIVE_MEAN_SIGMOID_LOSS:
+        return inbatch_loss, sigmoid_settings
+
+    def reject(message):
+        raise ValueError(f"A29 positive_mean_sigmoid scope violation: {message}")
+
+    if (getattr(args, "molecule_input", "gine") != "gine"
+            or model_config.get("type", "gine") != "gine"):
+        reject("only the plain GINE model is allowed")
+    if not getattr(args, "optimize_alignment", False):
+        reject("requires fresh formal alignment optimization")
+    if not getattr(args, "checkpoint_model_config", False):
+        reject("requires --checkpoint-model-config for the frozen A12 baseline")
+    for name in ("prepared_data", "prepared_validation_index", "alignment_training_candidates"):
+        if getattr(args, name, None) is None:
+            reject(f"requires complete prepared input: {name}")
+
+    # The only model construction addition permitted by A29 is the registered
+    # inbatch_sigmoid record itself.  This also catches adduct, auxiliary,
+    # conditioning, graph-context, and downstream spectrum feature variants.
+    if set(model_config) - _A29_MODEL_FIELDS:
+        reject("no additional model features are permitted")
+    if set(model_config.get("spec_encoder", {})) != _A29_SPEC_ENCODER_FIELDS:
+        reject("the spectrum encoder must use the A12 plain-GINE fields")
+    if set(model_config.get("mol_encoder", {})) != _A29_MOL_ENCODER_FIELDS:
+        reject("the molecular encoder must use the A12 plain-GINE fields")
+    if set(model_config.get("align", {})) != _A29_ALIGN_FIELDS:
+        reject("the alignment projection must use the A12 plain-GINE fields")
+
+    # A29 keeps the complete A12 natural-candidate recipe and the formal
+    # training schedule.  Values are checked before any expensive input load.
+    expected_align = {
+        "batching": "mass_blocks",
+        "mass_block_size": 32,
+        "batch_size": 128,
+        "epochs_stage1": 50,
+        "epochs_stage2": 100,
+        "lr": 1e-4,
+        "weight_decay": 1e-4,
+        "patience": 5,
+    }
+    for name, expected in expected_align.items():
+        if align_config.get(name) != expected:
+            reject(f"train.align.{name} must remain {expected!r}")
+    candidate = align_config.get("candidate_supervision")
+    expected_candidate = {
+        "enabled": True,
+        "negative_count": 16,
+        "loss_weight": 2.0,
+        "pool_cache_size": 128,
+        "graph_cache_size": 10000,
+    }
+    if candidate != expected_candidate:
+        reject("candidate supervision must remain the A12 mass natural-candidate recipe")
+    if align_config.get("batching") == "mass_blocks" and getattr(args, "alignment_batching", None) not in (None, "mass_blocks"):
+        reject("alignment batching override changes the A12 recipe")
+    if getattr(args, "alignment_mol_augmentation", None) is not None:
+        reject("molecular augmentation overrides are not allowed")
+
+    weight_averaging = align_config.get("weight_averaging")
+    if isinstance(weight_averaging, dict) and weight_averaging.get("enabled", False):
+        reject("weight averaging/SWA is not allowed")
+    score_pool = align_config.get("score_pool_training")
+    if isinstance(score_pool, dict) and score_pool.get("enabled", False):
+        reject("score-pool training is not allowed")
+    if align_config.get("spectrum_initialization") is not None:
+        reject("spectrum pretraining is not allowed")
+
+    forbidden_args = (
+        "spectrum_metadata_cache", "baseline_spectrum_metadata_cache",
+        "spectrum_condition_cache", "baseline_spectrum_condition_cache",
+        "spectrum_target_cache", "spectrum_pretraining_input", "prepared_spectrum_pretraining",
+    )
+    for name in forbidden_args:
+        if getattr(args, name, None) is not None:
+            reject(f"{name} is not allowed")
+    simulation = runtime_config.get("simulation_subset")
+    if isinstance(simulation, dict) and simulation.get("enabled", False):
+        reject("simulation subsets are not allowed")
+
+    fulltrain = runtime_config.get("fulltrain", {})
+    v15 = fulltrain.get("v15", {})
+    counts = fulltrain.get("expected_counts", {})
+    if (runtime_config.get("general", {}).get("seed") != 42
+            or v15.get("alignment_seed") != 42
+            or v15.get("graph_policy") != "rdkit_sanitized"
+            or fulltrain.get("candidate_types") != ["mass"]
+            or counts != {"train": 194119, "val": 19429, "test": 17556}
+            or tuple(fulltrain.get("exclude_val_query_indices", ())) != _A29_EXCLUDE_VAL_QUERY_INDICES):
+        reject("fulltrain must remain the A12 MassSpecGym mass/2D seed42 protocol")
+    return inbatch_loss, sigmoid_settings
 
 
 def _load_condition_receipts(data_path, root, counts, exclusions, tokenizer_config, settings, index=None):
@@ -283,6 +400,7 @@ def preflight(args):
         runtime_config['model']['fingerprint_residual'] = config.graph_fingerprint_residual.to_dict()
     if formal_model_type(runtime_config['model']) != getattr(args, 'molecule_input', 'gine'):
         raise ValueError('Molecule input argument differs from the model configuration')
+    _validate_a29_scope(args, runtime_config)
     mol_augmentation = getattr(args, "alignment_mol_augmentation", None)
     if mol_augmentation is not None:
         if not getattr(args, "optimize_alignment", False) or not isinstance(mol_augmentation, bool):

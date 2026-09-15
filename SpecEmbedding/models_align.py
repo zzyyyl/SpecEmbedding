@@ -6,6 +6,7 @@ import torch.nn.functional as F
 from torch_geometric.nn import GINEConv, global_mean_pool
 
 from SpecEmbedding.data.graph_utils import ATOM_FEATURES, BOND_FEATURES
+from SpecEmbedding.loss_align import validate_inbatch_sigmoid_settings
 from SpecEmbedding.models import SiameseModel
 
 
@@ -130,6 +131,7 @@ class SpecMolAlignModel(nn.Module):
         dropout_rate: float,
         tau: float,
         spectrum_conditioning=None,
+        inbatch_sigmoid=None,
     ):
         super().__init__()
         self.spec_encoder = spec_encoder
@@ -152,6 +154,15 @@ class SpecMolAlignModel(nn.Module):
         if tau <= 0:
             raise ValueError("tau must be greater than 0")
         self.logit_scale = nn.Parameter(torch.tensor(math.log(1 / tau), dtype=torch.float32))
+
+        # A29's bias is a scalar state item rather than an embedding or an
+        # output feature.  Zero construction consumes no RNG and leaves all
+        # legacy model state absent when the option is not explicitly bound.
+        self.inbatch_sigmoid = None
+        if inbatch_sigmoid is not None:
+            self.inbatch_sigmoid = validate_inbatch_sigmoid_settings(inbatch_sigmoid)
+            self.inbatch_bias = nn.Parameter(torch.zeros((), dtype=torch.float32))
+            self.register_buffer("inbatch_bias_calibrated", torch.zeros((), dtype=torch.bool))
 
         # Construct every A12 projection parameter first.  The optional branch
         # then widens only the first spectrum projection under an isolated RNG
