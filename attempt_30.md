@@ -73,6 +73,17 @@ Mass/Formula、覆盖与失败分母，和同query同evaluator的A12配对比较
 不用于选择增强形式、率或模型。保留单seed和反复验证选模的边界，不宣称统计显著性
 或达到SOTA；本批完成后总结，避免无限扩展队列。
 
+训练成功后的独立CPU审计使用本轮固定源码的`audit_alignment_optimization.py`，新写
+`optimization_audit.json`并核对实际退出码、完整四阶段、同一选中checkpoint及fresh parent；
+不通过恢复选项跳过未完成阶段。审计和验证决定冻结后，优先以已有S29固定评价源码
+`bcb7928`对A30进行新的CPU formal preflight：只有模型结构、权重、选择清单、输入及
+缓存绑定均通过，才用该同一evaluator补算A30并只读复用A12分组预测。
+
+本轮`type.py`增加训练增强字段，已使S30 evaluator源码指纹不同，不能直接把旧A12
+报告当作S30报告。S29评价加载器在代码边界上支持相同plain GINE结构，实际兼容性仍须
+等待A30选中checkpoint后验证；其新冻结清单必须绑定A30自己的模型、选优和决定。
+若兼容预检失败先排查原因，再决定是否需要在S30下重新评价双方，不绕过指纹或自动重试。
+
 ## 缓存、资源与工件入口
 
 tokenizer、规范图和候选构造不变，来源指纹匹配后只读复用；新学习embedding、模型、
@@ -105,6 +116,7 @@ GPU0/1可分别运行独立项目阶段，显存空闲至少10,000 MiB、利用�
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a30_20260915_topk256/` |
 | 审计根与独立决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a30_bond_pairs_20260915/`，其下`decision.json` |
 | 固定源码、配置 | `/data1/zyl/repos/SpecEmbedding-a30-bond-pairs-20260915/`（`20adc334`）；审计根`params.yaml` |
+| 分组评价拟用源码，须后置兼容预检 | `/data1/zyl/repos/SpecEmbedding-a29-sigmoid-20260915/`（`bcb7928`） |
 | 私有runtime | `/data1/zyl/SpecEmbedding/rt/a30/` |
 | 选优、原始轨迹、模型 | 运行根`alignment42_topk256/alignment_selection.json`、`align_train.log`、`best_model_stage2.pth` |
 | 本轮fresh parent | 运行根`baseline_validation/metrics.json` |
