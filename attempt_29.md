@@ -2,7 +2,8 @@
 
 ## 状态与主要假设
 
-状态：**实现与预检准备中，未排队、未训练；暂无最终结果**。
+状态：**训练中，尚未完成最终选优与审计；暂无最终结果**。
+完整输入预检及fresh A12验证已完成，现有GPU0/1显存准入已自动启动正式训练。
 本项属于[多正例目标受控批次](analysis/pairwise_alignment_20260915.md)，本批先执行一项，
 完成审计后才决定是否需要第二项。已审计A12仍为完整协议incumbent。
 
@@ -92,10 +93,23 @@ GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、�
 每卡最多一个本项目阶段。使用独立固定源码/config/output/runtime，后台单次派发，
 每GPU阶段重新等待，不叠加监测器或自动重试。
 
-拟定运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a29_20260915_topk256/`。
-拟定审计根：`/data1/zyl/SpecEmbedding/audits/optimization_a29_sigmoid_20260915/`。
-这些目前仅为预登记路径。准备完成后集中绑定source commit、输入预检、派发请求及
-首批校准回执；正式工件为运行根的`alignment42_topk256/alignment_selection.json`、
+实际运行根：`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a29_20260915_topk256/`。
+实际审计根：`/data1/zyl/SpecEmbedding/audits/optimization_a29_sigmoid_20260915/`。
+固定源码：`/data1/zyl/repos/SpecEmbedding-a29-sigmoid-20260915/`，detached commit
+`bcb79280e9b0d1ae7348bf3f0e2be28184aeed2a`；配置为审计根的`params.yaml`，
+实际阶段配置为运行根的`runtime_params.yaml`。输入配置与源码由预检绑定，阶段配置
+指纹另见`status.json`，不随主仓文档提交变化。
+独立runtime为`/data1/zyl/SpecEmbedding/rt/a29/`，tmux socket为
+`/data1/zyl/SpecEmbedding/rt/a29.sock`，session为`a29`。
+
+实现、初始化一致性及相关测试验收见审计根`implementation_acceptance.json`；完整输入
+预检见`formal_preflight/exit.json`及运行根`inputs_and_commands.json`。这些仅证明实现和
+输入可用，不代替训练收益。后台单次派发请求、进程身份与GPU映射集中于审计根
+`dispatch/request.json`、`dispatch/process_verification.json`及
+`dispatch/gpu_admission_verification.json`；监督器回执位于`controller/`。
+
+训练证据集中于运行根的`alignment42_topk256/alignment_selection.json`、
 `baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
-`alignment42_topk256/resources/`、`status.json`和`runner.log`。独立完成审计、晋升决定
-及固定测试分组入口须在实际生成后回填，不预填运行结果。
+`alignment42_topk256/resources/`、`status.json`和`runner.log`；首批校准记录位于
+`alignment42_topk256/inbatch_sigmoid_calibration/`。选优文件与训练统计须以实际写入为准，
+中间工件不代表完成。独立完成审计、晋升决定及固定测试分组入口在实际生成后回填。
