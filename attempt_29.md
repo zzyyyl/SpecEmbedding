@@ -70,6 +70,10 @@ AdamW lr及weight_decay均1e-4、100轮及余弦T_max100、patience5、全局梯
 选优后复用完整验证排名，按fresh parent的rank=1、2–20、>20以及验证二维身份
 单/多次测量分组报告配对迁移，检查改善是否集中于少数组、是否伴随原正确query退步。
 这些组仅作机制解释，不改完整验证选优规则，不据组分数追加参数扫描。
+完成后使用`diagnose_paired_validation.py RUN_ROOT --output-dir NEW_DIRECTORY`，在独立
+审计源码和外部runtime下执行。入口要求A29完成审计，绑定同一选中epoch/checkpoint及
+本轮fresh parent分数，复用既有CPU排名重放；互斥组保留空组并核验计数、指标贡献守恒。
+逐query排名、分组及输入SHA保存于新输出目录，不重新推理或改动原训练工件。
 
 既定checkpoint规则为完整验证Top-1优先、MRR破同分。至少一项Top-k提高超过0.2个
 百分点，全部Top-1/5/10/20退步不超过0.2个百分点且MRR退步不超过0.002，才进入晋升
@@ -107,6 +111,14 @@ GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、�
 输入可用，不代替训练收益。后台单次派发请求、进程身份与GPU映射集中于审计根
 `dispatch/request.json`、`dispatch/process_verification.json`及
 `dispatch/gpu_admission_verification.json`；监督器回执位于`controller/`。
+真实首批校准与首轮完整query/正负例绑定的独立实现复核见审计根
+`first_epoch_implementation_review.json`，不作为模型收益或完成审计。
+
+后续分组测试可只读复用既有输入、图缓存及同evaluator的A12报告；兼容性依据、精确
+路径与完整指纹见审计根`grouped_reuse_review.json`及`grouped_reuse_root_verification.json`。
+原始查询清单和两类候选保持一致，模型/评价构造相关源码已逐项比较；无需重复准备缓存
+或推理A12。A29仍须在验证选优和决定冻结后，用自己的选中checkpoint生成全新预测，
+完成独立CPU重放、完整test及全部条件分组比较。当前只完成复用核验，未执行A29测试。
 
 训练证据集中于运行根的`alignment42_topk256/alignment_selection.json`、
 `baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
