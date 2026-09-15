@@ -2,10 +2,24 @@
 
 ## 当前状态
 
-状态：**正式训练与fresh parent验证已结束，独立审计中；暂无最终结果**。
-正式队列实际退出0，四阶段均完成；独立审计与晋升决定尚未完成。
+状态：**验证审计与决定已完成，未晋升；固定分组补测已派发，尚无补测结果**。
+正式队列和独立CPU审计实际退出码均为0；保留A12。
 本项是[双塔受控优化批次](analysis/pairwise_alignment_20260915.md)的第二项；A29已完成且
 未晋升，本批不再新增第三项。实现与输入检查不代表检索收益。
+
+按既定Top-1优先、MRR破同分规则选中**epoch20**，在epoch25早停。以下均为同一选中
+checkpoint的seed42完整有效验证集19,423条结果，Mass自然候选、二维身份及原排名规则；
+parent使用本次运行重新编码的A12 epoch22，不使用历史实验卡数字替代。
+
+| 对象 | Top-1 (%) | Top-5 (%) | Top-10 (%) | Top-20 (%) | MRR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 本轮fresh A12 | 17.4226 | 40.8485 | 55.7072 | 67.5797 | 0.293457 |
+| A30 epoch20 | 17.5514 | 39.7467 | 52.8961 | 64.9951 | 0.289843 |
+| A30 − A12 | +0.1287 pp | −1.1018 pp | −2.8111 pp | −2.5846 pp | −0.003614 |
+
+选中checkpoint SHA256：`19165503490ead06f5af94ec6599bfe974a346be3a26e630fa641662acf96db2`。
+Top-1小幅增加未达到预登记的实质增益门槛，其余四项退步超容差；审计中的Pareto候选
+也均不合格。完整轨迹保留在原始统计与日志，不拼接其它epoch的较高指标。
 
 ## 假设、依据与parent
 
@@ -74,24 +88,34 @@ Mass/Formula、覆盖与失败分母，和同query同evaluator的A12配对比较
 不用于选择增强形式、率或模型。保留单seed和反复验证选模的边界，不宣称统计显著性
 或达到SOTA；本批完成后总结，避免无限扩展队列。
 
-训练成功后的独立CPU审计使用本轮固定源码的`audit_alignment_optimization.py`，新写
-`optimization_audit.json`并核对实际退出码、完整四阶段、同一选中checkpoint及fresh parent；
-不通过恢复选项跳过未完成阶段。审计和验证决定冻结后，优先以已有S29固定评价源码
-`bcb7928`对A30进行新的CPU formal preflight：只有模型结构、权重、选择清单、输入及
-缓存绑定均通过，才用该同一evaluator补算A30并只读复用A12分组预测。
+独立CPU审计已用本轮固定源码完成，状态为`complete_validation_audit`；25轮均核对
+train194,119、val19,423及完整唯一query覆盖，自然负例采样已重放核验。选优、fresh parent、
+输入和源码绑定均通过，未使用恢复选项。决定与测试前冻结清单已保存。
 
-本轮`type.py`增加训练增强字段，已使S30 evaluator源码指纹不同，不能直接把旧A12
-报告当作S30报告。S29评价加载器在代码边界上支持相同plain GINE结构，实际兼容性仍须
-等待A30选中checkpoint后验证；其新冻结清单必须绑定A30自己的模型、选优和决定。
-若兼容预检失败先排查原因，再决定是否需要在S30下重新评价双方，不绕过指纹或自动重试。
+分组补测采用已有S29固定评价源码`bcb7928`，两类候选的CPU formal preflight均已通过，
+各覆盖完整17,556条query，模型、输入和缓存兼容性已确认；GPU预测等待资源准入。
+补测只读复用同evaluator的A12报告。
+S30新增训练增强字段使其evaluator源码指纹不同，不能将旧A12报告直接当作S30报告。
+预检失败时先排查，不绕过指纹或自动重试。补测队列、逐query与完整分组结果入口见下表。
+操作参数差异明确保留：A30分组分子编码batch为512，已有A12预测为1024，谱图batch均128；
+源码、float32评分、候选身份及CPU去重/并列排名规则一致，不宣称GPU输出位级等价。
+
+## 最终决定与机制判断
+
+**未晋升，保留A12**。输入检查观察到预期成对性，正式训练绑定了该固定实现与配置；
+没有归档每一次worker随机增强图，不能将输入检查当作完整训练视图的实测轨迹。
+“前列改善且无深层回退”的检索预测未出现，削弱本轮成对遮盖能解决A19取舍的假设。
+这不证明一般图增强无效，也不否定MolCLR的整套方法。没有新的训练/验证证据时停止
+该变体，不扫描遮盖率；完成已冻结的分组补测后结束本批。测试结果不会改变此决定。
 
 ## 缓存、资源与工件入口
 
 tokenizer、规范图和候选构造不变，来源指纹匹配后只读复用；新学习embedding、模型、
 日志和可写runtime独立。构造参数或输入来源改变时停用旧缓存，不能删除活跃任务引用。
-本轮不增加模型参数、候选数或预期边张量量级，但成对索引会增加CPU工作，边数方差也
-改变；先做实现成本检查，不预设提速。A12累计逐轮墙钟5.284小时仅作粗略参照，排队、
-CPU准备和最终审计另计，实际成本由本轮资源记录确认。
+本轮没有增加模型参数或候选数。实测25轮累计墙钟20,584.06秒（5.72小时），其中训练
+阶段19,219.90秒；完整队列墙钟22,949.17秒（6.37小时），另含准备、准入、fresh parent及
+runner内部审计，不含后续独立CPU审计。PyTorch峰值allocated约3.67 GiB、reserved约
+6.74 GiB；不代表整卡占用或部署延迟，也不能把与历史运行的耗时差归因于单个CPU改动。
 
 GPU0/1可分别运行独立项目阶段，显存空闲至少10,000 MiB、利用率仅记录、30秒轮询、
 连续120秒及最终复查；同一GPU的项目阶段使用共享占用锁协调。CPU准备/审计可以并行。
@@ -106,24 +130,26 @@ GPU0/1可分别运行独立项目阶段，显存空闲至少10,000 MiB、利用�
 完整回执见审计根`formal_preflight/`、`input_acceptance/report.json`及
 `input_acceptance_control/`；早先实施测试回执的“输入检查待完成”属于保留的历史状态。
 
-已通过派发器验收并单次启动独立队列，先完成CPU导入，再对fresh parent验证和正式训练
-分别等待GPU0/1；共享文件锁仅在GPU阶段持有，阶段结束后释放。派发与输入指纹集中于
-审计根`dispatch/`，退出和实际阶段状态以运行根`status.json`为准，启动不代表训练完成。
+训练单次派发与退出证据集中于审计根`dispatch/`和运行根`status.json`；共享文件锁仅在
+GPU阶段持有，阶段结束后释放。分组评价使用另外的固定请求、输出和逐阶段runtime。
 
-以下列出固定路径与预登记输出，尚未生成的训练/审计工件不得视为已完成：
+集中工件如下；分组输出在队列完成并核验前仍属于预登记入口：
 
 | 内容 | 路径 |
 | --- | --- |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a30_20260915_topk256/` |
 | 审计根与独立决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a30_bond_pairs_20260915/`，其下`decision.json` |
 | 固定源码、配置 | `/data1/zyl/repos/SpecEmbedding-a30-bond-pairs-20260915/`（`20adc334`）；审计根`params.yaml` |
-| 分组评价拟用源码，须后置兼容预检 | `/data1/zyl/repos/SpecEmbedding-a29-sigmoid-20260915/`（`bcb7928`） |
+| 分组评价源码 | `/data1/zyl/repos/SpecEmbedding-a29-sigmoid-20260915/`（`bcb7928`） |
 | 私有runtime | `/data1/zyl/SpecEmbedding/rt/a30/` |
 | 选优、原始轨迹、模型 | 运行根`alignment42_topk256/alignment_selection.json`、`align_train.log`、`best_model_stage2.pth` |
 | 本轮fresh parent | 运行根`baseline_validation/metrics.json` |
 | 资源、验证分数 | 运行根`alignment42_topk256/resources/`、`validation_retrieval/` |
 | 完整输入与最终审计 | 运行根`inputs_and_commands.json`、`optimization_audit.json` |
-| 独立CPU审计控制与退出回执 | 审计根`audit_control/start.json`、`audit.log`、`exit_code.txt` |
+| 独立CPU审计控制与退出回执 | 审计根`audit_control/`下的`start.json`、`audit.log`、`exit_code.txt`、`root_verification.json` |
+| 测试前冻结 | 审计根`decision.json`、`selection_freeze.json` |
+| 分组队列与状态 | `/data1/zyl/SpecEmbedding/audits/grouped_a30_20260915/`下的`dispatch/`、`controller/controller_status.json` |
+| 分组结果与逐query | `/data1/zyl/SpecEmbedding/evaluations/grouped_a30_20260915/`下的`report/`、`a12_vs_a30_compare/paired_changes.json` |
 | 输入实施验收与单次派发 | 审计根`input_acceptance/report.json`、`dispatch/`下的`acceptance.json`、`request.json`、`start.json`、`exit.json` |
 | 现有研究证据 | 审计根`research/a30_bond_evidence.json`、`root_verification.json` |
 
