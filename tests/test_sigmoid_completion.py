@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import torch
 
-from SpecEmbedding.loss_align import POSITIVE_MEAN_SIGMOID_LOSS
+from SpecEmbedding.loss_align import POSITIVE_MEAN_SIGMOID_LOSS, positive_mean_sigmoid_components
 from SpecEmbedding.trainer.trainer_align import TrainerAlign
 from SpecEmbedding.utils import optimization_audit
 from SpecEmbedding.utils.fulltrain import sha256_file
@@ -81,6 +81,31 @@ def _batch_sizes():
     return [128] * full_batches + ([tail] if tail else [])
 
 
+def _producer_loss_components(batch_sizes):
+    logits = torch.tensor(
+        [[0.1234, -0.9876, 1.2345],
+         [0.3456, -1.2345, 0.4567],
+         [1.1111, 0.2222, -0.3333]],
+        dtype=torch.float32,
+    )
+    positive_mask = torch.eye(3, dtype=torch.bool)
+    components = positive_mean_sigmoid_components(
+        logits, positive_mask, bias=torch.tensor(0.17, dtype=torch.float32)
+    )
+    assert all(components[key].dtype == torch.float32
+               for key in ("loss", "positive_loss", "negative_loss"))
+    per_batch = {
+        key: float(components[key])
+        for key in ("loss", "positive_loss", "negative_loss")
+    }
+    assert per_batch["loss"] != per_batch["positive_loss"] + per_batch["negative_loss"]
+    sums = {key: 0.0 for key in per_batch}
+    for size in batch_sizes:
+        for key, value in per_batch.items():
+            sums[key] += value * size
+    return {key: value / TRAIN_QUERIES for key, value in sums.items()}
+
+
 def _write_epoch_record(trainer, *, epoch, batch_sizes, bias_start, bias_end, scale):
     pair_count = sum(size * size for size in batch_sizes)
     positive_pairs = 0
@@ -96,12 +121,13 @@ def _write_epoch_record(trainer, *, epoch, batch_sizes, bias_start, bias_end, sc
     positive_histogram = {
         str(count): occurrences for count, occurrences in sorted(Counter(positive_counts).items())
     }
+    loss_components = _producer_loss_components(batch_sizes)
     record = {
         "stage": "stage2",
         "epoch": epoch,
-        "loss": 0.5,
-        "positive_loss": 0.2,
-        "negative_loss": 0.3,
+        "loss": loss_components["loss"],
+        "positive_loss": loss_components["positive_loss"],
+        "negative_loss": loss_components["negative_loss"],
         "positive_pairs": positive_pairs,
         "negative_pairs": pair_count - positive_pairs,
         "positive_count_min": min(positive_counts),
@@ -249,6 +275,11 @@ def test_a29_completion_audit_accepts_real_trainer_receipt_and_full_order(tmp_pa
     assert epoch["positive_count_min"] == 35
     assert epoch["positive_count_max"] == 64
     assert epoch["positive_count_histogram"] == {"35": 35, "36": 36, "64": 194_048}
+    decomposition_error = abs(epoch["loss"] - (epoch["positive_loss"] + epoch["negative_loss"]))
+    rounding_bound = float(np.finfo(np.float32).eps) * (
+        abs(epoch["positive_loss"]) + abs(epoch["negative_loss"]))
+    assert decomposition_error > 0.0
+    assert decomposition_error <= rounding_bound
 
 
 @pytest.mark.parametrize("tamper", ["first_batch_size", "epoch_pair_count", "selected_bias"])
@@ -273,5 +304,28 @@ def test_a29_completion_audit_rejects_producer_tampering(tmp_path, tamper):
         state["inbatch_bias"] = state["inbatch_bias"] + 1.0
         torch.save(state, checkpoint)
         selection["checkpoint_sha256"] = sha256_file(checkpoint)
+    with pytest.raises(ValueError):
+        _run_completion(artifacts)
+
+
+@pytest.mark.parametrize("tamper", ["loss_outside_rounding_bound", "loss_nan", "negative_loss"])
+def test_a29_completion_rejects_invalid_loss_decomposition(tmp_path, tamper):
+    artifacts = _build_completion(tmp_path)
+    record = artifacts["selection"]["stages"]["stage2"]["inbatch_sigmoid"]["epochs"][0]
+    epoch_path = Path(record["path"])
+    payload = json.loads(epoch_path.read_text(encoding="utf-8"))
+    if tamper == "loss_outside_rounding_bound":
+        bound = float(np.finfo(np.float32).eps) * (
+            abs(payload["positive_loss"]) + abs(payload["negative_loss"]))
+        payload["loss"] = payload["positive_loss"] + payload["negative_loss"] + 2.0 * bound
+    elif tamper == "loss_nan":
+        payload["loss"] = float("nan")
+    else:
+        payload["negative_loss"] = -abs(payload["negative_loss"])
+    epoch_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    for key in ("loss", "positive_loss", "negative_loss"):
+        if key in payload:
+            record[key] = payload[key]
+    record["sha256"] = sha256_file(epoch_path)
     with pytest.raises(ValueError):
         _run_completion(artifacts)

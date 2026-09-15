@@ -408,17 +408,28 @@ def _audit_a29_sigmoid_run(
                 pair_count = sum(size * size for size in batch_sizes)
                 require(record["positive_pairs"] + record["negative_pairs"] == pair_count,
                         f"A29 {name} epoch pair count differs from candidate batches")
+            for key in ("loss", "positive_loss", "negative_loss", "positive_count_mean", "bias_start", "bias_end", "scale"):
+                value = record.get(key)
+                require(isinstance(value, (int, float))
+                        and math.isfinite(float(value)),
+                        f"A29 {name} epoch has a non-finite {key}")
+            for key in ("loss", "positive_loss", "negative_loss"):
+                require(float(record[key]) >= 0.0,
+                        f"A29 {name} epoch has a negative {key}")
             require(math.isclose(float(record["positive_count_mean"]),
                                  float(record["positive_pairs"]) / record["queries"],
                                  rel_tol=0.0, abs_tol=1e-12),
                     f"A29 {name} positive-count mean differs from its pair count")
-            require(math.isclose(float(record["loss"]),
-                                 float(record["positive_loss"]) + float(record["negative_loss"]),
-                                 rel_tol=0.0, abs_tol=1e-12),
-                    f"A29 {name} loss components do not sum to loss")
-            for key in ("loss", "positive_loss", "negative_loss", "positive_count_mean", "bias_start", "bias_end", "scale"):
-                require(isinstance(record.get(key), (int, float)) and math.isfinite(float(record[key])),
-                        f"A29 {name} epoch has a non-finite {key}")
+            positive_loss = float(record["positive_loss"])
+            negative_loss = float(record["negative_loss"])
+            loss = float(record["loss"])
+            # The producer rounds P32 + N32 to float32 before converting each
+            # batch scalar to Python float and aggregating.  eps32*(|P|+|N|)
+            # is a conservative magnitude-scaled bound for that addition.
+            loss_rounding_bound = float(np.finfo(np.float32).eps) * (
+                abs(positive_loss) + abs(negative_loss))
+            require(abs(loss - (positive_loss + negative_loss)) <= loss_rounding_bound,
+                    f"A29 {name} loss components exceed the float32 rounding bound")
             require(record["positive_count_min"] >= 1
                     and record["positive_count_max"] >= record["positive_count_min"],
                     f"A29 {name} positive-count range is invalid")

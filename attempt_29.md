@@ -2,8 +2,8 @@
 
 ## 状态与主要假设
 
-状态：**训练中，尚未完成最终选优与审计；暂无最终结果**。
-完整输入预检及fresh A12验证已完成，现有GPU0/1显存准入已自动启动正式训练。
+状态：**训练已结束，完成审计中；暂无最终结果**。
+正式runner正常退出，完整轨迹与选中权重已保存；独立完成审计尚未通过，不预填晋升结论。
 本项属于[多正例目标受控批次](analysis/pairwise_alignment_20260915.md)，本批先执行一项，
 完成审计后才决定是否需要第二项。已审计A12仍为完整协议incumbent。
 
@@ -75,7 +75,7 @@ AdamW lr及weight_decay均1e-4、100轮及余弦T_max100、patience5、全局梯
 本轮fresh parent分数，复用既有CPU排名重放；互斥组保留空组并核验计数、指标贡献守恒。
 逐query排名、分组及输入SHA保存于新输出目录，不重新推理或改动原训练工件。
 诊断固定源码为`/data1/zyl/repos/SpecEmbedding-a29-audit-20260915/`（`40a2fa8`），
-实现验收见下述审计根的`paired_diagnostic_acceptance.json`；正式诊断仍待训练及完成审计。
+实现验收见下述审计根的`paired_diagnostic_acceptance.json`；正式诊断仍待完成审计。
 
 既定checkpoint规则为完整验证Top-1优先、MRR破同分。至少一项Top-k提高超过0.2个
 百分点，全部Top-1/5/10/20退步不超过0.2个百分点且MRR退步不超过0.002，才进入晋升
@@ -115,6 +115,9 @@ GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、�
 `dispatch/gpu_admission_verification.json`；监督器回执位于`controller/`。
 真实首批校准与首轮完整query/正负例绑定的独立实现复核见审计根
 `first_epoch_implementation_review.json`，不作为模型收益或完成审计。
+首次完成审计因float32分项loss与总loss采用过严的相等容差而停止，原退出与日志保留于
+审计根`completion_audit/exit.json`及`audit.log`。修复仅针对数值一致性核验，不改训练权重、
+检索指标或晋升标准；修复后的独立审计须通过后再作决定。
 
 后续分组测试可只读复用既有输入、图缓存及同evaluator的A12报告；兼容性依据、精确
 路径与完整指纹见审计根`grouped_reuse_review.json`及`grouped_reuse_root_verification.json`。
