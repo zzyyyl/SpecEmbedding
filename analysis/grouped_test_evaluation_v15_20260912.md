@@ -705,3 +705,9 @@ A12报告只读复用于`/data1/zyl/SpecEmbedding/evaluations/grouped_a12_a26_20
 该队列墙钟731秒，包含GPU等待、预检、两次推理及CPU审计；两次forward合计241.096秒，
 不能称为训练时间或部署延迟。首次因冻结清单多余时间字段而在forward前失败的目录、
 锁和修复回执均保留；未改checkpoint、候选协议或测试前决定。
+
+另由独立CPU脚本逐条复算A12/A29两类候选的四份JSONL记录，指标、分组分母与配对变化
+均与正式报告一致，原始及实际条件来源也一致；这次复算没有再次调用模型或项目汇总函数。
+脚本、结果及root指纹核验回执集中于
+[`independent_review/`](/data1/zyl/SpecEmbedding/audits/grouped_a29_20260915_r1/independent_review/)，
+不改变测试前的未晋升决定。

@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-状态：**准备中，未启动正式训练；暂无最终结果**。
+状态：**CPU准备完成，等待GPU；暂无最终结果**。当前等待本轮fresh parent验证，之后正式训练重新准入。
 本项是[双塔受控优化批次](analysis/pairwise_alignment_20260915.md)的第二项；A29已完成且
 未晋升，本批不再新增第三项。实现与输入检查不代表检索收益。
 
@@ -86,9 +86,17 @@ GPU0/1可分别运行独立项目阶段，显存空闲至少10,000 MiB、利用�
 每阶段使用显式CUDA、固定源码和独立runtime，不修改活跃任务，不覆盖失败目录或自动
 重试。前台等待交给指定luna/low子代理。
 
-实现已提交`20adc33429e29f9546ef62fb4f3f0a3a75b926ce`，固定源码已建立；root复核132项
-相关测试通过，包含历史RNG oracle与多进程候选路径。完整CPU输入预检已单次启动，
-身份与退出回执集中于审计根`formal_preflight/`；尚未正式训练，预检不能替代收益。
+实现已提交`20adc33429e29f9546ef62fb4f3f0a3a75b926ce`，固定源码已建立。相关实现测试、
+完整CPU预检及真实训练图实施检查均通过：覆盖194,119条记录对应的25,046个唯一SMILES，
+逐图检查无不成对边、属性错配或缓存修改；同seed的A12/A30初始参数完全一致。
+每个唯一SMILES仅检查一个进入增强分支后的视图，不代表完整worker随机轨迹，也没有
+执行真实数据forward或训练。该范围内成对索引平均增加约0.32毫秒/图，不是端到端耗时估计。
+完整回执见审计根`formal_preflight/`、`input_acceptance/report.json`及
+`input_acceptance_control/`；早先实施测试回执的“输入检查待完成”属于保留的历史状态。
+
+已通过派发器验收并单次启动独立队列，先完成CPU导入，再对fresh parent验证和正式训练
+分别等待GPU0/1；共享文件锁仅在GPU阶段持有，阶段结束后释放。派发与输入指纹集中于
+审计根`dispatch/`，退出和实际阶段状态以运行根`status.json`为准，启动不代表训练完成。
 
 以下列出固定路径与预登记输出，尚未生成的训练/审计工件不得视为已完成：
 
@@ -102,6 +110,7 @@ GPU0/1可分别运行独立项目阶段，显存空闲至少10,000 MiB、利用�
 | 本轮fresh parent | 运行根`baseline_validation/metrics.json` |
 | 资源、验证分数 | 运行根`alignment42_topk256/resources/`、`validation_retrieval/` |
 | 完整输入与最终审计 | 运行根`inputs_and_commands.json`、`optimization_audit.json` |
+| 输入实施验收与单次派发 | 审计根`input_acceptance/report.json`、`dispatch/`下的`acceptance.json`、`request.json`、`start.json`、`exit.json` |
 | 现有研究证据 | 审计根`research/a30_bond_evidence.json`、`root_verification.json` |
 
 研究回执中的其它候选只是筛选记录，不构成额外正式训练授权或结果。
