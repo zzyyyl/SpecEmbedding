@@ -1,8 +1,8 @@
-# 双塔多正例目标：受控批次
+# 双塔目标与图增强：受控批次
 
-状态：**A29完成验证审计与决定，整体退步、未晋升；固定分组测试待执行**。
-完整训练、fresh A12验证与独立CPU诊断已完成。本批最多两项正式尝试，先评估一项；
-不沿用上一负例批次的名额或启动条件，不为用满名额安排第二项。
+状态：**A29完成验证审计与决定，未晋升；A30准备中，未启动正式训练**。
+A29固定分组测试尚未完成。根据其完整验证结果，本批第二项转向独立的图增强假设，
+不继续扫描sigmoid设置。本批最多两项正式尝试，不沿用上一负例批次的名额或启动条件。
 目标仍为完整协议下提高Top-k、MRR为辅；A12是已审计parent，未接近SOTA，不能将
 损失重放、实现测试或单seed验证改善当成这一目标已经完成。
 
@@ -14,6 +14,7 @@
 | H2：重复高频结构挤占有效监督 | A22的query与结构等权结果方向不同 | F1完整train未支持预登记的高频组占多数残余假设；不能由频次相关性推出因果 | 重加权须有高频结构对目标梯度的新增证据 | F1已完成并独立复核，不重复扫描指数或改门槛；本批不启动频次重加权 |
 | H3：自然负例选择过度集中前列，牺牲较深排名 | A10、A22前列改善及深层取舍 | A17不证明负例普遍无效；N1/N2只检验各自具体适配 | 新采样应提供不同且可执行的监督集合 | 复用已完成N1/N2；当前没有足以恢复这两个固定方案的新证据 |
 | H4：全局嵌入丢失区分异构体所需的局部化学对应 | FLARE/GLACIER提示峰—结构联系可能重要 | 本地多项结构改造未晋升；FLARE输入含真值母分子式，其整体成绩不能归因于局部匹配 | 不引入真值分子式时，局部对应须带来可利用的新信号 | 先需同协议输入与成本可行证据，不能把注意力汇聚等简化模块称为原方法验证 |
+| H5：分子图扰动的形式影响候选区分与深层排名的取舍 | D04发现单向边；A19关闭图扰动改善前列但深层退步 | 单向图对GINE合法；A03/A19未获整体晋升，不能由相关性推出原因 | 保留增强时，按键同步遮盖应消除单向边；若有用，前列收益不再伴深层超容差损失 | 复用D04，检查成对输入与成本；A19提供不同于完全关闭扰动的新干预动机，收益仍须正式验证 |
 
 H1的原始证据与局限见[H2结果](research_gradient_alignment_20260912.md#结果与决定)及
 [正负耦合重放](research_generalization_20260913.md#正负耦合数学现象不等于训练收益)。
@@ -58,6 +59,8 @@ Vision-Language Models**：
 | S2 从分母去掉正例的DCL | H2负梯度耦合存在 | DCL与后续反证已在既有研究核验；单正例结论不能直接外推 | 多正例时并非整行统一缩放，困难正例拉力持续不衰减 | 训练拟合强、泛化弱时，更大持续拉力可能无益 | 延后，新增证据优先支持S1的有界成对目标 |
 | S3 正例集合边缘化 | M2S存在正例分数差异 | MPP及前列/深层取舍见既有研究 | 可能主要拉近易测量，削弱困难正例，与S1不同 | 困难测量监督进一步下降会削弱方案 | 延后，不将Jensen gap当收益 |
 | S4 峰—原子局部匹配 | 化学局部对应有机制动机 | FLARE官方代码与输入差异已核验；现有两个配置不是同seed同日程消融 | 比全局汇聚改造更完整，逐候选局部匹配成本也不同 | 原条件移除后的收益与成本尚未知 | 延后，避免无依据地简化原方法并宣称失败 |
+| S5 化学键成对遮盖 | D04输入证据与A19前列/深层取舍 | MolCLR官方实现成对删键，但无相对独立有向边的直接消融；分子属性预训练不同 | 保留原增强概率与删点/删边率，只改两个方向的相关性 | 成对性只是实施检查；完整Top-k仍取舍或无收益则削弱假设 | A30预登记，CPU输入/成本检查通过后执行；无新增模型参数 |
+| S6 按分数四分位等额采样4×4 | 可降低固定分数均值的采样方差 | FALCON学习动态分位调度；等间隔分位是其输入特征，不是四层等额采样的消融 | 相同大小的分层下，各候选入选概率仍为16/N | 固定分数方差不代表梯度方差或检索改善 | 延后，缺少对应本地瓶颈；不把静态近似改进当训练依据 |
 
 ## S1实施边界与解释限制
 
@@ -87,7 +90,7 @@ H2保存矩阵共有15,176个正例对，平均每query14.820个。直接求和�
 完整训练18轮及19,423条有效验证的独立审计通过。既定规则选中的epoch13五项指标均
 低于本轮fresh A12，全部Pareto候选未通过，保持A12；同checkpoint完整指标与成本只在
 [A29实验卡](../attempt_29.md)列出。原始完成审计位于运行根`optimization_audit.json`，
-决定与测试前冻结位于审计根`decision.json`、`selection_freeze.json`。
+决定与测试前冻结位于审计根`decision.json`、`selection_freeze_r1.json`。
 
 完整配对排名中，A29新增Top-1命中1,244条，却丢失1,838条原命中；Top-20新增1,522条，
 丢失2,150条。预登记的单/多测量组分别为362/19,061条，互斥分组覆盖19,423条且贡献
@@ -102,4 +105,43 @@ H2保存矩阵共有15,176个正例对，平均每query14.820个。直接求和�
 逐query记录、各组五项指标及SHA集中于
 `/data1/zyl/SpecEmbedding/audits/optimization_a29_sigmoid_20260915/paired_validation/`的
 `summary.json`与`rank_migration_per_query.npz`；CPU执行退出码见同审计根
-`paired_validation_control/exit_code.txt`。测试尚未执行，后续固定分组结果不用于改此决定。
+`paired_validation_control/exit_code.txt`。分组测试已排队但尚无最终结果；后续分组结果不用于改此决定。
+
+## S5化学键成对遮盖
+
+A29整体退步后，独立第二项[A30](../attempt_30.md)转向训练图的扰动形式。D04原始
+`graph_augmentation_one_draw_per_unique_smiles`按25,046个唯一训练SMILES各抽一次，
+再按194,119条query频数加权：92,721条对应有单向边，约47.77%。这不是所有训练worker
+的逐次视图重放，也不证明它们损害检索。原回执为
+`/data1/zyl/SpecEmbedding/audits/graph_augmentation_20260909/receipt.json`。
+A19原完成审计确认前列改善、深层退步，见其[同checkpoint结果](../attempt_19.md)及
+`/data1/zyl/SpecEmbedding/audits/optimization_a19_20260911/receipt.json`。
+保留增强而改变两个方向的相关性，是不同于完全关掉扰动的新干预，不重复A19。
+
+本轮继续实际联网检索，核对**Molecular Contrastive Learning of Representations via
+Graph Neural Networks**的[arXiv 2102.10056v2](https://arxiv.org/abs/2102.10056v2)
+及[MolCLR官方固定代码](https://github.com/yuyangw/MolCLR/blob/3d3bc1912be27b0c97435fd9134f4d4c73d4c5ab/dataset/dataset.py)。
+原文图增强方法和Figure 2(a–b)讨论增强组合；代码93–106行生成反向边，112–119行
+抽取化学键并扩展为两个方向，127–145行同步筛选边及属性。它提供化学键级增强的明确
+先例，没有隔离本地所需的“成对与独立方向”比较。分子属性任务、外部大规模预训练、
+训练规模和增强组成不同，不直接与本地Mass/Formula检索成绩排序。
+
+本地只改变训练正/负分子图的边mask路径，不修改规范构图、两塔表示、loss或候选。
+新增信息价值是检验：A19的取舍能否在保留增强的前提下改善；主要反证是继续出现深层
+损失。其理由强于没有本地瓶颈的新门控/注意力模块，但仍不保证收益。成对索引的CPU
+成本与新增严格输入约束先检查，样本、采样预算与学习率不因成本调整。
+
+另核对**FALCON: False-Negative Aware Learning of Contrastive Negatives in Vision-Language
+Alignment**的[CVPR2026原文](https://openaccess.thecvf.com/content/CVPR2026/html/Kim_FALCON_False-Negative_Aware_Learning_of_Contrastive_Negatives_in_Vision-Language_Alignment_CVPR_2026_paper.html)、
+[arXiv v5](https://arxiv.org/abs/2505.11192v5)及
+[官方源码5fefc55](https://github.com/ku-dmlab/FALCON/tree/5fefc552e87ff6ed023bf170dc45d152b136f7d7)。
+§3.1–3.3用anchor特定分位、Beta调度器和MLM改进奖励（Eq2–3）；§4.1比较固定难度
+及渐变日程。均匀分位是调度器输入，不是4×4静态采样配方的直接消融。本地没有同样
+MLM奖励，也未证明固定采样方差是当前瓶颈。等大小四分层各抽4个时，各候选入选概率
+仍为16/N，与均匀16相同；静态分数均值方差降低不能推出训练梯度或检索改善，因此延后。
+
+文献固定版本、源码位置、差异与原始研究回执集中于
+`/data1/zyl/SpecEmbedding/audits/optimization_a30_bond_pairs_20260915/research/`：
+`a30_bond_evidence.json`、`root_verification.json`、`molclr_dataset.py.txt`。
+原文PDF复用`/data1/zyl/papers/2102.10056v2_MolCLR.pdf`，不重复下载；筛选中未采纳的
+4×4诊断脚本仅作为静态研究工件保留，不记正式模型尝试或收益。

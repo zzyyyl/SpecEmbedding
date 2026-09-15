@@ -147,12 +147,19 @@ GPU0/1使用已有准入：空闲10,000 MiB，利用率仅记录，每30秒、�
 路径与完整指纹见审计根`grouped_reuse_review.json`及`grouped_reuse_root_verification.json`。
 原始查询清单和两类候选保持一致，模型/评价构造相关源码已逐项比较；无需重复准备缓存
 或推理A12。A29仍须在验证选优和决定冻结后，用自己的选中checkpoint生成全新预测，
-完成独立CPU重放、完整test及全部条件分组比较。当前选择与决定已冻结，未执行A29测试。
+完成独立CPU重放、完整test及全部条件分组比较。当前选择与决定已冻结，分组测试尚无
+最终结果。首次预检因冻结清单额外时间字段失败，未进入模型forward；旧工件保留于
+`/data1/zyl/SpecEmbedding/audits/grouped_a29_20260915/`及对应评价根。修正版只移除该
+字段，未改模型选择或评价协议；真实固定evaluator验证见审计根
+`selection_freeze_r1_validation.json`。新单次队列位于
+`/data1/zyl/SpecEmbedding/audits/grouped_a29_20260915_r1/`，新评价输出为
+`/data1/zyl/SpecEmbedding/evaluations/grouped_a29_20260915_r1/`；运行身份及退出回执见
+其派发目录，后续完整原始轨迹不追加到本卡。
 
 训练证据集中于运行根的`alignment42_topk256/alignment_selection.json`、
 `baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、
 `alignment42_topk256/resources/`、`status.json`和`runner.log`；首批校准记录位于
 `alignment42_topk256/inbatch_sigmoid_calibration/`。选优文件与训练统计须以实际写入为准，
 中间工件不代表完成。独立完成审计为运行根`optimization_audit.json`；审计根
-`decision.json`保存未晋升决定，`selection_freeze.json`固定测试前唯一选中checkpoint，
+`decision.json`保存未晋升决定，`selection_freeze_r1.json`固定测试前唯一选中checkpoint，
 SHA256为`837f85e1a6e8fc6c2293de91e53e6bb8bd8bc4a5ca6b7601dfe5c5d885a8fbb9`。
