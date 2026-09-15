@@ -2,7 +2,8 @@
 
 ## 当前状态
 
-状态：**CPU准备完成，等待GPU；暂无最终结果**。当前等待本轮fresh parent验证，之后正式训练重新准入。
+状态：**正式训练与fresh parent验证已结束，独立审计中；暂无最终结果**。
+正式队列实际退出0，四阶段均完成；独立审计与晋升决定尚未完成。
 本项是[双塔受控优化批次](analysis/pairwise_alignment_20260915.md)的第二项；A29已完成且
 未晋升，本批不再新增第三项。实现与输入检查不代表检索收益。
 
@@ -122,6 +123,7 @@ GPU0/1可分别运行独立项目阶段，显存空闲至少10,000 MiB、利用�
 | 本轮fresh parent | 运行根`baseline_validation/metrics.json` |
 | 资源、验证分数 | 运行根`alignment42_topk256/resources/`、`validation_retrieval/` |
 | 完整输入与最终审计 | 运行根`inputs_and_commands.json`、`optimization_audit.json` |
+| 独立CPU审计控制与退出回执 | 审计根`audit_control/start.json`、`audit.log`、`exit_code.txt` |
 | 输入实施验收与单次派发 | 审计根`input_acceptance/report.json`、`dispatch/`下的`acceptance.json`、`request.json`、`start.json`、`exit.json` |
 | 现有研究证据 | 审计根`research/a30_bond_evidence.json`、`root_verification.json` |
 
