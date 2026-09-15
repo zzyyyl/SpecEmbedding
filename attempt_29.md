@@ -74,6 +74,8 @@ AdamW lr及weight_decay均1e-4、100轮及余弦T_max100、patience5、全局梯
 审计源码和外部runtime下执行。入口要求A29完成审计，绑定同一选中epoch/checkpoint及
 本轮fresh parent分数，复用既有CPU排名重放；互斥组保留空组并核验计数、指标贡献守恒。
 逐query排名、分组及输入SHA保存于新输出目录，不重新推理或改动原训练工件。
+诊断固定源码为`/data1/zyl/repos/SpecEmbedding-a29-audit-20260915/`（`40a2fa8`），
+实现验收见下述审计根的`paired_diagnostic_acceptance.json`；正式诊断仍待训练及完成审计。
 
 既定checkpoint规则为完整验证Top-1优先、MRR破同分。至少一项Top-k提高超过0.2个
 百分点，全部Top-1/5/10/20退步不超过0.2个百分点且MRR退步不超过0.002，才进入晋升
