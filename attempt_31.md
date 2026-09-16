@@ -2,7 +2,7 @@
 
 ## 当前状态与假设
 
-状态：**准备中，未启动正式训练，暂无最终结果**。
+状态：**已单次派发，等待GPU进行fresh parent评价，未启动正式训练，暂无最终结果**。
 本项与[A32](attempt_32.md)组成一个最多两项的受控批次，集中依据及冻结机制见
 [持续方法筛选记录](analysis/research_queue_20260916.md#a31a32受控批次)。
 
@@ -63,9 +63,17 @@ GPU0/1各最多一个项目阶段，空闲至少10,000 MiB，利用率只记录�
 120秒及最终复查，使用已有共享占用锁。独立固定源码、配置、输出和runtime；不在CPU
 做真实数据模型forward或训练，不叠加监测器、不覆盖失败工件或自动重试。
 
-以下为预定路径，**目前不是已生成工件**；完成实现及预检后回填固定commit与回执。
+固定源码为`352822f6a60025ffae26c7892fdb3c61a3fcab76`。完整输入预检、A12全部权重
+严格加载及空优化器审计通过；数据与验证候选导入已完成，当前`baseline_validation`
+阶段为`waiting_gpu`。队列使用已有共享锁同时等待物理GPU0/1，每个GPU阶段重新准入。
+排队与初始化审计不代表模型训练完成或检索改善。
 
-| 内容 | 预定入口 |
+审计根的`implementation_acceptance.json`、`input_acceptance/report.json`、
+`formal_preflight/exit_code.txt`及`dispatch/request.json`保存实现、输入与派发证据；
+实际状态见运行根`status.json`和审计根`dispatch/start.json`、`dispatch/exit.json`。
+下列运行根、源码、输入和准备回执已建立；checkpoint、最终指标与完成决定尚未生成。
+
+| 内容 | 工件入口 |
 | --- | --- |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a31_20260916_topk256/` |
 | 审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a31_continuation_20260916/`，其下`decision.json` |

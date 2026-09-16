@@ -7,7 +7,7 @@
 | --- | --- | --- |
 | v1.5 全量迁移 | 原矩阵已按用户要求中断，已有部分全量结果；转为单 baseline 优化，论文更新暂停 | [执行计划](../docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)、[数据泄露与准确率排查报告](../docs/massspecgym_data_leakage_report_zh.md)、[身份转换修复](massspecgym_v15_inchi_fix.md) |
 | v1.5 单 baseline 优化 | 全量单seed迭代中，已完成尝试和后续预登记分别记录；Top-k/MRR 的 SOTA 目标未完成 | [逐轮状态](../attempts.md)、[实验卡与决策索引](massspecgym_optimization.md) |
-| 2026-09-16 持续方法筛选与 MoE | M1未通过、C1互补性通过，均已独立复核；A31续训对照/A32固定教师蒸馏已预登记，准备中 | [候选决策入口](research_queue_20260916.md)、[MoE机制与预登记](moe_feasibility_20260916.md)、[A31](../attempt_31.md)、[A32](../attempt_32.md) |
+| 2026-09-16 持续方法筛选与 MoE | M1未通过、C1互补性通过，均已独立复核；A31续训队列与A32教师编码等待GPU，暂无新模型结果 | [候选决策入口](research_queue_20260916.md)、[MoE机制与预登记](moe_feasibility_20260916.md)、[A31](../attempt_31.md)、[A32](../attempt_32.md) |
 | 2026-09-15 训练身份频次诊断 | 完整 train 候选损失统计及独立复核已完成；未通过本项训练筛选，未登记新模型 | [诊断、结果与决定](identity_frequency_20260915.md) |
 | 2026-09-15 双塔目标与图增强批次 | A29/A30训练、验证决定和完整分组补测均已完成且未晋升；本批结束 | [竞争性假设与原文依据](pairwise_alignment_20260915.md)、[A29](../attempt_29.md)、[A30](../attempt_30.md) |
 | 2026-09-12 受控优化批次 | 竞争性假设、原文检索与可证伪诊断；本批最多新增两项正式尝试 | [集中证据与决策](optimization_batch_20260912.md) |
