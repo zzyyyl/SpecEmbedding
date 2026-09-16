@@ -139,7 +139,7 @@ F1的同A12原16负身份、完整train离线CE/q已经覆盖该量，不重新�
 
 | 候选 | 原文直接证据与协议差异 | 本地依据、反证和执行判断 |
 | --- | --- | --- |
-| S1：每query标准化后蒸馏 | Logit Standardization的Table4固定温度及各行loss权重，对照有/无标准化；任务为CIFAR-100分类，固定类别而非动态分子候选 | D2中A32的检索与KL排序不一致，值得区分尺度与关系；尚无本地尺度证据。先做下述D3，算子成本低，但小样本方差可能放大梯度；未登记训练 |
+| S1：每query标准化后蒸馏 | Logit Standardization的Table4固定温度及各行loss权重，对照有/无标准化；任务为CIFAR-100分类，固定类别而非动态分子候选 | D3中A32相对A31的尺度和关系误差都降低，未触发预登记的尺度失配条件；小样本方差还可能放大梯度。**本轮不优先，不登记训练** |
 | R1：只传递有效难负例间的排序 | CPRD §3.2、Table4–5比较分数蒸馏、归一化margin和局部排序；含冻结ALBEF、CC3M预训练及momentum队列 | 本地没有跨编码教师的匹配概率，原有效负例阈值不能套在cosine上；完整机制改变采样/队列，成本高于S1。暂缓，不简化成任意pairwise loss后声称复现 |
 
 **Logit Standardization in Knowledge Distillation**：读取
@@ -165,7 +165,8 @@ F1的同A12原16负身份、完整train离线CE/q已经覆盖该量，不重新�
 
 ### D3条件诊断预登记
 
-状态：**已预登记，未执行**。仅复用D2已绑定的全部19,423条val保存分数与原candidate
+状态：**按预登记完成并复核，未满足S1优先条件**；执行前计划为`5c80a1c`。
+仅复用D2已绑定的全部19,423条val保存分数与原candidate
 mask，C1等权教师不变。每个query分别报告有效候选的总体标准差、学生/教师标准差比、
 Pearson相关系数，以及`E=mean((z_student-z_teacher)^2)/2=1-rho`。
 这里`z=(s-mean)/std`只用于尺度无关的关系诊断，不是新的训练目标或温度选优。
@@ -177,3 +178,49 @@ Pearson相关系数，以及`E=mean((z_student-z_teacher)^2)/2=1-rho`。
 实现评估；反向或不一致则不优先S1，不扫描温度求有利KL。正式训练还须检查原17项
 采样的方差与梯度稳定性，固定标准差定义、mask、退化行处理、权重和唯一对照；
 静态标准化只保序，绝不称为已提高Top-1。本诊断不覆盖视图差异，不追加test读取。
+
+实际全部19,423条均可诊断，无退化或缺失行。以下四列均为固定教师上的描述性量：
+
+| 对象 | E均值 | E中位数 | abs(logratio)均值 | abs(logratio)中位数 |
+| --- | ---: | ---: | ---: | ---: |
+| fresh A12 | 0.029715 | 0.023571 | 0.171259 | 0.165828 |
+| A31选中epoch3 | 0.065241 | 0.050588 | 0.152677 | 0.144840 |
+| A32选中epoch3 | 0.065012 | 0.049060 | 0.123842 | 0.107846 |
+
+A32−A31的逐query E差均值/中位数为`−0.000229/−0.001559`，尺度误差差为
+`−0.028835/−0.034369`，两类误差均下降；相对fresh A12则E升高、尺度误差降低。
+因此预登记的“关系改善而尺度失配加重”未出现，**不优先执行S1**。这不否定原论文，
+也不代表完整分布已经匹配：D2的KL与D3的全池二阶汇总权重不同，后者不能刻画所有
+候选关系，且A12参与教师构造；不将这些描述性量替代Top-1/MRR或强行归因视图。
+
+CPU耗时8.57秒、峰值RSS904.86 MiB；5项synthetic测试通过，root重算逐query汇总、
+配对差值并核验`E=1-rho`、sigma/ratio等恒等式。集中入口仍为
+[`a31_a32_20260916`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/)下
+`d3_scale/{summary.json,per_query.npz,output_manifest.json}`、`d3_scale_preparation/`和
+`d3_scale_control/{launch.json,exit_code.txt,root_verification.json}`。
+summary SHA为`55726c47e2f4c435d504a0541173c1d1405f0a2b7b397dc324d3e11fd17f3119`；
+root回执SHA为`6871467a6f1ece8e82b94bf63221ecf35d4f6ef27add1dce6ada645404f0852b`。
+
+### S2：师生视图一致性，保留相反证据
+
+**Knowledge distillation: A good teacher is patient and consistent**，
+[arXiv 2106.05237v2](https://arxiv.org/html/2106.05237v2) §3.1.1/Figure2–4直接比较固定、
+独立和相同增强视图，支持其函数匹配目标下的同视图训练。其BiT教师使用ImageNet-21k
+预训练，学生没有本地hard CE配套，优化周期及调参规模远大于本地；不能移植其收益或
+长训结论。[作者代码入口](https://github.com/google-research/big_vision)为`proj/distill`，
+本次核验原文及项目入口，尚未完成本地可复现训练算子审计。
+
+反证来自**Self-training with Noisy Student improves ImageNet classification**，
+[arXiv 1911.04252v4](https://arxiv.org/html/1911.04252v4) Algorithm1、§4.1/Table6：
+clean teacher/noisy student可有效。Table6既有仅去掉student augmentation的行，
+也有联合去掉augmentation/dropout/stochastic-depth和给teacher加噪的对照；噪声改动
+针对未标注图像，已标注分支保持原增强。它依赖大量未标注数据，其整体收益不能归于
+单项增强，也不证明本地无需视图一致性。[作者代码](https://github.com/google-research/noisystudent)
+仅作官方入口，不引入其外部权重或数据。
+
+本地A32从A12完整权重续训；canonical教师与增强学生的差异只是已知实现事实。
+对同一学生比较canonical/augmented forward，即使前者更接近教师，也可能只是一般
+增强扰动，不能据此证明蒸馏视图是瓶颈。此类诊断必须加入A31控制并预先说明能区分
+蒸馏特有变化的量；目前不启动新的GPU probe。若未来只改KD视图，仍应保留原hard
+监督的增强路径；在线同步两教师视图或增加canonical学生forward都会增加计算。
+**S2延后**，待有能改变决策的特异预测及完整成本核验，不直接去掉所有增强或延长训练。

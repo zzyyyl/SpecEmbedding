@@ -68,6 +68,8 @@ teacher replay 回执状态为 `complete_a32_teacher_value_replay_review`，128 
 及逐query复核已完成：固定教师温度下，A32的完整自然池KL均值和中位数均高于本轮
 fresh A12及A31，削弱了充分传递教师分布的解释；教师与parent都命中的query仍有丢失。
 该结果不把KL等同检索，也不能单独定位增强、容量或校准原因，不触发新的权重/温度扫描。
+后续[D3尺度/关系诊断](analysis/cross_domain_research_20260916.md#d3条件诊断预登记)亦已完成：
+未出现事前要求的“关系改善而尺度失配加重”，因此未把标准化蒸馏升级为下一正式尝试。
 
 本轮只概括三类基础设施修复，原件保留：原教师任务的 `AF_UNIX path too long` 通过
 短 runtime 恢复（恢复根 `a32_teacher_candidate_refresh_20260916_r1/`）；队列 adapter
@@ -101,6 +103,7 @@ teacher replay、配对排名和审计 hash 链均已验收；测试不回写 va
 | teacher replay | [`review.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/teacher_value_replay/review.json)（SHA `b80a79d7cd1bc9bf8f96bec2a9511a33a68bf7b85312558f0ce32d0caf93079d`） |
 | A31/A32 配对 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/final_comparison/summary.json)（SHA `df33ef349db087424d543ebe38b463b90f48e41c6e7002e36d5021ea02468d9d`） |
 | D2验证教师传递 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer/summary.json)、同目录`per_query.npz`；[`root_verification.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer_control/root_verification.json) |
+| D3尺度与关系 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d3_scale/summary.json)、同目录`per_query.npz`；[`root_verification.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d3_scale_control/root_verification.json) |
 | 已派发 grouped 补测 | [`grouped_a32_20260916 audit`](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/)：`request.json`、`compatibility.json`、`dispatch/launch.json`、`controller/`；[`grouped_a32_20260916 output`](/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/) |
 
 最终决定仅针对 validation 选中的 epoch3：**未晋升，保留 A12**。当前 grouped test 已派发，
