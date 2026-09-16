@@ -93,6 +93,12 @@ A22教师编码使用独立固定源码`c1da0c8229a349e586362d931df4024fdbc34821
 `ops/controller_request.json`和`dispatch/start.json`；终态见`dispatch/exit.json`。
 预定教师结果为其下`teacher_queue/measurement/measurement.json`，不能将排队视作编码完成。
 
+续训/蒸馏实现已提交`352822f6a60025ffae26c7892fdb3c61a3fcab76`。
+后续矩阵绑定与A32配置派生脚本、命令及检查回执集中于
+`/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/a32_preparation/preparation.json`。
+当前仍缺A22真实矩阵；没有生成正式teacher manifest/config，不能用synthetic检查替代
+真实矩阵的公共loader、完整输入与来源审计。
+
 以下为正式训练预定入口，**目前不是已生成训练工件**；训练固定commit与teacher实际指纹在预检后回填。
 
 | 内容 | 预定入口 |
