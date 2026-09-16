@@ -64,6 +64,11 @@ teacher replay 回执状态为 `complete_a32_teacher_value_replay_review`，128 
 相对 A31 的配对 gate 虽通过，不能覆盖其相对 fresh A12 的深层排名退步。单 seed、
 验证集重复选模和未完成 test 分组审计的限制均保留。
 
+预登记的[D2完整验证诊断](analysis/research_queue_20260916.md#d2教师信息在完整验证候选上的传递诊断)
+及逐query复核已完成：固定教师温度下，A32的完整自然池KL均值和中位数均高于本轮
+fresh A12及A31，削弱了充分传递教师分布的解释；教师与parent都命中的query仍有丢失。
+该结果不把KL等同检索，也不能单独定位增强、容量或校准原因，不触发新的权重/温度扫描。
+
 本轮只概括三类基础设施修复，原件保留：原教师任务的 `AF_UNIX path too long` 通过
 短 runtime 恢复（恢复根 `a32_teacher_candidate_refresh_20260916_r1/`）；队列 adapter
 的 manifest/binding 不一致通过 `dispatch_v2` 重新绑定（见 `ops_v2/root_acceptance.json`）；
@@ -95,6 +100,7 @@ teacher replay、配对排名和审计 hash 链均已验收；测试不回写 va
 | 独立验收 | [`root_verification.json`](/data1/zyl/SpecEmbedding/audits/optimization_a32_distillation_20260916/audit_control_r1/root_verification.json)、[`root_acceptance.json`](/data1/zyl/SpecEmbedding/audits/optimization_a32_distillation_20260916/ops_v2/root_acceptance.json) |
 | teacher replay | [`review.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/teacher_value_replay/review.json)（SHA `b80a79d7cd1bc9bf8f96bec2a9511a33a68bf7b85312558f0ce32d0caf93079d`） |
 | A31/A32 配对 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/final_comparison/summary.json)（SHA `df33ef349db087424d543ebe38b463b90f48e41c6e7002e36d5021ea02468d9d`） |
+| D2验证教师传递 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer/summary.json)、同目录`per_query.npz`；[`root_verification.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer_control/root_verification.json) |
 | 已派发 grouped 补测 | [`grouped_a32_20260916 audit`](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/)：`request.json`、`compatibility.json`、`dispatch/launch.json`、`controller/`；[`grouped_a32_20260916 output`](/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/) |
 
 最终决定仅针对 validation 选中的 epoch3：**未晋升，保留 A12**。当前 grouped test 已派发，
