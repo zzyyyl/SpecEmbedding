@@ -185,6 +185,22 @@ train:
       mol_batch_size: 1024
       num_workers: 4
       require_forward_receipt: true
+    # Inactive continuation preset. Formal A31/A32 runs must bind every
+    # parent path and digest explicitly; the disabled form is inert.
+    parent_initialization:
+      enabled: false
+      parent_checkpoint: null
+      parent_checkpoint_sha256: null
+      parent_selection: null
+      parent_selection_sha256: null
+      optimizer_reset: true
+    # Inactive A32 objective. Teacher lookup objects are supplied only by a
+    # formal runner after their matrix/source bindings have been verified.
+    candidate_distillation:
+      enabled: false
+      tau: 0.07
+      temperature: 2.0
+      coefficient: 0.5
 
 clean_spectrum_pretraining: # inactive A20 preset; formal training and audited initialization are not connected yet
   seed: 42

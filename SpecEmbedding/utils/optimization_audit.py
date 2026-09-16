@@ -20,6 +20,7 @@ from SpecEmbedding.utils.adduct_alignment_inputs import (
     load_spectrum_metadata,
     spectrum_metadata_files,
 )
+from SpecEmbedding.utils.candidate_distillation_audit import audit_continuation_run
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.retrieval_validation import PROTOCOL, load_validation_graph_cache, load_validation_index
 from SpecEmbedding.utils.sigmoid_audit import audit_first_batch
@@ -40,6 +41,8 @@ A12_CHECKPOINT_SHA256 = "dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90
 A12_SELECTION_SHA256 = "28082f2aa9962420ea74cf9542a861449ffd7343dcc633181cd0505c465155af"
 A12_AUDIT_SHA256 = "c6c5f8fcec134060328f8790ce7af912c613143d184731348607a37159b0fb6c"
 A12_DECISION_SHA256 = "d1b0b1107dbb1dba9e2aaf766923f536b8e852addd2baca17f4439907add08dc"
+A22_CHECKPOINT_SHA256 = "7141e5f95ff2f184f33d582d0f44d8168c9f76045c1c4a06acf932251ef2aecf"
+A22_SELECTION_SHA256 = "d1a3033fd0a0aa6157acea677b045c82974d7b8315ec99a7df95d724406403c2"
 EXPECTED_FULL_COUNTS = {"train": 194119, "val": 19429, "test": 17556}
 EXPECTED_EXCLUSIONS = [7686, 7687, 7688, 8464, 8465, 8466]
 
@@ -809,6 +812,47 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         run, selection, expected, directory, stage, hashes,
         candidate_metadata_for_a29, candidate_metadata_sha_for_a29,
     )
+    continuation_report = None
+    continuation_settings = settings.get("parent_initialization")
+    if isinstance(continuation_settings, dict) and continuation_settings.get("enabled") is True:
+        candidate_metadata_sha_for_continuation = None
+        candidate_metadata_for_continuation = candidate_metadata_for_a29
+        if candidate_input is not None:
+            provenance = receipt.get("provenance")
+            if isinstance(provenance, dict):
+                candidate_metadata_sha_for_continuation = provenance.get("sha256")
+                if candidate_metadata_for_continuation is None:
+                    candidate_metadata_path = Path(provenance.get("path", "")).resolve()
+                    require(candidate_metadata_path.is_file(),
+                            "Continuation candidate metadata is missing")
+                    require(fingerprint(candidate_metadata_path, candidate_metadata_sha_for_continuation),
+                            "Continuation candidate metadata changed before first-batch audit")
+                    with candidate_metadata_path.open("rb") as handle:
+                        candidate_metadata_for_continuation = pickle.load(handle)
+        continuation_report, continuation_hashes = audit_continuation_run(
+            directory,
+            selection,
+            settings,
+            expected_model_config=selection.get("model_config"),
+            expected_parent_checkpoint_sha256=A12_CHECKPOINT_SHA256,
+            expected_parent_selection_sha256=A12_SELECTION_SHA256,
+            expected_candidate_metadata_sha256=candidate_metadata_sha_for_continuation,
+            expected_candidate_metadata=candidate_metadata_for_continuation,
+            expected_teacher_checkpoints=(A12_CHECKPOINT_SHA256, A22_CHECKPOINT_SHA256),
+            expected_teacher_selection_shas=(A12_SELECTION_SHA256, A22_SELECTION_SHA256),
+            expected_train_queries=expected["train"],
+            expected_candidate_width=256,
+        )
+        hashes.update(continuation_hashes)
+        from SpecEmbedding.utils.formal_alignment import load_formal_alignment
+        _, _, continuation_formal_receipt = load_formal_alignment(
+            directory / "best_model_stage2.pth", torch.device("cpu"),
+            dataset_outputs=index["dataset_outputs"],
+            dataset_manifest_sha256=index["dataset_manifest_sha256"],
+            tokenizer_config=runtime["data"]["tokenizer"],
+            expected_counts=expected, exclusions=exclusions,
+        )
+        continuation_report["formal_checkpoint_receipt"] = continuation_formal_receipt
     report['validation_graph_cache'] = graph_receipt
     resource_report, resource_hashes = audit_resource_profiles(directory, stage, expected, selection["device"])
     report["resource_measurements"] = resource_report
@@ -829,6 +873,8 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         report['spectrum_initialization'] = initialization
     if a29_report is not None:
         report['inbatch_sigmoid'] = a29_report
+    if continuation_report is not None:
+        report["candidate_continuation"] = continuation_report
     hashes.update(resource_hashes)
     report["artifact_sha256"].update(hashes)
     report.update(run=str(run), source_commit=manifest["git_commit"], protocol=PROTOCOL,

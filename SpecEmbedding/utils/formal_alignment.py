@@ -90,6 +90,141 @@ def fingerprint_input_bits(model_config):
     return model_config['fingerprint_residual' if kind == 'gine_fingerprint' else 'mol_encoder']['input_bits']
 
 
+def _require_selection_sha(value, name):
+    if (not isinstance(value, str) or len(value) != 64
+            or any(char not in '0123456789abcdef' for char in value)):
+        raise ValueError(f'Formal selection {name} must be a lowercase SHA-256 digest')
+
+
+def _validate_parent_initialization_receipt(selection, training_config):
+    settings = training_config.get('parent_initialization')
+    enabled = isinstance(settings, dict) and settings.get('enabled') is True
+    initialization = selection.get('initialization')
+    parent_artifact = selection.get('parent_initialization')
+    if not enabled:
+        # Ordinary fresh/A23/A26/A29 selections also carry an ``initialization``
+        # receipt.  Only the explicit parent-named receipt is continuation
+        # metadata; legacy initialization is intentionally left to its own
+        # validator below.
+        if parent_artifact is not None:
+            raise ValueError('Formal selection contains parent initialization metadata while it is disabled')
+        return None
+    if not isinstance(parent_artifact, dict) or not isinstance(initialization, dict) \
+            or parent_artifact != initialization:
+        raise ValueError('Formal selection lacks matching parent initialization receipts')
+    artifact = parent_artifact
+    required = {
+        'path', 'sha256', 'state_dict_sha256', 'state_tensor_sha256', 'parameter_names',
+        'parameter_names_sha256', 'parent_checkpoint_sha256', 'parent_selection_sha256',
+        'optimizer_reset', 'scheduler_restored',
+    }
+    if not required.issubset(artifact):
+        raise ValueError('Formal parent initialization receipt is incomplete')
+    if (not isinstance(artifact['path'], str) or not Path(artifact['path']).is_absolute()
+            or not isinstance(artifact['parameter_names'], list) or not artifact['parameter_names']
+            or any(not isinstance(name, str) or not name for name in artifact['parameter_names'])
+            or artifact['optimizer_reset'] is not True or artifact['scheduler_restored'] is not False):
+        raise ValueError('Formal parent initialization receipt has invalid construction metadata')
+    for name in ('sha256', 'state_dict_sha256', 'state_tensor_sha256', 'parameter_names_sha256',
+                 'parent_checkpoint_sha256', 'parent_selection_sha256'):
+        _require_selection_sha(artifact[name], f'parent_initialization.{name}')
+    if settings.get('parent_checkpoint_sha256') != artifact['parent_checkpoint_sha256']:
+        raise ValueError('Formal parent receipt differs from its configured checkpoint binding')
+    if settings.get('parent_selection_sha256') != artifact['parent_selection_sha256']:
+        raise ValueError('Formal parent receipt differs from its configured selection binding')
+    return copy.deepcopy(artifact)
+
+
+def _validate_teacher_binding_receipt(value, name):
+    if not isinstance(value, dict):
+        raise ValueError(f'Formal {name} teacher binding is missing')
+    required = {
+        'matrix_sha256', 'shape', 'dtype', 'raw_query_indices_sha256', 'candidate_indices_sha256',
+        'source_positions_sha256', 'candidate_metadata_sha256', 'checkpoint_sha256', 'source_commit',
+        'query_target_rows_sha256', 'query_binding_sha256',
+    }
+    if not required.issubset(value):
+        raise ValueError(f'Formal {name} teacher binding is incomplete')
+    shape = value['shape']
+    if (not isinstance(shape, list) or len(shape) != 2 or any(type(item) is not int for item in shape)
+            or shape[0] <= 0 or not 1 <= shape[1] <= 256 or value['dtype'] != 'torch.float32'
+            or not isinstance(value['source_commit'], str) or not value['source_commit']):
+        raise ValueError(f'Formal {name} teacher binding has invalid shape/dtype/source metadata')
+    for field in (
+            'matrix_sha256', 'raw_query_indices_sha256', 'candidate_indices_sha256',
+            'source_positions_sha256', 'candidate_metadata_sha256', 'checkpoint_sha256',
+            'query_target_rows_sha256', 'query_binding_sha256'):
+        _require_selection_sha(value[field], f'{name}.{field}')
+    if 'matrix_path' in value and (not isinstance(value['matrix_path'], str)
+                                   or not Path(value['matrix_path']).is_absolute()):
+        raise ValueError(f'Formal {name} teacher matrix path is invalid')
+    if 'matrix_file_sha256' in value:
+        _require_selection_sha(value['matrix_file_sha256'], f'{name}.matrix_file_sha256')
+    return copy.deepcopy(value)
+
+
+def _validate_teacher_source_chain(provenance, name, binding):
+    if not isinstance(provenance, dict):
+        raise ValueError(f'Formal {name} teacher source chain is missing')
+    for artifact_name in ('checkpoint', 'selection', 'measurement'):
+        item = provenance.get(artifact_name)
+        if (not isinstance(item, dict) or not isinstance(item.get('path'), str)
+                or not Path(item['path']).is_absolute()):
+            raise ValueError(f'Formal {name} {artifact_name} source binding is incomplete')
+        _require_selection_sha(item.get('sha256'), f'{name}.{artifact_name}.sha256')
+    if provenance['checkpoint']['sha256'] != binding['checkpoint_sha256']:
+        raise ValueError(f'Formal {name} checkpoint/source binding differs')
+    if provenance.get('expected_checkpoint_sha256') != binding['checkpoint_sha256']:
+        raise ValueError(f'Formal {name} expected checkpoint binding differs')
+    if not isinstance(provenance.get('source_commit'), str) or not provenance['source_commit']:
+        raise ValueError(f'Formal {name} source commit binding is missing')
+
+
+def _validate_candidate_distillation_receipt(selection, training_config):
+    settings = training_config.get('candidate_distillation')
+    enabled = isinstance(settings, dict) and settings.get('enabled') is True
+    artifact = selection.get('candidate_distillation')
+    if not enabled:
+        if artifact is not None:
+            raise ValueError('Formal selection contains candidate distillation metadata while it is disabled')
+        return None
+    if not isinstance(artifact, dict) or artifact.get('tau') != 0.07 or artifact.get('temperature') != 2.0 \
+            or artifact.get('coefficient') != 0.5:
+        raise ValueError('Formal candidate distillation receipt has invalid fixed settings')
+    if settings != {'enabled': True, 'tau': 0.07, 'temperature': 2.0, 'coefficient': 0.5}:
+        raise ValueError('Formal candidate distillation configuration is not the fixed A32 recipe')
+    a12 = _validate_teacher_binding_receipt(artifact.get('teacher_a12'), 'teacher_a12')
+    a22 = _validate_teacher_binding_receipt(artifact.get('teacher_a22'), 'teacher_a22')
+    for field in ('shape', 'raw_query_indices_sha256', 'candidate_indices_sha256', 'source_positions_sha256',
+                  'candidate_metadata_sha256', 'query_target_rows_sha256', 'query_binding_sha256'):
+        if a12[field] != a22[field]:
+            raise ValueError(f'Formal teacher bindings disagree in {field}')
+    if a12['checkpoint_sha256'] == a22['checkpoint_sha256']:
+        raise ValueError('Formal candidate distillation teachers must be distinct checkpoints')
+    provenance = artifact.get('provenance')
+    if not isinstance(provenance, dict):
+        raise ValueError('Formal candidate distillation source provenance is missing')
+    for field in ('candidate_metadata_sha256', 'dataset_manifest_sha256', 'graph_manifest_sha256',
+                  'query_binding_sha256', 'source_positions_sha256', 'manifest_sha256'):
+        _require_selection_sha(provenance.get(field), f'candidate_distillation.provenance.{field}')
+    if not isinstance(provenance.get('manifest_path'), str) or not Path(provenance['manifest_path']).is_absolute():
+        raise ValueError('Formal candidate distillation manifest path is invalid')
+    _validate_teacher_source_chain(provenance.get('teacher_a12'), 'teacher_a12', a12)
+    _validate_teacher_source_chain(provenance.get('teacher_a22'), 'teacher_a22', a22)
+    return copy.deepcopy(artifact)
+
+
+def _validate_continuation_selection(selection):
+    training_config = selection.get('training_config', {})
+    if not isinstance(training_config, dict):
+        raise ValueError('Formal selection training_config is incomplete')
+    parent = _validate_parent_initialization_receipt(selection, training_config)
+    distillation = _validate_candidate_distillation_receipt(selection, training_config)
+    if parent is None and distillation is None:
+        return None
+    return {'parent_initialization': parent, 'candidate_distillation': distillation}
+
+
 def build_formal_alignment(model_config):
     kind = formal_model_type(model_config)
     if 'spectrum_auxiliary' in model_config:
@@ -205,6 +340,7 @@ def read_formal_alignment_checkpoint(checkpoint, *, dataset_outputs, dataset_man
     model = selection['model_config']
     kind = formal_model_type(model)
     resolve_inbatch_loss_binding(model, selection.get('training_config', {}))
+    continuation_receipt = _validate_continuation_selection(selection)
     audit, snapshot = selection['fulltrain_audit'], selection['config_snapshot']
     profile_receipt = _validate_simulation_profile(
         simulation_profile, selection, dataset_manifest_sha256=dataset_manifest_sha256,
@@ -256,6 +392,8 @@ def read_formal_alignment_checkpoint(checkpoint, *, dataset_outputs, dataset_man
         receipt['spectrum_targets'] = spectrum_targets
     if spectrum_initialization is not None:
         receipt['spectrum_initialization'] = spectrum_initialization
+    if continuation_receipt is not None:
+        receipt['continuation'] = continuation_receipt
     return selection, receipt
 
 

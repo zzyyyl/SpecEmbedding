@@ -35,6 +35,7 @@ from SpecEmbedding.data.datasets_graph_fingerprint import (
 )
 from SpecEmbedding.data.overlap import filter_classified_validation
 from SpecEmbedding.loss_align import (
+    LEGACY_INBATCH_LOSS,
     POSITIVE_MEAN_SIGMOID_LOSS,
     resolve_inbatch_loss_binding,
 )
@@ -44,7 +45,11 @@ from SpecEmbedding.models_spectrum_aux import attach_spectrum_auxiliary, auxilia
 from SpecEmbedding.models_spectrum_conditioning import condition_initialization_descriptor
 from SpecEmbedding.trainer.trainer import set_seed
 from SpecEmbedding.trainer.trainer_align import TrainerAlign
-from SpecEmbedding.trainer.trainer_candidates import CandidateTrainerAlign
+from SpecEmbedding.trainer.trainer_candidates import (
+    CandidateDistillation,
+    CandidateTrainerAlign,
+    validate_candidate_distillation_settings,
+)
 from SpecEmbedding.trainer.trainer_score_pool import ScorePoolCandidateTrainerAlign
 from SpecEmbedding.trainer.trainer_spectrum_aux import SpectrumAuxiliaryTrainer
 from SpecEmbedding.utils.adduct_alignment_inputs import (
@@ -53,6 +58,15 @@ from SpecEmbedding.utils.adduct_alignment_inputs import (
     spectrum_metadata_files,
 )
 from SpecEmbedding.utils.adduct_metadata import SpectrumMetadata
+from SpecEmbedding.utils.alignment_initialization import (
+    load_alignment_parent,
+    validate_alignment_initialization,
+    write_alignment_initialization_receipt,
+)
+from SpecEmbedding.utils.alignment_initialization import (
+    write_optimizer_initialization_receipt as _write_optimizer_initialization_receipt,
+)
+from SpecEmbedding.utils.candidate_distillation_inputs import read_candidate_distillation_manifest
 from SpecEmbedding.utils.candidate_training import (
     read_candidate_training_input,
     validate_candidate_sampling_binding,
@@ -181,6 +195,8 @@ def train_align(
     spectrum_condition_metadata=None,
     spectrum_targets=None,
     spectrum_initialization=None,
+    alignment_initialization=None,
+    candidate_distillation: CandidateDistillation | None = None,
 ):
     if seed < 0:
         raise ValueError("seed must be a non-negative integer")
@@ -200,6 +216,41 @@ def train_align(
             raise ValueError("A23 weight averaging requires the original fresh full GINE protocol")
     candidate_settings = config.train.align.candidate_supervision.to_dict()
     validate_candidate_settings(candidate_settings)
+    configured_parent_initialization = getattr(config.train.align, "parent_initialization", None)
+    if alignment_initialization is None:
+        parent_settings = (configured_parent_initialization.to_dict()
+                           if configured_parent_initialization is not None else {
+                               "enabled": False,
+                               "parent_checkpoint": None,
+                               "parent_checkpoint_sha256": None,
+                               "parent_selection": None,
+                               "parent_selection_sha256": None,
+                               "optimizer_reset": True,
+                           })
+    else:
+        parent_settings = alignment_initialization
+    parent_binding = validate_alignment_initialization(parent_settings, model_config=config.model.to_dict())
+    parent_initialization_enabled = parent_binding["enabled"]
+    configured_distillation = getattr(config.train.align, "candidate_distillation", None)
+    distillation_settings = validate_candidate_distillation_settings(
+        configured_distillation.to_dict() if configured_distillation is not None else None
+    )
+    if distillation_settings["enabled"] != (candidate_distillation is not None):
+        raise ValueError("Candidate distillation requires matching configuration and verified teacher binding")
+    if distillation_settings["enabled"] and not candidate_settings["enabled"]:
+        raise ValueError("Candidate distillation requires natural candidate supervision")
+    if candidate_distillation is not None and not isinstance(candidate_distillation, CandidateDistillation):
+        raise ValueError("candidate_distillation must be a verified CandidateDistillation binding")
+    if parent_initialization_enabled and (
+            batch_size != 128 or float(lr) != 1e-4
+            or config.train.align.epochs_stage2 != 100
+            or config.train.align.patience != 5
+            or not candidate_settings["enabled"]
+            or candidate_settings["negative_count"] != 16
+            or candidate_settings["loss_weight"] != 2
+            or "sampling" in candidate_settings
+            or "partition_correction" in candidate_settings):
+        raise ValueError("A31/A32 parent continuation requires the fixed natural 16, lr=1e-4, 100/Tmax100, patience=5 recipe")
     score_pool_settings = _score_pool_settings()
     score_pool_enabled = bool(score_pool_settings and score_pool_settings["enabled"])
     if weight_averaging["enabled"] and (
@@ -302,6 +353,18 @@ def train_align(
     uses_fingerprints = kind in ('fingerprint', 'gine_fingerprint')
     if kind not in ('gine', 'fingerprint', 'gine_fingerprint'):
         raise ValueError('Unknown alignment model type')
+    if parent_initialization_enabled:
+        if (kind != 'gine' or spec_encoder is not None or uses_fingerprints
+                or score_pool_enabled or spectrum_initialization is not None
+                or hasattr(config.model, 'graph_global_context')
+                or hasattr(config.model, 'spectrum_auxiliary')
+                or hasattr(config.model, 'spectrum_conditioning')
+                or hasattr(config.model, 'inbatch_sigmoid')):
+            raise ValueError("Alignment parent initialization is supported only for fresh plain GINE construction")
+        if not formal_fulltrain or retrieval_validator is None:
+            raise ValueError("Alignment parent initialization requires formal full training and validation binding")
+    if parent_initialization_enabled and selection_metadata is None:
+        raise ValueError("Alignment parent initialization requires selection metadata for its receipt")
     inbatch_loss, inbatch_sigmoid_settings = resolve_inbatch_loss_binding(
         config.model.to_dict(), config.train.align.to_dict())
     condition_settings = condition_model_settings(config.model.to_dict())
@@ -333,6 +396,13 @@ def train_align(
                 or uses_fingerprints):
             raise ValueError('A29 positive-mean sigmoid requires the fresh plain GINE candidate protocol')
         formal_model_type(config.model.to_dict())
+    if distillation_settings["enabled"] and (
+            kind != "gine" or score_pool_enabled or auxiliary_settings is not None
+            or adduct_settings is not None or condition_settings is not None
+            or inbatch_loss != LEGACY_INBATCH_LOSS or weight_averaging["enabled"]
+            or spectrum_initialization is not None or hasattr(config.model, "graph_global_context")
+            or spec_encoder is not None):
+        raise ValueError("Candidate distillation is supported only by the plain natural candidate trainer")
     if score_pool_enabled and kind != 'gine':
         raise ValueError('A22 score-pool training is pinned to the original GINE alignment model')
     if score_pool_enabled and getattr(config.train.align, 'spectrum_initialization', None) is not None:
@@ -495,6 +565,21 @@ def train_align(
             spectrum_conditioning=condition_settings,
             inbatch_sigmoid=inbatch_sigmoid_settings,
         )
+    parent_initialization_receipt = None
+    if parent_initialization_enabled:
+        # Keep ``has_pretrained_spec`` false: an alignment parent is loaded
+        # after the ordinary fresh construction and therefore cannot trigger
+        # the legacy frozen-spectrum stage or its divided learning rate.
+        parent_initialization_receipt = load_alignment_parent(
+            model, parent_settings, model_config=config.model.to_dict()
+        )
+        initialization_artifact = write_alignment_initialization_receipt(
+            parent_initialization_receipt, save_dir
+        )
+        if "initialization" in selection_metadata:
+            raise ValueError("Selection metadata already contains an initialization receipt")
+        selection_metadata["initialization"] = initialization_artifact
+        selection_metadata["parent_initialization"] = initialization_artifact
     if auxiliary_settings is not None:
         attach_spectrum_auxiliary(model, auxiliary_settings)
     profile_initialization = bool(
@@ -506,6 +591,8 @@ def train_align(
         (weight_averaging["enabled"] and formal_fulltrain and not has_pretrained_spec)
         or condition_initialization or inbatch_initialization
     )
+    if parent_initialization_enabled and random_initialization_audit:
+        raise ValueError("Alignment parent initialization cannot combine with a random initialization audit")
     if random_initialization_audit:
         model_parameter_names = [name for name, _ in model.named_parameters()]
         profile = selection_metadata.get("fulltrain_audit", {}).get("profile") if selection_metadata else None
@@ -638,6 +725,8 @@ def train_align(
         **({"candidate_loss_weight": candidate_settings["loss_weight"]} if candidate_settings["enabled"] else {}),
         **({'partition_correction': candidate_settings['partition_correction']}
            if 'partition_correction' in candidate_settings else {}),
+        **({'candidate_distillation': candidate_distillation}
+           if candidate_distillation is not None else {}),
         **({'spectrum_targets': spectrum_targets, 'auxiliary_loss_weight': auxiliary_weight}
            if auxiliary_settings is not None else {}),
         **({'score_pool_refresher': score_pool_refresher,
@@ -700,6 +789,19 @@ def train_align(
 
     optimizer2 = optim.AdamW(stage2_params, weight_decay=config.train.align.weight_decay)
     scheduler2 = optim.lr_scheduler.CosineAnnealingLR(optimizer2, T_max=epochs_stage2)
+    optimizer_initialization_receipt = None
+    if parent_initialization_enabled:
+        optimizer_initialization_receipt = _write_optimizer_initialization_receipt(
+            model, optimizer2, scheduler2, save_dir
+        )
+        selection_metadata["optimizer_initialization"] = {
+            "path": optimizer_initialization_receipt["path"],
+            "sha256": optimizer_initialization_receipt["sha256"],
+            "optimizer_state_entries": optimizer_initialization_receipt["optimizer_state_entries"],
+            "scheduler_tmax": optimizer_initialization_receipt["scheduler_tmax"],
+            "parameter_names_sha256": optimizer_initialization_receipt["parameter_names_sha256"],
+            "all_trainable": optimizer_initialization_receipt["all_trainable"],
+        }
 
     trainer.fit(epochs=epochs_stage2, optimizer=optimizer2, scheduler=scheduler2, stage_name="stage2", patience=config.train.align.patience)
 
@@ -732,6 +834,12 @@ def train_align(
         "rdkit_version": rdBase.rdkitVersion,
         "device": str(device),
     }
+    if parent_initialization_receipt is not None:
+        selection_summary["parent_initialization"] = selection_metadata["initialization"]
+    if optimizer_initialization_receipt is not None:
+        selection_summary["optimizer_initialization"] = selection_metadata["optimizer_initialization"]
+    if candidate_distillation is not None:
+        selection_summary["candidate_distillation"] = candidate_distillation.receipt()
     if inbatch_sigmoid_settings is not None:
         selection_summary["inbatch_loss"] = inbatch_loss
         selection_summary["inbatch_sigmoid"] = {
@@ -1030,6 +1138,18 @@ def main():
     parser.add_argument("--validation-graph-cache", type=Path, help="Fully audited fixed input graphs; embeddings remain fresh")
     parser.add_argument("--candidate-training-input", type=Path,
                         help="Pinned full natural training-candidate receipt from the optimization runner")
+    parser.add_argument("--alignment-parent-checkpoint", type=Path,
+                        help="Explicit complete A12 alignment parent checkpoint binding")
+    parser.add_argument("--alignment-parent-checkpoint-sha256", type=str,
+                        help="SHA-256 of --alignment-parent-checkpoint")
+    parser.add_argument("--alignment-parent-selection", type=Path,
+                        help="Explicit A12 alignment selection receipt binding")
+    parser.add_argument("--alignment-parent-selection-sha256", type=str,
+                        help="SHA-256 of --alignment-parent-selection")
+    parser.add_argument("--candidate-distillation-manifest", type=Path,
+                        help="Verified A12/A22 teacher-score manifest for candidate KD")
+    parser.add_argument("--candidate-distillation-manifest-sha256", type=str,
+                        help="Expected SHA-256 of --candidate-distillation-manifest")
     parser.add_argument("--score-pool-training-input", type=Path,
                         help="Explicit A22 score-pool input receipt bound to the natural candidate input and graph cache")
     parser.add_argument("--score-pool-refresh-root", type=Path,
@@ -1061,6 +1181,48 @@ def main():
     )
 
     args = parser.parse_args()
+    parent_cli_values = (
+        args.alignment_parent_checkpoint,
+        args.alignment_parent_checkpoint_sha256,
+        args.alignment_parent_selection,
+        args.alignment_parent_selection_sha256,
+    )
+    parent_cli_settings = None
+    if any(value is not None for value in parent_cli_values):
+        if not all(value is not None for value in parent_cli_values):
+            parser.error("All four alignment-parent checkpoint/selection arguments are required together")
+        configured_parent = getattr(config.train.align, "parent_initialization", None)
+        if configured_parent is None or not configured_parent.enabled:
+            parser.error("Explicit alignment-parent arguments require enabled train.align.parent_initialization")
+        parent_cli_settings = {
+            "enabled": True,
+            "parent_checkpoint": str(args.alignment_parent_checkpoint.expanduser().resolve()),
+            "parent_checkpoint_sha256": args.alignment_parent_checkpoint_sha256,
+            "parent_selection": str(args.alignment_parent_selection.expanduser().resolve()),
+            "parent_selection_sha256": args.alignment_parent_selection_sha256,
+            "optimizer_reset": True,
+        }
+        if configured_parent.to_dict() != parent_cli_settings:
+            parser.error("Explicit alignment-parent binding differs from train.align.parent_initialization")
+    configured_distillation = getattr(config.train.align, "candidate_distillation", None)
+    try:
+        distillation_settings = validate_candidate_distillation_settings(
+            configured_distillation.to_dict() if configured_distillation is not None else None
+        )
+    except ValueError as error:
+        parser.error(str(error))
+    if distillation_settings["enabled"] != (args.candidate_distillation_manifest is not None):
+        parser.error("Candidate distillation requires matching --candidate-distillation-manifest and configuration")
+    if args.candidate_distillation_manifest is None and args.candidate_distillation_manifest_sha256 is not None:
+        parser.error("--candidate-distillation-manifest-sha256 requires --candidate-distillation-manifest")
+    if args.candidate_distillation_manifest is not None:
+        expected_manifest_sha = args.candidate_distillation_manifest_sha256
+        if (not isinstance(expected_manifest_sha, str) or len(expected_manifest_sha) != 64
+                or any(char not in "0123456789abcdef" for char in expected_manifest_sha)):
+            parser.error("Candidate-distillation manifest SHA-256 must be a lowercase 64-character digest")
+        args.candidate_distillation_manifest = args.candidate_distillation_manifest.expanduser().resolve()
+        if not args.formal_fulltrain or args.candidate_training_input is None:
+            parser.error("Candidate distillation requires formal full training and --candidate-training-input")
     if args.simulation_profile:
         try:
             simulation_inbatch_loss, _ = resolve_inbatch_loss_binding(
@@ -1238,6 +1400,19 @@ def main():
         training_candidates, candidate_input_receipt, candidate_input_fingerprint = read_candidate_training_input(
             args.candidate_training_input, args.data_path, candidate_settings,
             config.fulltrain.expected_counts.to_dict(), args.exclude_val_query_indices,
+        )
+    candidate_distillation = None
+    candidate_distillation_manifest_fingerprint = None
+    if args.candidate_distillation_manifest is not None:
+        expected_manifest_sha = args.candidate_distillation_manifest_sha256
+        candidate_distillation_manifest_fingerprint = {
+            "path": str(args.candidate_distillation_manifest),
+            "sha256": expected_manifest_sha,
+        }
+        candidate_distillation = read_candidate_distillation_manifest(
+            args.candidate_distillation_manifest,
+            training_candidates,
+            expected_manifest_sha256=expected_manifest_sha,
         )
     if args.score_pool_training_input:
         score_pool_inputs, score_pool_input_fingerprint = read_score_pool_alignment_input(
@@ -1423,8 +1598,16 @@ def main():
                 'validation_fingerprint_cache': fingerprint_inputs['validation']['cache']} if uses_fingerprints else {}),
             **({'spectrum_condition_metadata': condition_metadata_receipts}
                if condition_metadata_receipts is not None else {}),
+            **({'candidate_distillation_manifest': candidate_distillation_manifest_fingerprint}
+               if candidate_distillation_manifest_fingerprint is not None else {}),
         },
+        alignment_initialization=parent_cli_settings,
+        candidate_distillation=candidate_distillation,
     )
+
+    if candidate_distillation_manifest_fingerprint is not None:
+        if sha256_file(args.candidate_distillation_manifest) != candidate_distillation_manifest_fingerprint["sha256"]:
+            raise ValueError("Candidate-distillation manifest changed during training")
 
     if args.validation_graph_cache:
         _, final_graph_receipt = load_validation_graph_cache(args.validation_index, index, args.validation_graph_cache)

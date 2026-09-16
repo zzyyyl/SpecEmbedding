@@ -23,6 +23,7 @@ from SpecEmbedding.utils.adduct_alignment_inputs import (
     load_spectrum_metadata,
     spectrum_metadata_files,
 )
+from SpecEmbedding.utils.alignment_initialization import validate_alignment_initialization
 from SpecEmbedding.utils.candidate_training import (
     audit_candidate_training,
     build_candidate_training_input,
@@ -93,6 +94,88 @@ _A29_MOL_ENCODER_FIELDS = frozenset({
 })
 _A29_ALIGN_FIELDS = frozenset({"final_dim", "dropout_rate", "tau"})
 _A29_EXCLUDE_VAL_QUERY_INDICES = (7686, 7687, 7688, 8464, 8465, 8466)
+_A12_PARENT_CHECKPOINT_SHA256 = "dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584"
+_A12_PARENT_SELECTION_SHA256 = "28082f2aa9962420ea74cf9542a861449ffd7343dcc633181cd0505c465155af"
+
+
+def _continuation_cli_values(args):
+    """Return the explicit parent/KD bindings supplied to this runner."""
+
+    return (
+        getattr(args, "alignment_parent_checkpoint", None),
+        getattr(args, "alignment_parent_checkpoint_sha256", None),
+        getattr(args, "alignment_parent_selection", None),
+        getattr(args, "alignment_parent_selection_sha256", None),
+        getattr(args, "candidate_distillation_manifest", None),
+        getattr(args, "candidate_distillation_manifest_sha256", None),
+    )
+
+
+def _continuation_command_args(args):
+    """Build the exact train_align continuation flags, preserving legacy commands."""
+
+    parent_values = _continuation_cli_values(args)
+    parent = parent_values[:4]
+    manifest, manifest_sha = parent_values[4:]
+    if any(value is not None for value in parent) and not all(value is not None for value in parent):
+        raise ValueError("All four alignment-parent arguments are required together")
+    if (manifest is None) != (manifest_sha is None):
+        raise ValueError("Candidate-distillation manifest path and SHA-256 are required together")
+    command = []
+    if all(value is not None for value in parent):
+        command.extend([
+            "--alignment-parent-checkpoint", str(parent[0]),
+            "--alignment-parent-checkpoint-sha256", str(parent[1]),
+            "--alignment-parent-selection", str(parent[2]),
+            "--alignment-parent-selection-sha256", str(parent[3]),
+        ])
+    if manifest is not None:
+        command.extend([
+            "--candidate-distillation-manifest", str(manifest),
+            "--candidate-distillation-manifest-sha256", str(manifest_sha),
+        ])
+    return command
+
+
+def _candidate_distillation_source_inputs(manifest_path, manifest_sha256, distillation_receipt):
+    """Flatten the verified teacher receipt into auditable path/SHA input records."""
+
+    manifest_path = Path(manifest_path).resolve()
+    if not isinstance(manifest_sha256, str) or len(manifest_sha256) != 64:
+        raise ValueError("Candidate-distillation manifest SHA-256 is incomplete")
+    observed_manifest_sha256 = sha256_file(manifest_path)
+    if observed_manifest_sha256 != manifest_sha256:
+        raise ValueError("Candidate-distillation manifest changed after its explicit SHA binding")
+    result = {"candidate_distillation_manifest": {
+        "path": str(manifest_path), "sha256": manifest_sha256}}
+    provenance = distillation_receipt.get("provenance")
+    if not isinstance(provenance, dict):
+        raise ValueError("Candidate-distillation receipt lacks source provenance")
+    for teacher_name in ("teacher_a12", "teacher_a22"):
+        binding = distillation_receipt.get(teacher_name)
+        chain = provenance.get(teacher_name)
+        if not isinstance(binding, dict) or not isinstance(chain, dict):
+            raise ValueError(f"Candidate-distillation {teacher_name} source chain is incomplete")
+        matrix_path = binding.get("matrix_path")
+        matrix_sha = binding.get("matrix_file_sha256")
+        if not isinstance(matrix_path, str) or not isinstance(matrix_sha, str):
+            raise ValueError(f"Candidate-distillation {teacher_name} matrix binding is incomplete")
+        matrix = Path(matrix_path).resolve()
+        if not matrix.is_file() or sha256_file(matrix) != matrix_sha:
+            raise ValueError(f"Candidate-distillation {teacher_name} matrix changed")
+        result[f"candidate_distillation_{teacher_name}_matrix"] = {
+            "path": str(matrix), "sha256": matrix_sha}
+        for artifact_name in ("checkpoint", "selection", "measurement"):
+            artifact = chain.get(artifact_name)
+            if not isinstance(artifact, dict) or not isinstance(artifact.get("path"), str):
+                raise ValueError(f"Candidate-distillation {teacher_name} {artifact_name} binding is incomplete")
+            path = Path(artifact["path"]).resolve()
+            digest = artifact.get("sha256")
+            if not path.is_file() or not isinstance(digest, str) or sha256_file(path) != digest:
+                raise ValueError(f"Candidate-distillation {teacher_name} {artifact_name} changed")
+            result[f"candidate_distillation_{teacher_name}_{artifact_name}"] = {
+                "path": str(path), "sha256": digest}
+    return result
 
 
 def _validate_a29_scope(args, runtime_config):
@@ -200,6 +283,182 @@ def _validate_a29_scope(args, runtime_config):
     return inbatch_loss, sigmoid_settings
 
 
+def _validate_continuation_scope(args, runtime_config):
+    """Fail closed for the explicit A31/A32 parent/KD continuation opt-in.
+
+    The ordinary runner has no parent or teacher behavior.  This gate only
+    becomes active when the runtime config explicitly enables the new fields;
+    the teacher score files themselves are bound by the completion audit and
+    by the bounded A32 runner before ``train_align`` receives lookup objects.
+    """
+
+    align_config = runtime_config.get("train", {}).get("align", {})
+    parent = align_config.get("parent_initialization")
+    distillation = align_config.get("candidate_distillation")
+    parent_enabled = isinstance(parent, dict) and parent.get("enabled") is True
+    distill_enabled = isinstance(distillation, dict) and distillation.get("enabled") is True
+    continuation_cli = _continuation_cli_values(args)
+    parent_cli = continuation_cli[:4]
+    manifest_cli, manifest_sha_cli = continuation_cli[4:]
+    if not parent_enabled and not distill_enabled:
+        if (any(value is not None for value in parent_cli) or manifest_cli is not None
+                or manifest_sha_cli is not None
+                or getattr(args, "alignment_continuation", None) is not None):
+            raise ValueError("A31/A32 continuation flags require enabled parent initialization")
+        return None
+
+    def reject(message):
+        raise ValueError(f"A31/A32 continuation scope violation: {message}")
+
+    if any(value is not None for value in parent_cli) and not all(value is not None for value in parent_cli):
+        reject("all four parent checkpoint/selection arguments are required together")
+    if not all(value is not None for value in parent_cli):
+        reject("explicit parent checkpoint/selection arguments are required")
+    expected_parent = {
+        "parent_checkpoint": str(Path(parent_cli[0]).expanduser().resolve()),
+        "parent_checkpoint_sha256": parent_cli[1],
+        "parent_selection": str(Path(parent_cli[2]).expanduser().resolve()),
+        "parent_selection_sha256": parent_cli[3],
+    }
+    for key in ("parent_checkpoint_sha256", "parent_selection_sha256"):
+        value = expected_parent[key]
+        if (not isinstance(value, str) or len(value) != 64
+                or any(char not in "0123456789abcdef" for char in value)):
+            reject(f"{key} must be a lowercase SHA-256 digest")
+    if (expected_parent["parent_checkpoint"] != str(parent.get("parent_checkpoint"))
+            or expected_parent["parent_selection"] != str(parent.get("parent_selection"))
+            or expected_parent["parent_checkpoint_sha256"] != parent.get("parent_checkpoint_sha256")
+            or expected_parent["parent_selection_sha256"] != parent.get("parent_selection_sha256")):
+        reject("explicit parent binding differs from train.align.parent_initialization")
+    for key in ("parent_checkpoint", "parent_selection"):
+        path = Path(expected_parent[key])
+        if not path.is_file() or sha256_file(path) != expected_parent[f"{key}_sha256"]:
+            reject(f"{key} is missing or changed")
+    if distill_enabled and manifest_cli is None:
+        reject("enabled candidate distillation requires --candidate-distillation-manifest")
+    if distill_enabled and manifest_sha_cli is None:
+        reject("enabled candidate distillation requires --candidate-distillation-manifest-sha256")
+    if (manifest_cli is None) != (manifest_sha_cli is None):
+        reject("candidate-distillation manifest path and SHA-256 are required together")
+    if not distill_enabled and (manifest_cli is not None or manifest_sha_cli is not None):
+        reject("A31 cannot receive a candidate-distillation manifest")
+    if manifest_cli is not None:
+        manifest_path = Path(manifest_cli).expanduser().resolve()
+        if not manifest_path.is_file():
+            reject("candidate-distillation manifest does not exist")
+        if (not isinstance(manifest_sha_cli, str) or len(manifest_sha_cli) != 64
+                or any(char not in "0123456789abcdef" for char in manifest_sha_cli)):
+            reject("candidate-distillation manifest SHA-256 must be a lowercase 64-character digest")
+        if sha256_file(manifest_path) != manifest_sha_cli:
+            reject("candidate-distillation manifest differs from its explicit SHA-256 binding")
+
+    if not parent_enabled:
+        reject("candidate distillation cannot run without explicit parent initialization")
+    if not getattr(args, "optimize_alignment", False):
+        reject("requires formal alignment optimization")
+    if not getattr(args, "checkpoint_model_config", False):
+        reject("requires the frozen parent model configuration")
+    for name in ("prepared_data", "prepared_validation_index", "alignment_training_candidates"):
+        if getattr(args, name, None) is None:
+            reject(f"requires complete prepared input: {name}")
+    if getattr(args, "molecule_input", "gine") != "gine" or runtime_config.get("model", {}).get("type", "gine") != "gine":
+        reject("only the plain GINE model is allowed")
+    model_config = runtime_config.get("model", {})
+    if set(model_config) not in ({"spec_encoder", "mol_encoder", "align"},
+                                 {"type", "spec_encoder", "mol_encoder", "align"}):
+        reject("no auxiliary, conditioning, sigmoid, graph-context, or fingerprint feature is allowed")
+    if model_config.get("type", "gine") != "gine":
+        reject("only the plain GINE model is allowed")
+    if set(model_config.get("spec_encoder", {})) != _A29_SPEC_ENCODER_FIELDS:
+        reject("the spectrum encoder must use the complete A12 plain-GINE fields")
+    if set(model_config.get("mol_encoder", {})) != _A29_MOL_ENCODER_FIELDS:
+        reject("the molecular encoder must use the complete A12 plain-GINE fields")
+    if set(model_config.get("align", {})) != _A29_ALIGN_FIELDS:
+        reject("the alignment projection must use the complete A12 plain-GINE fields")
+    try:
+        parent_binding = validate_alignment_initialization(parent, model_config=model_config)
+    except ValueError as error:
+        reject(str(error))
+    if (parent_binding.get("parent_checkpoint_sha256") != _A12_PARENT_CHECKPOINT_SHA256
+            or parent_binding.get("parent_selection_sha256") != _A12_PARENT_SELECTION_SHA256):
+        reject("parent must be the audited A12 epoch-22 checkpoint and selection")
+    selection_state = parent_binding.get("selection_state", {})
+    snapshot = selection_state.get("config_snapshot", {}) if isinstance(selection_state, dict) else {}
+    if isinstance(snapshot, dict) and snapshot.get("augmentation") is not None:
+        if snapshot["augmentation"] != runtime_config.get("augmentation"):
+            reject("augmentation differs from the bound A12 parent snapshot")
+    if isinstance(snapshot, dict) and snapshot.get("retrieval_validation") is not None:
+        if snapshot["retrieval_validation"] != runtime_config.get("retrieval_validation"):
+            reject("validation evaluator settings differ from the bound A12 parent snapshot")
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("data"), dict):
+        if snapshot["data"].get("tokenizer") != runtime_config.get("data", {}).get("tokenizer"):
+            reject("tokenizer settings differ from the bound A12 parent snapshot")
+
+    expected_align = {
+        "batching": "mass_blocks", "mass_block_size": 32, "batch_size": 128,
+        "epochs_stage1": 50, "epochs_stage2": 100, "lr": 1e-4,
+        "weight_decay": 1e-4, "patience": 5,
+    }
+    for name, expected in expected_align.items():
+        if align_config.get(name) != expected:
+            reject(f"train.align.{name} must remain {expected!r}")
+    if align_config.get("candidate_supervision") != {
+        "enabled": True, "negative_count": 16, "loss_weight": 2.0,
+        "pool_cache_size": 128, "graph_cache_size": 10000,
+    }:
+        reject("candidate supervision must remain the A12 natural 16-source recipe")
+    for key in ("score_pool_training", "weight_averaging"):
+        value = align_config.get(key)
+        if isinstance(value, dict) and value.get("enabled"):
+            reject(f"{key} is not allowed")
+    if align_config.get("spectrum_initialization") is not None:
+        reject("spectrum pretraining is not allowed")
+    if getattr(args, "alignment_mol_augmentation", None) is not None:
+        reject("molecular augmentation overrides are not allowed")
+    for name in (
+            "spectrum_pretraining_input", "prepared_spectrum_pretraining", "spectrum_metadata_cache",
+            "spectrum_condition_cache", "spectrum_target_cache", "score_pool_training_input",
+            "score_pool_graph_cache", "fingerprint_training_index", "training_fingerprint_cache",
+            "validation_fingerprint_cache", "baseline_fingerprint_cache", "baseline_spectrum_metadata_cache",
+            "baseline_spectrum_condition_cache"):
+        if getattr(args, name, None) is not None:
+            reject(f"{name} is not allowed")
+    if getattr(args, "score_pool_training", False) or getattr(args, "candidate_partition_correction", False):
+        reject("score-pool, partition-correction, and other candidate variants are not allowed")
+    if isinstance(runtime_config.get("simulation_subset"), dict) and runtime_config["simulation_subset"].get("enabled"):
+        reject("simulation subsets are not allowed")
+    fulltrain = runtime_config.get("fulltrain", {})
+    if (runtime_config.get("general", {}).get("seed") != 42
+            or fulltrain.get("v15", {}).get("alignment_seed") != 42
+            or fulltrain.get("v15", {}).get("graph_policy") != "rdkit_sanitized"
+            or fulltrain.get("expected_counts") != {"train": 194119, "val": 19429, "test": 17556}
+            or tuple(fulltrain.get("exclude_val_query_indices", ())) != _A29_EXCLUDE_VAL_QUERY_INDICES
+            or fulltrain.get("candidate_types") != ["mass"]):
+        reject("full train/validation counts, exclusions, seed, or Mass candidate protocol changed")
+    retrieval = runtime_config.get("retrieval_validation", {})
+    if retrieval.get("mol_batch_size") != 1024 or retrieval.get("spec_batch_size") != 128:
+        reject("validation evaluator must retain the A12 mol_batch_size=1024/spec_batch_size=128")
+    baseline_checkpoint = getattr(args, "baseline_checkpoint", None)
+    if baseline_checkpoint is None or Path(baseline_checkpoint).resolve() != Path(parent_binding["parent_checkpoint"]).resolve():
+        reject("baseline_checkpoint must be the same path as parent_initialization.parent_checkpoint")
+    if getattr(args, "alignment_continuation", None) is None:
+        reject("requires explicit --alignment-continuation a31 or a32 opt-in")
+
+    if distill_enabled:
+        if not isinstance(distillation, dict) or set(distillation) != {"enabled", "tau", "temperature", "coefficient"}:
+            reject("candidate_distillation has incomplete or unknown fields")
+        if distillation != {"enabled": True, "tau": 0.07, "temperature": 2.0, "coefficient": 0.5}:
+            reject("candidate_distillation is fixed at tau=.07, T=2, lambda=.5")
+        if args.alignment_continuation != "a32":
+            reject("--alignment-continuation does not match the enabled candidate-distillation variant")
+        return "A32"
+    if distillation not in (None, {"enabled": False, "tau": 0.07, "temperature": 2.0, "coefficient": 0.5}):
+        reject("A31 must explicitly disable candidate distillation")
+    if args.alignment_continuation != "a31":
+        reject("--alignment-continuation does not match the disabled-teacher variant")
+    return "A31"
+
+
 def _load_condition_receipts(data_path, root, counts, exclusions, tokenizer_config, settings, index=None):
     metadata = {
         split: load_spectrum_condition_cache(
@@ -290,6 +549,12 @@ def commands(args, *, baseline_model_type='gine'):
                  'gpu_policy': config.clean_spectrum_pretraining.gpu.to_dict(),
                  'command': [*shared, '--mode', 'train', '--device', args.device]},
                 {'name': 'audit_spectrum_pretraining', 'gpu': False, 'command': [*shared, '--mode', 'audit']}])
+    alignment_stage = next((stage for stage in result if stage["name"] == "alignment42"), None)
+    continuation_args = _continuation_command_args(args)
+    if continuation_args:
+        if alignment_stage is None:
+            raise ValueError("Continuation bindings require an alignment42 command")
+        alignment_stage["command"].extend(continuation_args)
     return result
 
 
@@ -400,7 +665,14 @@ def preflight(args):
         runtime_config['model']['fingerprint_residual'] = config.graph_fingerprint_residual.to_dict()
     if formal_model_type(runtime_config['model']) != getattr(args, 'molecule_input', 'gine'):
         raise ValueError('Molecule input argument differs from the model configuration')
+    _validate_continuation_scope(args, runtime_config)
     _validate_a29_scope(args, runtime_config)
+    parent_cli = _continuation_cli_values(args)[:4]
+    if all(value is not None for value in parent_cli):
+        for name, path, digest in (
+                ("alignment_parent_checkpoint", parent_cli[0], parent_cli[1]),
+                ("alignment_parent_selection", parent_cli[2], parent_cli[3])):
+            inputs[name] = {"path": str(Path(path).resolve()), "sha256": digest}
     mol_augmentation = getattr(args, "alignment_mol_augmentation", None)
     if mol_augmentation is not None:
         if not getattr(args, "optimize_alignment", False) or not isinstance(mol_augmentation, bool):
@@ -570,6 +842,35 @@ def preflight(args):
             config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices)
         extra["candidate_training_input"] = candidate_receipt
         inputs.update(candidate_source_inputs(candidate_receipt))
+    distillation_manifest = getattr(args, "candidate_distillation_manifest", None)
+    if distillation_manifest is not None:
+        if candidate_index is None:
+            raise ValueError("Candidate distillation requires the verified training candidate input")
+        from SpecEmbedding.utils.candidate_distillation_audit import validate_distillation_receipt
+        from SpecEmbedding.utils.candidate_distillation_inputs import read_candidate_distillation_manifest
+
+        distillation_manifest_sha = getattr(args, "candidate_distillation_manifest_sha256", None)
+        candidate_distillation = read_candidate_distillation_manifest(
+            distillation_manifest, candidate_index,
+            expected_manifest_sha256=distillation_manifest_sha,
+        )
+        distillation_receipt = candidate_distillation.receipt()
+        teacher_names = ("teacher_a12", "teacher_a22")
+        teacher_selection_shas = tuple(
+            distillation_receipt["provenance"][name]["selection"]["sha256"] for name in teacher_names
+        )
+        distillation_validation = validate_distillation_receipt(
+            distillation_receipt,
+            expected_candidate_metadata_sha256=candidate_receipt["provenance"]["sha256"],
+            expected_queries=config.fulltrain.expected_counts.train,
+            expected_width=256,
+            expected_teacher_checkpoints=tuple(distillation_receipt[name]["checkpoint_sha256"] for name in teacher_names),
+            expected_teacher_selection_shas=teacher_selection_shas,
+        )
+        extra["candidate_distillation"] = distillation_receipt
+        extra["candidate_distillation_validation"] = distillation_validation
+        inputs.update(_candidate_distillation_source_inputs(
+            distillation_manifest, distillation_manifest_sha, distillation_receipt))
     if score_pool_requested:
         score_input_path = getattr(args, "score_pool_training_input", None)
         score_graph_path = getattr(args, "score_pool_graph_cache", None)
@@ -596,6 +897,10 @@ def preflight(args):
             "input_fingerprint": inputs.get("score_pool_training_input"),
         }
         inputs.update(score_pool_source_inputs(score_receipt))
+    # Re-run after all CLI overrides and candidate/score-pool preparation have
+    # been applied to runtime_config.  This closes the mutation window between
+    # the early cheap gate and the manifest that will be handed to train_align.
+    _validate_continuation_scope(args, runtime_config)
     if metadata_path is not None:
         _, receipts = load_spectrum_metadata(args.prepared_data, metadata_path,
             counts=config.fulltrain.expected_counts.to_dict(), exclusions=config.fulltrain.exclude_val_query_indices,
@@ -968,6 +1273,20 @@ def main(argv=None):
                         help="Reuse verified CPU validation index bytes; all model embeddings are still freshly encoded")
     parser.add_argument("--validation-graph-cache", type=Path, help="Reuse fully audited fixed validation molecule graphs")
     parser.add_argument("--optimize-alignment", action="store_true", help="Full validation baseline then one alignment seed42 selected by retrieval; no test/rerank matrix")
+    parser.add_argument("--alignment-continuation", choices=("a31", "a32"),
+                        help="Explicit parent-continuation opt-in; required when the runtime enables A31/A32")
+    parser.add_argument("--alignment-parent-checkpoint", type=Path,
+                        help="Audited A12 alignment parent checkpoint for an explicit A31/A32 continuation")
+    parser.add_argument("--alignment-parent-checkpoint-sha256", type=str,
+                        help="SHA-256 of --alignment-parent-checkpoint")
+    parser.add_argument("--alignment-parent-selection", type=Path,
+                        help="Audited A12 alignment selection receipt for an explicit A31/A32 continuation")
+    parser.add_argument("--alignment-parent-selection-sha256", type=str,
+                        help="SHA-256 of --alignment-parent-selection")
+    parser.add_argument("--candidate-distillation-manifest", type=Path,
+                        help="Verified A12/A22 teacher-score manifest for A32 candidate KD")
+    parser.add_argument("--candidate-distillation-manifest-sha256", type=str,
+                        help="Expected SHA-256 of --candidate-distillation-manifest")
     parser.add_argument("--baseline-checkpoint", type=Path, help="Frozen v1.5 seed42 baseline for the alignment optimization branch")
     parser.add_argument("--checkpoint-model-config", action="store_true",
                         help="Build the baseline from its own verified model configuration, sharing the full data protocol")
@@ -1015,7 +1334,8 @@ def main(argv=None):
                 'baseline_fingerprint_cache', 'spectrum_metadata_cache', 'spectrum_condition_cache',
                 'baseline_spectrum_metadata_cache', 'baseline_spectrum_condition_cache', 'spectrum_target_cache',
                 'spectrum_pretraining_input', 'prepared_spectrum_pretraining', 'score_pool_training_input',
-                'score_pool_graph_cache'):
+                'score_pool_graph_cache', 'alignment_parent_checkpoint', 'alignment_parent_selection',
+                'candidate_distillation_manifest'):
         if getattr(args, key) is not None:
             setattr(args, key, getattr(args, key).expanduser().resolve())
     try:
@@ -1032,6 +1352,15 @@ def main(argv=None):
             parser.error("--prepared-validation-index requires --optimize-alignment and --prepared-data")
     if args.baseline_checkpoint is not None:
         args.baseline_checkpoint = args.baseline_checkpoint.expanduser().resolve()
+    if args.alignment_parent_checkpoint is not None:
+        args.alignment_parent_checkpoint = args.alignment_parent_checkpoint.expanduser().resolve()
+    if args.alignment_parent_selection is not None:
+        args.alignment_parent_selection = args.alignment_parent_selection.expanduser().resolve()
+    if args.candidate_distillation_manifest is not None:
+        args.candidate_distillation_manifest = args.candidate_distillation_manifest.expanduser().resolve()
+    if ((args.candidate_distillation_manifest is None)
+            != (args.candidate_distillation_manifest_sha256 is None)):
+        parser.error("--candidate-distillation-manifest and --candidate-distillation-manifest-sha256 are required together")
     if args.validation_graph_cache is not None:
         args.validation_graph_cache = args.validation_graph_cache.expanduser().resolve()
         if args.prepared_validation_index is None:
