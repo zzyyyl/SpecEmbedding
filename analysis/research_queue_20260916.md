@@ -104,7 +104,7 @@ ensemble的soft targets与真实标签配合、相同高温及T²补偿提供机
 
 ## A31/A32受控批次
 
-状态：**A31已完成审计且未晋升，A32教师准备已派发、正式训练未启动**。本批最多两项，
+状态：**A31已完成审计且未晋升，分组补测已派发；A32输入验收通过、派发编排修复中，未训练**。本批最多两项，
 [A31](../attempt_31.md)普通续训控制与[A32](../attempt_32.md)固定教师蒸馏共享已审计A12
 起点、seed42、完整数据、原512维结构与100轮上限/T_max100/patience5。重建AdamW
 而非恢复旧优化器；相同预算上限不意味着实际早停轮数相同。C1是执行依据，不是教师
@@ -137,7 +137,8 @@ A12 score SHA为`da5f051c34bbd1e8dc32159ec1fb217db0e92bb028a2b20b4e5a8e6df9055f6
 candidate metadata SHA为`da003b6b022310a1875ba770046436c5efb497415f1a79fb106a5ed93f429163`。
 来源位于`/data1/zyl/SpecEmbedding/audits/train_candidate_refresh_feasibility_20260912/`
 下`gpu_queue/measurement/`，保留原measurement与query/mask/graph绑定。A22 epoch28
-尚无精确完整train分数，须新编码，不能用既有source epoch25缓存替代或静默降级。
+完整train分数已新编码完成并与A12绑定，实际恢复工件及验收入口见A32实验卡；没有
+使用历史source epoch25缓存或静默降级，正式训练仍须通过公共loader和完整输入预检。
 
 两项保持原晋升门槛和fresh A12比较；教师价值另要求A32相对A31 Top-1增加超过0.2
 个百分点、其余Top-k退步不超过0.2个百分点且MRR退步不超过0.002。先分别完成审计，

@@ -2,7 +2,7 @@
 
 ## 结果与决定
 
-状态：**训练及完整验证审计已完成，整体退步，未晋升；固定checkpoint的分组测试待补测**。
+状态：**训练及完整验证审计已完成，整体退步，未晋升；固定checkpoint的分组补测已派发，尚无测试最终结果**。
 seed42，Mass自然候选、二维身份，有效验证19,423条；按Top-1优先、MRR破同分选中
 同一epoch3 checkpoint，训练在epoch8按patience5结束。以下均来自该checkpoint，
 parent为本轮重新编码的A12，不拼接不同epoch成绩。
@@ -93,8 +93,11 @@ GPU0/1各最多一个项目阶段，空闲至少10,000 MiB，利用率只记录�
 实际状态见运行根`status.json`和审计根`dispatch/start.json`、`dispatch/exit.json`。
 独立审计回执为运行根`optimization_audit.json`；审计根
 `audit_control/root_verification.json`保存复核，`decision.json`冻结未晋升决定。
-测试未参与选择，待按已冻结checkpoint补测完整test及全部条件分组；单seed与反复使用
-验证集选模的限制保留，本结果不支持泛化性或SOTA声明。
+测试未参与选择；已将冻结的epoch3单次派发完整test及全部条件分组补测，尚无测试
+最终结果。沿用A12分组报告的固定evaluator、候选与身份规则，旧loader的CPU严格加载
+兼容性检查通过，没有删除初始化元数据。补测包括Mass/Formula、独立CPU排名重放与
+逐query配对比较，不重新选epoch。单seed与反复使用验证集选模的限制保留，本结果
+不支持泛化性或SOTA声明。
 
 | 内容 | 工件入口 |
 | --- | --- |
@@ -104,3 +107,4 @@ GPU0/1各最多一个项目阶段，空闲至少10,000 MiB，利用率只记录�
 | 私有runtime | `/data1/zyl/SpecEmbedding/rt/a31/` |
 | 选优、日志、资源 | 运行根`alignment42_topk256/`下的`alignment_selection.json`、`align_train.log`、`resources/` |
 | fresh parent、输入、完成审计 | 运行根`baseline_validation/metrics.json`、`inputs_and_commands.json`、`optimization_audit.json` |
+| 分组补测与配对比较 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a31_20260916/`；独立队列及验收见`/data1/zyl/SpecEmbedding/audits/grouped_a31_20260916/`，冻结选择见原审计根`selection_freeze.json` |
