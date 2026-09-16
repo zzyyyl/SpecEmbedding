@@ -7,9 +7,16 @@ import pytest
 
 from SpecEmbedding.utils.moe_routeability import (
     EXPECTED_CONDITIONS,
+    EXPECTED_DATASET_MANIFEST_SHA256,
+    EXPECTED_VAL_GRAPH_AUDIT_SHA256,
+    EXPECTED_VAL_GRAPH_MANIFEST_SHA256,
+    EXPECTED_VAL_METADATA_SHA256,
+    EXPECTED_VAL_SCORE_SHA256,
     DiagnosticInputError,
     SplitRows,
     _condition_center,
+    _load_validation_metadata,
+    _load_validation_scores,
     _prepare_output,
     _profile,
     _record,
@@ -163,3 +170,60 @@ def test_output_write_rejects_changed_input_before_creating_artifacts(tmp_path) 
     with pytest.raises(DiagnosticInputError):
         _save_outputs(output, report, arrays, {"input": input_record}, {"source": _record(source_path)}, 0.0)
     assert not (output / "centers.npy").exists()
+
+
+def test_validation_artifacts_bind_by_sha_and_allow_path_migration(tmp_path, monkeypatch) -> None:
+    torch = pytest.importorskip("torch")
+    count, width = 19423, 256
+    raw = np.arange(count, dtype=np.int64)
+    candidate_indices = np.full((count, width), -1, dtype=np.int64)
+    source_positions = np.full((count, width), -1, dtype=np.int64)
+    positive_mask = np.zeros((count, width), dtype=bool)
+    candidate_indices[:, 0] = 0
+    source_positions[:, 0] = 0
+    positive_mask[:, 0] = True
+    metadata = {
+        "schema_version": 1,
+        "dataset_manifest_sha256": EXPECTED_DATASET_MANIFEST_SHA256,
+        "raw_query_indices": raw,
+        "candidate_indices": candidate_indices,
+        "source_positions": source_positions,
+        "positive_mask": positive_mask,
+        "mol_identity_2d": ["A"],
+        "source_query_count": 19429,
+        "excluded_query_indices": [7686, 7687, 7688, 8464, 8465, 8466],
+    }
+    score_payload = {
+        "schema_version": 1,
+        "scores": np.zeros((count, width), dtype=np.float32),
+        "raw_query_indices": raw,
+        "protocol": "v1.5 train/val only",
+        "validation_graph_cache": {
+            "manifest_sha256": EXPECTED_VAL_GRAPH_MANIFEST_SHA256,
+            "audit_sha256": EXPECTED_VAL_GRAPH_AUDIT_SHA256,
+        },
+    }
+    original_metadata_sha = EXPECTED_VAL_METADATA_SHA256
+    original_score_sha = EXPECTED_VAL_SCORE_SHA256
+    migrated = tmp_path / "moved" / "validation_artifacts"
+    migrated.mkdir(parents=True)
+    metadata_path = migrated / "mass_val_topk256.pt"
+    score_path = migrated / "stage2_epoch022.pt"
+    torch.save(metadata, metadata_path)
+    torch.save(score_payload, score_path)
+    metadata_sha = _record(metadata_path)["sha256"]
+    score_sha = _record(score_path)["sha256"]
+    monkeypatch.setattr("SpecEmbedding.utils.moe_routeability.EXPECTED_VAL_METADATA_SHA256", metadata_sha)
+    monkeypatch.setattr("SpecEmbedding.utils.moe_routeability.EXPECTED_VAL_SCORE_SHA256", score_sha)
+    loaded_metadata, _ = _load_validation_metadata(metadata_path, raw, np.full(count, "A", dtype="U1"))
+    loaded_scores, _ = _load_validation_scores(score_path, raw, loaded_metadata["candidate_indices"] >= 0)
+    assert loaded_metadata["candidate_indices"].shape == (count, width)
+    assert loaded_scores.shape == (count, width)
+    assert np.isnan(loaded_scores[:, 1:]).all()
+
+    tampered = migrated / "tampered.pt"
+    tampered.write_bytes(score_path.read_bytes() + b"tampered")
+    monkeypatch.setattr("SpecEmbedding.utils.moe_routeability.EXPECTED_VAL_SCORE_SHA256", score_sha)
+    with pytest.raises(DiagnosticInputError):
+        _load_validation_scores(tampered, raw, loaded_metadata["candidate_indices"] >= 0)
+    assert original_metadata_sha != metadata_sha or original_score_sha != score_sha

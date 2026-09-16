@@ -46,8 +46,6 @@ EXPECTED_VAL_SCORE_SHA256 = "61243df0b8d1b708ce342f257619495231fa4beb32639cbfb49
 EXPECTED_VAL_GRAPH_MANIFEST_SHA256 = "75f6f4e2c4fdc5fab30f4d423a6fc02d868941c15fd76b5488e8f9ec1c69cde4"
 EXPECTED_VAL_GRAPH_AUDIT_SHA256 = "4630182c4f48b800cd3d3cbf84489b60efe5b06c6547d42762ca85f301e9c813"
 EXPECTED_DATASET_MANIFEST_SHA256 = "967bed53ade38b1a8581138c43f382eb9f907996d927a95057d7f9d68f7c5678"
-EXPECTED_VAL_METADATA_PATH = "/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a12_20260911_topk256/validation/mass_val_topk256.pt"
-EXPECTED_VAL_SCORE_PATH = "/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a12_20260911_topk256/alignment42_topk256/validation_retrieval/stage2_epoch022.pt"
 EXPECTED_A12_CHECKPOINT_SHA256 = "dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584"
 EXPECTED_CONDITIONS = frozenset({
     "ce_known|adduct_[M+H]+",
@@ -307,8 +305,6 @@ def _load_validation_metadata(
     except ImportError as error:
         raise DiagnosticInputError("The formal validation metadata loader requires the specembedding environment") from error
     before = _record(path)
-    _require(str(path.resolve()) == EXPECTED_VAL_METADATA_PATH,
-             "Validation candidate metadata path is not the frozen A12 artifact")
     _require(before["sha256"] == EXPECTED_VAL_METADATA_SHA256,
              "Validation candidate metadata is not the audited A12 artifact")
     try:
@@ -380,8 +376,6 @@ def _load_validation_scores(
     except ImportError as error:
         raise DiagnosticInputError("The formal validation score loader requires the specembedding environment") from error
     before = _record(path)
-    _require(str(path.resolve()) == EXPECTED_VAL_SCORE_PATH,
-             "Validation score path is not the frozen A12 epoch-22 artifact")
     _require(before["sha256"] == EXPECTED_VAL_SCORE_SHA256,
              "Validation score artifact is not the audited A12 epoch-22 artifact")
     try:
