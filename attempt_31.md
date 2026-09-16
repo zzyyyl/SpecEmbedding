@@ -1,8 +1,27 @@
 # A31：完整A12权重的普通续训对照
 
-## 当前状态与假设
+## 结果与决定
 
-状态：**已单次派发，等待GPU进行fresh parent评价，未启动正式训练，暂无最终结果**。
+状态：**训练及完整验证审计已完成，整体退步，未晋升；固定checkpoint的分组测试待补测**。
+seed42，Mass自然候选、二维身份，有效验证19,423条；按Top-1优先、MRR破同分选中
+同一epoch3 checkpoint，训练在epoch8按patience5结束。以下均来自该checkpoint，
+parent为本轮重新编码的A12，不拼接不同epoch成绩。
+
+| 指标 | fresh A12 | A31 epoch3 | 变化 |
+| --- | ---: | ---: | ---: |
+| Top-1 | 17.3351% | 16.7173% | −0.6178个百分点 |
+| Top-5 | 40.7764% | 40.0813% | −0.6951个百分点 |
+| Top-10 | 55.6814% | 53.4315% | −2.2499个百分点 |
+| Top-20 | 67.6260% | 65.9527% | −1.6733个百分点 |
+| MRR | 0.292686 | 0.284007 | −0.008679 |
+
+五项均超容差退步，没有符合晋升条件的已审计Pareto候选，保留A12。所有8轮均完整
+训练194,119条query；初始化、空优化器、采样重放、保存分数排名及选优绑定审计通过。
+此固定普通续训没有出现预登记的检索改善，削弱该配方下重启优化过程的实用性，
+不能推广为所有续训无效。保留本项作为A32的对照，不据此更改已登记的蒸馏配方。
+
+## 主要假设与依据
+
 本项与[A32](attempt_32.md)组成一个最多两项的受控批次，集中依据及冻结机制见
 [持续方法筛选记录](analysis/research_queue_20260916.md#a31a32受控批次)。
 
@@ -56,22 +75,26 @@ checkpoint选优规则不变；仅实现测试通过不能视为续训收益。
 
 token、规范图和自然候选构造不变，指纹一致后只读复用；新的embedding、checkpoint、
 训练日志及runtime隔离。原A12和活跃固定源码不改；构造参数变化时停用旧缓存。
-模型计算量不变，历史A12累计逐轮约5.28小时只作排期参考；续训早停和GPU竞争使实际
-成本未知，完成后报告resources实测值，不预先承诺提速或收益。
+8轮累计训练阶段4,432.89秒，包含验证和保存的逐轮总耗时4,820.48秒（约1.34小时）；
+整个队列耗时15,044.94秒，包含GPU等待、fresh parent及runner审计。PyTorch显存峰值
+allocated为3,938,275,328字节，reserved为7,243,563,008字节；不代表隔离算力下的速度
+比较或部署latency。完整成本见`resources/`及决定文件。
 
 GPU0/1各最多一个项目阶段，空闲至少10,000 MiB，利用率只记录，30秒轮询、连续
 120秒及最终复查，使用已有共享占用锁。独立固定源码、配置、输出和runtime；不在CPU
 做真实数据模型forward或训练，不叠加监测器、不覆盖失败工件或自动重试。
 
 固定源码为`352822f6a60025ffae26c7892fdb3c61a3fcab76`。完整输入预检、A12全部权重
-严格加载及空优化器审计通过；数据与验证候选导入已完成，当前`baseline_validation`
-阶段为`waiting_gpu`。队列使用已有共享锁同时等待物理GPU0/1，每个GPU阶段重新准入。
-排队与初始化审计不代表模型训练完成或检索改善。
+严格加载及空优化器审计通过。队列已正常退出；独立CPU完成审计及root复核均通过。
+选中checkpoint SHA256为`1579af61b9a06d8a99fd7df909fdfc1c7d40b0548dd857bb69d1ac792bb4d701`。
 
 审计根的`implementation_acceptance.json`、`input_acceptance/report.json`、
 `formal_preflight/exit_code.txt`及`dispatch/request.json`保存实现、输入与派发证据；
 实际状态见运行根`status.json`和审计根`dispatch/start.json`、`dispatch/exit.json`。
-下列运行根、源码、输入和准备回执已建立；checkpoint、最终指标与完成决定尚未生成。
+独立审计回执为运行根`optimization_audit.json`；审计根
+`audit_control/root_verification.json`保存复核，`decision.json`冻结未晋升决定。
+测试未参与选择，待按已冻结checkpoint补测完整test及全部条件分组；单seed与反复使用
+验证集选模的限制保留，本结果不支持泛化性或SOTA声明。
 
 | 内容 | 工件入口 |
 | --- | --- |
@@ -79,5 +102,5 @@ GPU0/1各最多一个项目阶段，空闲至少10,000 MiB，利用率只记录�
 | 审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a31_continuation_20260916/`，其下`decision.json` |
 | 固定源码 | `/data1/zyl/repos/SpecEmbedding-a31-continuation-20260916/` |
 | 私有runtime | `/data1/zyl/SpecEmbedding/rt/a31/` |
-| 选优、日志、资源 | 运行根`alignment42_topk256/alignment_selection.json`、`align_train.log`、`resources/` |
+| 选优、日志、资源 | 运行根`alignment42_topk256/`下的`alignment_selection.json`、`align_train.log`、`resources/` |
 | fresh parent、输入、完成审计 | 运行根`baseline_validation/metrics.json`、`inputs_and_commands.json`、`optimization_audit.json` |
