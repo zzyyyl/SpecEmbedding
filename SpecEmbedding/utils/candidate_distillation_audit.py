@@ -586,7 +586,7 @@ def audit_first_batch(
     required = {
         "raw_query_indices", "candidate_indices", "source_positions", "candidate_mask", "negative_ptr",
         "student_positive_cosines", "student_negative_cosines", "teacher_positive_cosines",
-        "teacher_negative_cosines", "weighted_kl",
+        "teacher_negative_cosines",
     }
     require(required.issubset(arrays), "First candidate-distillation arrays are incomplete")
     raw = np.asarray(arrays["raw_query_indices"])
@@ -646,7 +646,13 @@ def audit_first_batch(
     np.subtract(teacher_log_prob, student_log_prob, out=log_ratio, where=mask)
     expected_kl = float((teacher_probability * log_ratio * mask).sum(axis=1).mean()
                         * DISTILLATION_LAMBDA * DISTILLATION_TEMPERATURE ** 2)
-    observed_kl = _finite_float(arrays["weighted_kl"].reshape(-1)[0], "first_batch.weighted_kl", minimum=-1e-7)
+    observed_kl = _finite_float(payload.get("weighted_kl"), "first_batch.weighted_kl", minimum=-1e-7)
+    if "weighted_kl" in arrays:
+        npz_kl = np.asarray(arrays["weighted_kl"])
+        require(npz_kl.size == 1, "First batch NPZ weighted_kl must be a scalar")
+        npz_observed_kl = _finite_float(npz_kl.reshape(-1)[0], "first_batch.npz.weighted_kl", minimum=-1e-7)
+        require(math.isclose(npz_observed_kl, observed_kl, rel_tol=0.0, abs_tol=2e-6),
+                "First batch weighted KL differs from the JSON receipt or NumPy recomputation")
     require(math.isclose(expected_kl, observed_kl, rel_tol=0, abs_tol=2e-6),
             "First batch weighted KL differs from an independent NumPy recomputation")
     for key in ("candidate_loss_weight",):

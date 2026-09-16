@@ -5,7 +5,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import torch
 
+from SpecEmbedding.trainer.trainer_candidates import CandidateTrainerAlign
 from SpecEmbedding.utils.candidate_distillation_audit import (
     audit_continuation_run,
     audit_first_batch,
@@ -443,6 +445,159 @@ def test_first_batch_npz_is_recomputed_independently(tmp_path):
     payload["npz"]["sha256"] = _sha(npz_path)
     json_path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="NumPy recomputation"):
+        audit_first_batch(
+            json_path,
+            expected_raw_query_indices=raw,
+            expected_distillation_receipt=receipt,
+            expected_candidate_metadata_sha256=_digest("a"),
+            expected_batch_size=4,
+            expected_queries=4,
+            expected_width=3,
+        )
+
+
+def test_real_first_batch_producer_omits_npz_kl_but_auditor_uses_json(tmp_path):
+    """Exercise the trainer writer and the auditor with its nine-key NPZ schema."""
+
+    receipt = _receipt(tmp_path)
+    raw = np.arange(4, dtype=np.int64)
+    candidates = np.array([[10, 11, -1], [20, -1, -1], [30, 31, 32], [40, 41, -1]], dtype=np.int64)
+    sources = np.array([[100, 101, -1], [200, -1, -1], [300, 301, 302], [400, 401, -1]], dtype=np.int64)
+    mask = candidates >= 0
+    pointer = np.array([0, 1, 1, 3, 4], dtype=np.int64)
+    student_positive = np.array([.1, .2, .3, .4], dtype=np.float32)
+    teacher_positive = np.array([.1, .1, .35, .5], dtype=np.float32)
+    student_negative = np.array([.2, .4, .1, .25], dtype=np.float32)
+    teacher_negative = np.array([.15, .3, .2, .2], dtype=np.float32)
+    student = np.zeros((4, 3), dtype=np.float64)
+    teacher = np.zeros_like(student)
+    student[:, 0], teacher[:, 0] = student_positive, teacher_positive
+    for row, (start, stop) in enumerate(zip(pointer[:-1], pointer[1:], strict=True)):
+        count = int(stop - start)
+        student[row, 1:count + 1] = student_negative[start:stop]
+        teacher[row, 1:count + 1] = teacher_negative[start:stop]
+    scale = .14
+    def log_softmax(value):
+        value = np.where(mask, value / scale, -np.inf)
+        maximum = np.max(value, axis=1, keepdims=True)
+        return value - maximum - np.log(np.exp(value - maximum).sum(axis=1, keepdims=True))
+    teacher_log = log_softmax(teacher)
+    student_log = log_softmax(student)
+    log_ratio = np.zeros_like(teacher_log)
+    np.subtract(teacher_log, student_log, out=log_ratio, where=mask)
+    weighted_kl = float((np.exp(teacher_log) * log_ratio * mask).sum(axis=1).mean() * 2)
+
+    class Receipt:
+        def receipt(self):
+            return receipt
+
+    trainer = SimpleNamespace(
+        candidate_distillation=Receipt(),
+        _distillation_first_batch_receipt=None,
+        _distillation_first_batch_data={
+            "raw_query_indices": torch.as_tensor(raw),
+            "candidate_indices": torch.as_tensor(candidates),
+            "source_positions": torch.as_tensor(sources),
+            "candidate_mask": torch.as_tensor(mask),
+            "negative_ptr": torch.as_tensor(pointer),
+            "student_positive_cosines": torch.as_tensor(student_positive),
+            "student_negative_cosines": torch.as_tensor(student_negative),
+            "teacher_positive_cosines": torch.as_tensor(teacher_positive),
+            "teacher_negative_cosines": torch.as_tensor(teacher_negative),
+            "weighted_kl": weighted_kl,
+        },
+        save_dir=str(tmp_path),
+        _active_stage_name="stage2",
+        _active_epoch=1,
+        candidate_loss_weight=2.0,
+    )
+    CandidateTrainerAlign._write_distillation_first_batch(
+        trainer,
+        base_loss=torch.tensor(.1), candidate_loss=torch.tensor(.2), total_loss=torch.tensor(.7),
+    )
+    json_path = tmp_path / "candidate_distillation" / "first_train_batch.json"
+    npz_path = tmp_path / "candidate_distillation" / "first_train_batch.npz"
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    with np.load(npz_path, allow_pickle=False) as arrays:
+        assert "weighted_kl" not in arrays.files
+
+    molecule_identity = np.asarray(["unused"] * 50, dtype=object)
+    target_identity = np.asarray(["target-0", "target-1", "target-2", "target-3"], dtype=object)
+    for molecule, identity in {
+        10: "target-0", 11: "negative-0", 20: "target-1", 30: "target-2",
+        31: "negative-2a", 32: "negative-2b", 40: "target-3", 41: "negative-3",
+    }.items():
+        molecule_identity[molecule] = identity
+    candidate_metadata = {
+        "raw_query_indices": raw,
+        "query_target_rows": raw.copy(),
+        "candidate_indices": candidates,
+        "source_positions": sources,
+        "positive_mask": np.column_stack((np.ones(4, dtype=bool), np.zeros((4, 2), dtype=bool))),
+        "target_identity_2d": target_identity,
+        "mol_identity_2d": molecule_identity,
+    }
+    report, _ = audit_first_batch(
+        json_path,
+        expected_raw_query_indices=raw,
+        expected_distillation_receipt=receipt,
+        expected_candidate_metadata_sha256=_digest("a"),
+        candidate_metadata=candidate_metadata,
+        expected_batch_size=4,
+        expected_queries=4,
+        expected_width=3,
+    )
+    assert report["independent_weighted_kl"] == pytest.approx(weighted_kl, abs=2e-6)
+
+    original_payload = dict(payload)
+    payload.pop("weighted_kl")
+    json_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="first_batch.weighted_kl"):
+        audit_first_batch(
+            json_path,
+            expected_raw_query_indices=raw,
+            expected_distillation_receipt=receipt,
+            expected_candidate_metadata_sha256=_digest("a"),
+            expected_batch_size=4,
+            expected_queries=4,
+            expected_width=3,
+        )
+    payload = dict(original_payload)
+    payload["weighted_kl"] = float("nan")
+    json_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="first_batch.weighted_kl"):
+        audit_first_batch(
+            json_path,
+            expected_raw_query_indices=raw,
+            expected_distillation_receipt=receipt,
+            expected_candidate_metadata_sha256=_digest("a"),
+            expected_batch_size=4,
+            expected_queries=4,
+            expected_width=3,
+        )
+    payload = dict(original_payload)
+    json_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with np.load(npz_path, allow_pickle=False) as arrays:
+        legacy_arrays = {name: arrays[name] for name in arrays.files}
+    legacy_arrays["weighted_kl"] = np.asarray(weighted_kl)
+    np.savez(npz_path, **legacy_arrays)
+    payload["npz"]["sha256"] = _sha(npz_path)
+    json_path.write_text(json.dumps(payload), encoding="utf-8")
+    audit_first_batch(
+        json_path,
+        expected_raw_query_indices=raw,
+        expected_distillation_receipt=receipt,
+        expected_candidate_metadata_sha256=_digest("a"),
+        expected_batch_size=4,
+        expected_queries=4,
+        expected_width=3,
+    )
+    legacy_arrays["weighted_kl"] = np.asarray(weighted_kl + 1e-2)
+    np.savez(npz_path, **legacy_arrays)
+    payload["npz"]["sha256"] = _sha(npz_path)
+    json_path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="JSON receipt or NumPy recomputation"):
         audit_first_batch(
             json_path,
             expected_raw_query_indices=raw,
