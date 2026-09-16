@@ -1,0 +1,6203 @@
+{
+  "slide_count": 26,
+  "slides": [
+    {
+      "slide": 1,
+      "title": "SpecEmbedding：从数据泄露修复到可信分子检索优化",
+      "type": "title",
+      "text_boxes": [
+        {
+          "name": "Eyebrow",
+          "x": 0.78,
+          "y": 0.7,
+          "w": 8.5,
+          "h": 0.28,
+          "size_pt": 13,
+          "text": "SPECEMBEDDING · 组会汇报",
+          "overflow": false
+        },
+        {
+          "name": "Title",
+          "x": 0.76,
+          "y": 1.28,
+          "w": 11.8,
+          "h": 1.22,
+          "size_pt": 32,
+          "text": "SpecEmbedding：\n从数据泄露修复到可信分子检索优化",
+          "overflow": false
+        },
+        {
+          "name": "Subtitle",
+          "x": 0.8,
+          "y": 2.72,
+          "w": 10.9,
+          "h": 0.58,
+          "size_pt": 21,
+          "text": "修复数据捷径 → 重建评价 → 受控尝试 → 解释收益与取舍",
+          "overflow": false
+        },
+        {
+          "name": "Date",
+          "x": 0.8,
+          "y": 6.52,
+          "w": 3.0,
+          "h": 0.2,
+          "size_pt": 11,
+          "text": "2026年9月16日",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "01 / 26",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 2,
+      "title": "可信评价已建立，排名取舍仍待解决",
+      "type": "takeaway",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "结论",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "可信评价已建立，排名取舍仍待解决",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "02 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Takeaway statement",
+          "x": 1.0,
+          "y": 1.83,
+          "w": 5.58,
+          "h": 1.48,
+          "size_pt": 24,
+          "text": "评价可信度已重建，模型能力仍受排名取舍约束",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 0.82,
+          "y": 4.29,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 1.04,
+          "y": 4.18,
+          "w": 5.88,
+          "h": 0.38,
+          "size_pt": 18,
+          "text": "修复候选表示捷径，重建图与缓存审计。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 0.82,
+          "y": 4.71,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 1.04,
+          "y": 4.6,
+          "w": 5.88,
+          "h": 0.38,
+          "size_pt": 18,
+          "text": "完整 Mass 验证 Top-1：5.40% → 17.34%。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 0.82,
+          "y": 5.13,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 1.04,
+          "y": 5.02,
+          "w": 5.88,
+          "h": 0.38,
+          "size_pt": 18,
+          "text": "建立完整测试与测量条件分组报告。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 0.82,
+          "y": 5.55,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 1.04,
+          "y": 5.4399999999999995,
+          "w": 5.88,
+          "h": 0.38,
+          "size_pt": 18,
+          "text": "未解：前列提升常伴随深层排名退步。",
+          "overflow": false
+        },
+        {
+          "name": "Metric value",
+          "x": 7.37,
+          "y": 1.77,
+          "w": 1.4433333333333331,
+          "h": 0.5,
+          "size_pt": 25,
+          "text": "17.34%",
+          "overflow": false
+        },
+        {
+          "name": "Metric label",
+          "x": 7.34,
+          "y": 2.38,
+          "w": 1.5033333333333332,
+          "h": 0.25,
+          "size_pt": 14,
+          "text": "A12 Mass Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Metric value",
+          "x": 9.273333333333333,
+          "y": 1.77,
+          "w": 1.4433333333333331,
+          "h": 0.5,
+          "size_pt": 25,
+          "text": "A12",
+          "overflow": false
+        },
+        {
+          "name": "Metric label",
+          "x": 9.243333333333332,
+          "y": 2.38,
+          "w": 1.5033333333333332,
+          "h": 0.25,
+          "size_pt": 14,
+          "text": "当前整体基线",
+          "overflow": false
+        },
+        {
+          "name": "Metric value",
+          "x": 11.176666666666666,
+          "y": 1.77,
+          "w": 1.4433333333333331,
+          "h": 0.5,
+          "size_pt": 25,
+          "text": "A32",
+          "overflow": false
+        },
+        {
+          "name": "Metric label",
+          "x": 11.146666666666665,
+          "y": 2.38,
+          "w": 1.5033333333333332,
+          "h": 0.25,
+          "size_pt": 14,
+          "text": "蒸馏未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 7.25,
+          "y": 3.57,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 7.47,
+          "y": 3.46,
+          "w": 4.98,
+          "h": 0.6499999999999999,
+          "size_pt": 18,
+          "text": "A12 按多指标规则保留；单项 Top-1 冠军不等于整体晋升。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 7.25,
+          "y": 4.260000000000001,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 7.47,
+          "y": 4.15,
+          "w": 4.98,
+          "h": 0.6499999999999999,
+          "size_pt": 18,
+          "text": "尚未建立 SOTA、显著性或端到端稳定性结论。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 3,
+      "title": "工作主线：先修可信度，再追求模型能力",
+      "type": "timeline",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "阶段推进",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "工作主线：先修可信度，再追求模型能力",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "03 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 1.5,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "1",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 0.42500000000000004,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "1",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 0.42500000000000004,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "7月输入重叠审计与修复",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 0.42500000000000004,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "6条train–val、3条train–test完全输入重复，但标签不同；排除6条val并重训，test保持完整另做敏感性。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 4.8100000000000005,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "2",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 3.7350000000000008,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "2",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 3.7350000000000008,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "9/7–9/9 数据与编码修复",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 3.7350000000000008,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "v1.5、sanitized图、完整划分、独立重放。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 8.120000000000001,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "3",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 7.045,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "3",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 7.045,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "9/9–9/11 有效基线形成",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 7.045,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "A02质量邻近batch → A04自然候选CE → A12权重加倍。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 11.430000000000001,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "4",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 10.355,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "4",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 10.355,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "9/12–9/16 扩展与诊断",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 10.355,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "分组补测、条件建模、负例、预训练、蒸馏与跨领域筛选。",
+          "overflow": false
+        },
+        {
+          "name": "Timeline conclusion text",
+          "x": 2.22,
+          "y": 5.77,
+          "w": 8.9,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "每次模型改动都绑定 fresh parent 与可核验工件。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 4,
+      "title": "最早发现输入重叠，先修复验证选优",
+      "type": "timeline",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "2026年7月审计",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "最早发现输入重叠，先修复验证选优",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "04 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 1.5,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "1",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 0.42500000000000004,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "发现",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 0.42500000000000004,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "6 条 train–val",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 0.42500000000000004,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "完全输入重复，标签不同",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 4.8100000000000005,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "2",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 3.7350000000000008,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "7/12",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 3.7350000000000008,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "overlap-clean",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 3.7350000000000008,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "排除 6 条 val；重训 alignment",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 8.120000000000001,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "3",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 7.045,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "后续",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 7.045,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "test 保持完整",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 7.045,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "另做剔除 3 条敏感性",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 11.430000000000001,
+          "y": 2.42,
+          "w": 0.4,
+          "h": 0.4,
+          "size_pt": 13,
+          "text": "4",
+          "overflow": false
+        },
+        {
+          "name": "Timeline label",
+          "x": 10.355,
+          "y": 1.7,
+          "w": 2.55,
+          "h": 0.35,
+          "size_pt": 14,
+          "text": "边界",
+          "overflow": false
+        },
+        {
+          "name": "Timeline title",
+          "x": 10.355,
+          "y": 3.12,
+          "w": 2.55,
+          "h": 0.7,
+          "size_pt": 15,
+          "text": "风险分开审计",
+          "overflow": false
+        },
+        {
+          "name": "Timeline body",
+          "x": 10.355,
+          "y": 3.86,
+          "w": 2.55,
+          "h": 1.45,
+          "size_pt": 14,
+          "text": "不与 9 月表示捷径混同",
+          "overflow": false
+        },
+        {
+          "name": "Timeline conclusion text",
+          "x": 2.22,
+          "y": 5.77,
+          "w": 8.9,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "输入重叠修复与后续分子表示修复是两条独立证据链。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 5,
+      "title": "旧候选表示暴露了与谱图无关的标签捷径",
+      "type": "flow",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "问题定性",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "旧候选表示暴露了与谱图无关的标签捷径",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "05 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 1.0,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "1",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 1.47,
+          "y": 2.06,
+          "w": 2.9833333333333334,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "同一结构",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 1.04,
+          "y": 2.72,
+          "w": 3.3633333333333337,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "苯：C1=CC=CC=C1 / c1ccccc1",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 4.943333333333334,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "2",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 5.413333333333334,
+          "y": 2.06,
+          "w": 2.9833333333333334,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "旧图构造",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 4.983333333333334,
+          "y": 2.72,
+          "w": 3.3633333333333337,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "sanitize=False 保留芳香性与键特征",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 8.886666666666668,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "3",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 9.35666666666667,
+          "y": 2.06,
+          "w": 2.9833333333333334,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "标签捷径",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 8.926666666666668,
+          "y": 2.72,
+          "w": 3.3633333333333337,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "候选写法与真值身份形成可识别差异",
+          "overflow": false
+        },
+        {
+          "name": "Flow conclusion",
+          "x": 0.9,
+          "y": 5.18,
+          "w": 11.3,
+          "h": 0.7,
+          "size_pt": 20,
+          "text": "已证实表示捷径存在；尚未量化旧模型实际利用程度。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 6,
+      "title": "不看谱图的规则，就能在旧候选上取得异常命中率",
+      "type": "chart",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "格式规则审计",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "不看谱图的规则，就能在旧候选上取得异常命中率",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "06 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 1.36,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "0",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 3.8799999999999994,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "19",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 6.4,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "37",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 8.92,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "56",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 11.44,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "75",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 2.3369999999999997,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "Mass",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 3.7105713582203004,
+          "y": 1.8299999999999998,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "15.35%",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 1.7222832917598947,
+          "y": 2.1099999999999994,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "0.61%",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 1.6939562568917343,
+          "y": 2.3899999999999997,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "0.40%",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 4.612,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "Formula-conditioned",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 10.329655172413794,
+          "y": 4.1049999999999995,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "64.42%",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 2.0932325578905675,
+          "y": 4.385,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "3.36%",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 2.067603335866994,
+          "y": 4.664999999999999,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "3.17%",
+          "overflow": false
+        },
+        {
+          "name": "Legend label",
+          "x": 1.81,
+          "y": 6.48,
+          "w": 1.55,
+          "h": 0.21,
+          "size_pt": 12,
+          "text": "旧 v1",
+          "overflow": false
+        },
+        {
+          "name": "Legend label",
+          "x": 3.61,
+          "y": 6.48,
+          "w": 1.55,
+          "h": 0.21,
+          "size_pt": 12,
+          "text": "v1.5",
+          "overflow": false
+        },
+        {
+          "name": "Legend label",
+          "x": 5.41,
+          "y": 6.48,
+          "w": 1.55,
+          "h": 0.21,
+          "size_pt": 12,
+          "text": "随机期望",
+          "overflow": false
+        },
+        {
+          "name": "Chart caption",
+          "x": 5.3,
+          "y": 6.45,
+          "w": 6.7,
+          "h": 0.26,
+          "size_pt": 11,
+          "text": "不看谱图、不训练；完整候选池内的规则命中期望。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 7,
+      "title": "历史预训练缓存存在独立身份重叠风险",
+      "type": "cards",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "风险边界",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "历史预训练缓存存在独立身份重叠风险",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "07 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 1.1,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "GNPS ↔ val",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 1.1,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "1,043 个二维身份\n12,089 条 query",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 5.03,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "GNPS ↔ test",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 5.03,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "863 个二维身份\n10,332 条 query",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 8.959999999999999,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "本阶段处理",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 8.959999999999999,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "旧权重缺输入/config 指纹\n不进入正式优化",
+          "overflow": false
+        },
+        {
+          "name": "Cards conclusion",
+          "x": 0.95,
+          "y": 6.4,
+          "w": 11.2,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "这是同结构覆盖，不是同谱图；不能仅凭缓存交集证明历史 checkpoint 确实使用过这些样本。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 8,
+      "title": "旧高分不能作为新协议必须恢复到的目标",
+      "type": "compare",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "协议断点",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "旧高分不能作为新协议必须恢复到的目标",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "08 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Compare title",
+          "x": 1.1099999999999999,
+          "y": 1.86,
+          "w": 5.2,
+          "h": 0.4,
+          "size_pt": 20,
+          "text": "旧 v1",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 1.12,
+          "y": 2.55,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "Mass Base Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 3.71,
+          "y": 2.55,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "47.46%",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 1.12,
+          "y": 3.1399999999999997,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "候选缓存",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 3.71,
+          "y": 3.1399999999999997,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "top-40",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 1.12,
+          "y": 3.7299999999999995,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "训练监督",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 3.71,
+          "y": 3.7299999999999995,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "正例 forcing",
+          "overflow": false
+        },
+        {
+          "name": "Compare note",
+          "x": 1.1099999999999999,
+          "y": 5.8,
+          "w": 5.2,
+          "h": 0.33,
+          "size_pt": 13,
+          "text": "历史不兼容口径",
+          "overflow": false
+        },
+        {
+          "name": "Compare title",
+          "x": 7.010000000000001,
+          "y": 1.86,
+          "w": 5.2,
+          "h": 0.4,
+          "size_pt": 20,
+          "text": "v1.5 r4",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 7.0200000000000005,
+          "y": 2.55,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "Mass Base Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 9.610000000000001,
+          "y": 2.55,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "5.70%",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 7.0200000000000005,
+          "y": 3.1399999999999997,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "候选池",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 9.610000000000001,
+          "y": 3.1399999999999997,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "top-256",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 7.0200000000000005,
+          "y": 3.7299999999999995,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "训练监督",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 9.610000000000001,
+          "y": 3.7299999999999995,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "全部 split 无 forcing",
+          "overflow": false
+        },
+        {
+          "name": "Compare note",
+          "x": 7.010000000000001,
+          "y": 5.8,
+          "w": 5.2,
+          "h": 0.33,
+          "size_pt": 13,
+          "text": "修复后重新建立基线",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 9,
+      "title": "修复覆盖输入、编码、缓存与独立核验",
+      "type": "cards",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "修复闭环",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "修复覆盖输入、编码、缓存与独立核验",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "09 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 1.1,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "输入",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 1.1,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "官方v1.5目标/候选统一表示；保留完整231,104谱图。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 5.03,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "编码",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 5.03,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "RDKit sanitized图；有效分子InChI异常受控重试，失败不伪造身份、不静默丢候选。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 8.959999999999999,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "工件",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 8.959999999999999,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "六份train/val/test Mass/Formula缓存，limit=0、top256、无forcing；指纹绑定新权重，不复用旧学习embedding。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 1.1,
+          "y": 4.05,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "核验",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 1.1,
+          "y": 4.6,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "全量来源/分数/索引审计；独立fresh编码抽检43谱图、76分子，不能冒充全量重算。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 10,
+      "title": "固定评价协议，让每次改动可比较",
+      "type": "cards",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "可比较协议",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "固定评价协议，让每次改动可比较",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "10 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 1.1,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "数据卡",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 1.1,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "train 194,119；val 19,429−6=19,423；test 17,556。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 5.03,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "验证checkpoint",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 5.03,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "Top-1优先、MRR破同分；结果来自同一选中checkpoint。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 8.959999999999999,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "晋升",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 8.959999999999999,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "至少一个Top-k提升超过0.2百分点；所有Top-k不得下降超过0.2百分点，MRR不得下降超过0.002。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 1.1,
+          "y": 4.05,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "边界",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 1.1,
+          "y": 4.6,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "seed42、反复验证选模；不宣称统计显著性或SOTA。",
+          "overflow": false
+        },
+        {
+          "name": "Cards conclusion",
+          "x": 0.95,
+          "y": 6.4,
+          "w": 11.2,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "test 冻结后才评价；不以测试分组成绩选设置。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 11,
+      "title": "当前主线仍是可在本机训练的双塔对比检索",
+      "type": "flow",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "当前基线",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "当前主线仍是可在本机训练的双塔对比检索",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "11 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 1.0,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "1",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 1.47,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "谱图塔",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 1.04,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "峰序列 → Transformer → 512维",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 3.9575,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "2",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 4.4275,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "分子塔",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 3.9975,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "分子图 → GINE → 512维",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 6.915,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "3",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 7.385,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "对齐",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 6.955,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "归一化向量 cosine 相似度",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 9.8725,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "4",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 10.342500000000001,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "监督",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 9.9125,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "多正例 InfoNCE + λ × 自然候选 CE(loss)",
+          "overflow": false
+        },
+        {
+          "name": "Flow conclusion",
+          "x": 0.9,
+          "y": 5.18,
+          "w": 11.3,
+          "h": 0.7,
+          "size_pt": 20,
+          "text": "A12：λ=2、最多16个自然负身份、batch128；保持双塔边界。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 12,
+      "title": "自然候选监督是迄今最大的已确认收益来源",
+      "type": "chart",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "验证集 TOP-1",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "自然候选监督是迄今最大的已确认收益来源",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "12 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 1.36,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "0",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 3.8799999999999994,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "5",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 6.4,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "10",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 8.92,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "15",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 11.44,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "20",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 2.0185,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "r4",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 4.3461209879489315,
+          "y": 1.8299999999999998,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "5.40%",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 3.1559999999999997,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "A02",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 5.433580718291373,
+          "y": 2.9675,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "7.57%",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 4.2935,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "A04",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 10.229428469156426,
+          "y": 4.1049999999999995,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "17.14%",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 5.431,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "A12",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 10.329655172413794,
+          "y": 5.2425,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "17.34%",
+          "overflow": false
+        },
+        {
+          "name": "Legend label",
+          "x": 1.81,
+          "y": 6.48,
+          "w": 1.55,
+          "h": 0.21,
+          "size_pt": 12,
+          "text": "Mass Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Chart caption",
+          "x": 5.3,
+          "y": 6.45,
+          "w": 6.7,
+          "h": 0.26,
+          "size_pt": 11,
+          "text": "MRR：0.1402 → 0.1816 → 0.2867 → 0.2925",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 13,
+      "title": "A12的晋升依赖整体排名改善，不只看Top-1",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "A12 选优依据",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "A12的晋升依赖整体排名改善，不只看Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "13 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 16,
+          "text": "指标",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 4.733333333333333,
+          "y": 1.54,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 16,
+          "text": "A04 fresh",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 8.726666666666668,
+          "y": 1.54,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 16,
+          "text": "A12 epoch22",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.1766666666666667,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 2.1766666666666667,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "17.1446%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 2.1766666666666667,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "17.3351%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.8133333333333335,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "Top-5",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 2.8133333333333335,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "39.7930%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 2.8133333333333335,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "40.7301%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.45,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "Top-10",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 3.45,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "53.0762%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 3.45,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "55.6557%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.086666666666667,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "Top-20",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 4.086666666666667,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "66.7611%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 4.086666666666667,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "67.5900%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.723333333333334,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "MRR",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 4.723333333333334,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "0.286678",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 4.723333333333334,
+          "w": 3.8733333333333335,
+          "h": 0.5166666666666667,
+          "size_pt": 17,
+          "text": "0.292534",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "Top-1 单项提升未越过 0.2pp；深层指标与 MRR 同向改善，满足晋升规则。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 14,
+      "title": "多项改动提升前列指标，但尚未解决排名取舍",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "FRESH A12 对照",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "多项改动提升前列指标，但尚未解决排名取舍",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "14 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "尝试",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 3.7350000000000003,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Top-1变化(pp)",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 6.7299999999999995,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Top-20变化(pp)",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 9.725,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "判断",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "A19 关闭图扰动",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+1.9410",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "−0.9936",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "Top-10也退步，未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "A26 加入adduct+CE",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+0.8701",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "−2.1881",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "MRR改善但深层退步，未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "A32 教师蒸馏",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+0.1287",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "−0.6384",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "未达到提升门槛且多项下降",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "局部收益不能替代整体晋升标准；深层排名取舍仍是主问题。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 15,
+      "title": "simulation专门化训练未优于同子集上的完整训练基线",
+      "type": "compare",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "A24 专项",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "simulation专门化训练未优于同子集上的完整训练基线",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "15 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Compare title",
+          "x": 1.1099999999999999,
+          "y": 1.86,
+          "w": 5.2,
+          "h": 0.4,
+          "size_pt": 20,
+          "text": "同子集 A12",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 1.12,
+          "y": 2.55,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "验证 Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 3.71,
+          "y": 2.55,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "13.8877%",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 1.12,
+          "y": 3.1399999999999997,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "验证 MRR",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 3.71,
+          "y": 3.1399999999999997,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": ".246321",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 1.12,
+          "y": 3.7299999999999995,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "范围",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 3.71,
+          "y": 3.7299999999999995,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "9,728 sim",
+          "overflow": false
+        },
+        {
+          "name": "Compare title",
+          "x": 7.010000000000001,
+          "y": 1.86,
+          "w": 5.2,
+          "h": 0.4,
+          "size_pt": 20,
+          "text": "A24 专门化",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 7.0200000000000005,
+          "y": 2.55,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "验证 Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 9.610000000000001,
+          "y": 2.55,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "13.5999%",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 7.0200000000000005,
+          "y": 3.1399999999999997,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "验证 MRR",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 9.610000000000001,
+          "y": 3.1399999999999997,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": ".237874",
+          "overflow": false
+        },
+        {
+          "name": "Compare label",
+          "x": 7.0200000000000005,
+          "y": 3.7299999999999995,
+          "w": 2.793,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "范围",
+          "overflow": false
+        },
+        {
+          "name": "Compare value",
+          "x": 9.610000000000001,
+          "y": 3.7299999999999995,
+          "w": 2.565,
+          "h": 0.28,
+          "size_pt": 15,
+          "text": "9,728 sim",
+          "overflow": false
+        },
+        {
+          "name": "Compare note",
+          "x": 7.010000000000001,
+          "y": 5.8,
+          "w": 5.2,
+          "h": 0.33,
+          "size_pt": 13,
+          "text": "五项均退步",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 16,
+      "title": "完整测试与分组结果揭示了不同的难度结构",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "A12 固定 CHECKPOINT",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "完整测试与分组结果揭示了不同的难度结构",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "16 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "分组",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 3.7350000000000003,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "N",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 6.7299999999999995,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Mass R@1/5/20",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 9.725,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Formula R@1/5/20",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "完整",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "17,556",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "15.53 / 37.76 / 65.14",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "12.81 / 29.78 / 55.63",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "simulation=True",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "9,954",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "12.91 / 34.60 / 61.54",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "8.36 / 26.86 / 53.44",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "simulation=False",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "7,602",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "18.96 / 41.91 / 69.85",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "18.64 / 33.61 / 58.51",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "完整 MRR：Mass .271393；Formula .220594。两类 query 均有有效结果。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 17,
+      "title": "条件输入有局部收益，但测试不会反向改变晋升决定",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "A26 − A12 测试描述",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "条件输入有局部收益，但测试不会反向改变晋升决定",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "17 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "分组",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 3.7350000000000003,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Mass ΔTop-1(pp)",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 6.7299999999999995,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Formula ΔTop-1(pp)",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 9.725,
+          "y": 1.54,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "边界",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "完整",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+1.1734",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+.1424",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 2.185,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "Mass收益更明确",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "simulation",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+.9544",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+.4621",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 2.83,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "两池均改善",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "补集",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 3.7350000000000003,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "+1.4601",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.7299999999999995,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "−.2762",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.725,
+          "y": 3.475,
+          "w": 2.875,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "Formula补集退步",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "验证集已决定不晋升；测试描述不反向改变决定，也不能分离 CE 与 adduct 因果。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 18,
+      "title": "两模型互补性明确，但不能把集成收益等同于单模型提升",
+      "type": "chart",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "C1 固定分数诊断",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "两模型互补性明确，但不能把集成收益等同于单模型提升",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "18 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 1.36,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "0",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 3.8799999999999994,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "6",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 6.4,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "12",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 8.92,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "19",
+          "overflow": false
+        },
+        {
+          "name": "Chart tick",
+          "x": 11.44,
+          "y": 6.33,
+          "w": 0.44,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "25",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 2.1246666666666667,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "A12",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 8.717430998839992,
+          "y": 1.8299999999999998,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "17.34%",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 3.6413333333333333,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "A22",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 9.366950469512473,
+          "y": 3.3466666666666667,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "18.93%",
+          "overflow": false
+        },
+        {
+          "name": "Chart category",
+          "x": 0.24,
+          "y": 5.158,
+          "w": 1.25,
+          "h": 0.3,
+          "size_pt": 10,
+          "text": "固定均值",
+          "overflow": false
+        },
+        {
+          "name": "Chart value",
+          "x": 10.329655172413794,
+          "y": 4.863333333333333,
+          "w": 0.78,
+          "h": 0.25,
+          "size_pt": 11,
+          "text": "21.28%",
+          "overflow": false
+        },
+        {
+          "name": "Legend label",
+          "x": 1.81,
+          "y": 6.48,
+          "w": 1.55,
+          "h": 0.21,
+          "size_pt": 12,
+          "text": "验证 Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Chart caption",
+          "x": 5.3,
+          "y": 6.45,
+          "w": 6.7,
+          "h": 0.26,
+          "size_pt": 11,
+          "text": "MRR：.292534 / .292857 / .325042；双模型互补，不等于单模型晋升。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 19,
+      "title": "A32蒸馏优于续训控制，但未超过原A12整体水平",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "验证集选优",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "A32蒸馏优于续训控制，但未超过原A12整体水平",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "19 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "模型",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 2.736666666666667,
+          "y": 1.54,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Top-1",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 4.733333333333333,
+          "y": 1.54,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Top-5",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 6.73,
+          "y": 1.54,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Top-10",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 8.726666666666668,
+          "y": 1.54,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "Top-20",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 10.723333333333334,
+          "y": 1.54,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 16,
+          "text": "MRR",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.185,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "fresh A12",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 2.736666666666667,
+          "y": 2.185,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "17.3351%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 2.185,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "40.7352%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.73,
+          "y": 2.185,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "55.6557%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 2.185,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "67.6106%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 10.723333333333334,
+          "y": 2.185,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": ".292489",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.83,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "A31 续训控制",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 2.736666666666667,
+          "y": 2.83,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "16.7173%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 2.83,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "40.0813%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.73,
+          "y": 2.83,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "53.4315%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 2.83,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "65.9527%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 10.723333333333334,
+          "y": 2.83,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": ".284007",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.475,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "A32 教师 KL",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 2.736666666666667,
+          "y": 3.475,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "17.4638%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 4.733333333333333,
+          "y": 3.475,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "40.4726%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 6.73,
+          "y": 3.475,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "54.3325%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.726666666666668,
+          "y": 3.475,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": "66.9721%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 10.723333333333334,
+          "y": 3.475,
+          "w": 1.876666666666667,
+          "h": 0.525,
+          "size_pt": 17,
+          "text": ".292043",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "A32 相对 A31 五项改善；相对 fresh A12 深层退步，验证审计完成但未晋升。分组测试尚无完成汇总。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 20,
+      "title": "实验体系已支持复用、追溯与公平补测",
+      "type": "cards",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "可复用体系",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "实验体系已支持复用、追溯与公平补测",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "20 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 1.1,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "资源",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 1.1,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "GPU0/1独立任务，显式CUDA、显存准入、固定worktree；CPU准备/审计可并行。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 5.03,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "缓存",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 5.03,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "固定输入图/token等带构造指纹；学习embedding按checkpoint隔离；数据与runtime在/data1。",
+          "overflow": false
+        },
+        {
+          "name": "Point title",
+          "x": 8.959999999999999,
+          "y": 1.71,
+          "w": 3.29,
+          "h": 0.35,
+          "size_pt": 18,
+          "text": "证据",
+          "overflow": false
+        },
+        {
+          "name": "Point body",
+          "x": 8.959999999999999,
+          "y": 2.26,
+          "w": 3.29,
+          "h": 1.1,
+          "size_pt": 16,
+          "text": "预登记→完整输入预检→正式训练→同checkpoint选优→fresh parent审计→冻结→完整/分组测试。",
+          "overflow": false
+        },
+        {
+          "name": "Cards conclusion",
+          "x": 0.95,
+          "y": 6.4,
+          "w": 11.2,
+          "h": 0.28,
+          "size_pt": 16,
+          "text": "静态检查通过只证明实现可用，不等同于模型收益。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 21,
+      "title": "下一步优先解释教师信息为何没有完整传递",
+      "type": "flow",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "下一步",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "下一步优先解释教师信息为何没有完整传递",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "21 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 1.0,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "1",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 1.47,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "D2",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 1.04,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "复用 A12/A22 教师与 A31/A32 验证分数；不新 forward、不读 test。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 3.9575,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "2",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 4.4275,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "检验 1",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 3.9975,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "比较 A32 对教师的完整候选 KL：均值/中位数是否同时优于 A12？",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 6.915,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "3",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 7.385,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "检验 2",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 6.955,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "按教师与 A12 命中/未命中四组，统计学生获得与丢失。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 9.8725,
+          "y": 2.04,
+          "w": 0.38,
+          "h": 0.38,
+          "size_pt": 14,
+          "text": "4",
+          "overflow": false
+        },
+        {
+          "name": "Flow title",
+          "x": 10.342500000000001,
+          "y": 2.06,
+          "w": 1.9974999999999998,
+          "h": 0.52,
+          "size_pt": 16,
+          "text": "决策",
+          "overflow": false
+        },
+        {
+          "name": "Flow body",
+          "x": 9.9125,
+          "y": 2.72,
+          "w": 2.3775,
+          "h": 1.36,
+          "size_pt": 15,
+          "text": "先解释泛化与排名取舍，再决定是否继续加大 KL。",
+          "overflow": false
+        },
+        {
+          "name": "Flow conclusion",
+          "x": 0.9,
+          "y": 5.18,
+          "w": 11.3,
+          "h": 0.7,
+          "size_pt": 20,
+          "text": "没有证据时延后，不机械增加 attempt。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 22,
+      "title": "本阶段结论与讨论问题",
+      "type": "takeaway",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "收束",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "本阶段结论与讨论问题",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "22 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Takeaway statement",
+          "x": 1.0,
+          "y": 1.83,
+          "w": 5.58,
+          "h": 1.48,
+          "size_pt": 24,
+          "text": "从不可比的旧高分，转向可追溯、可证伪的优化闭环",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 0.82,
+          "y": 4.29,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 1.04,
+          "y": 4.18,
+          "w": 5.88,
+          "h": 0.5933333333333333,
+          "size_pt": 18,
+          "text": "已完成：从可利用表示捷径的旧高分，转向有完整来源、身份和分组审计的评价体系。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 0.82,
+          "y": 4.923333333333333,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 1.04,
+          "y": 4.813333333333333,
+          "w": 5.88,
+          "h": 0.5933333333333333,
+          "size_pt": 18,
+          "text": "已确认：自然候选监督最有效；A12保持整体基线，单项Top-1冠军与整体晋升需区分。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 0.82,
+          "y": 5.556666666666666,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 1.04,
+          "y": 5.446666666666665,
+          "w": 5.88,
+          "h": 0.5933333333333333,
+          "size_pt": 18,
+          "text": "未解决：前列/深层取舍、教师知识向单模型传递；尚未达到可宣称SOTA的证据水平。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 7.25,
+          "y": 3.57,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 7.47,
+          "y": 3.46,
+          "w": 4.98,
+          "h": 0.6499999999999999,
+          "size_pt": 18,
+          "text": "讨论：继续优先双塔与可证伪小改动；先解释失败，再决定是否训练下一项。",
+          "overflow": false
+        },
+        {
+          "name": "Node",
+          "x": 7.25,
+          "y": 4.260000000000001,
+          "w": 0.11,
+          "h": 0.11,
+          "size_pt": 8,
+          "text": "",
+          "overflow": false
+        },
+        {
+          "name": "Body line",
+          "x": 7.47,
+          "y": 4.15,
+          "w": 4.98,
+          "h": 0.6499999999999999,
+          "size_pt": 18,
+          "text": "边界：seed42与反复验证选择；未以测试子集调参；外部方法协议差异不可忽略。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 23,
+      "title": "附录：A01–A10",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "尝试登记（原表提取）",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "附录：A01–A10",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "23 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "编号",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 1.829090909090909,
+          "y": 1.54,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "核心改动",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 7.274545454545454,
+          "y": 1.54,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "Top-1%",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 8.772045454545456,
+          "y": 1.54,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "MRR",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 9.997272727272728,
+          "y": 1.54,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "决定/范围",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 1.9854545454545456,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A01",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 1.9854545454545456,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "按验证集选 alignme…",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 1.9854545454545456,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "5.67%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 1.9854545454545456,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.1305",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 1.9854545454545456,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.430909090909091,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A02",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 2.430909090909091,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "质量邻近 batch",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 2.430909090909091,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "7.57%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 2.430909090909091,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.1816",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 2.430909090909091,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.8763636363636365,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A03",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 2.8763636363636365,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "关闭分子图扰动",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 2.8763636363636365,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "7.74%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 2.8763636363636365,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.1817",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 2.8763636363636365,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.321818181818182,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A04",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 3.321818181818182,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "自然候选 CE(loss)",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 3.321818181818182,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "17.14%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 3.321818181818182,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2867",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 3.321818181818182,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.7672727272727276,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A05",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 3.7672727272727276,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "batch 128→256",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 3.7672727272727276,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "15.66%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 3.7672727272727276,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2702",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 3.7672727272727276,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.212727272727272,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A06",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 4.212727272727272,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "Morgan 指纹 MLP",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 4.212727272727272,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "14.61%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 4.212727272727272,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2267",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 4.212727272727272,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.658181818181818,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A07",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 4.658181818181818,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "母离子—碎片 m/z …",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 4.658181818181818,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "16.48%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 4.658181818181818,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2784",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 4.658181818181818,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.1036363636363635,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A08",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.1036363636363635,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "谱图 Q/K 归一化",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.1036363636363635,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "16.30%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.1036363636363635,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2864",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.1036363636363635,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.54909090909091,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A09",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.54909090909091,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "GINE Morgan 残差",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.54909090909091,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "15.17%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.54909090909091,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2256",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.54909090909091,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.994545454545455,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A10",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.994545454545455,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "结构相似自然负例",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.994545454545455,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "18.38%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.994545454545455,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2942",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.994545454545455,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "灰/橙标识保留未晋升或范围限定；不删除失败尝试。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 24,
+      "title": "附录：A11–A22",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "尝试登记（原表提取）",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "附录：A11–A22",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "24 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 16,
+          "text": "编号",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 1.829090909090909,
+          "y": 1.54,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 16,
+          "text": "核心改动",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 7.274545454545454,
+          "y": 1.54,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 16,
+          "text": "Top-1%",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 8.772045454545456,
+          "y": 1.54,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 16,
+          "text": "MRR",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 9.997272727272728,
+          "y": 1.54,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 16,
+          "text": "决定/范围",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 1.916923076923077,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A11",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 1.916923076923077,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "注意力汇聚",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 1.916923076923077,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 1.916923076923077,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 1.916923076923077,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "延后未训练",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.293846153846154,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A12",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 2.293846153846154,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "候选交叉熵权重×2",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 2.293846153846154,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "17.34%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 2.293846153846154,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.2925",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 2.293846153846154,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.670769230769231,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A13",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 2.670769230769231,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "加合物 FiLM",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 2.670769230769231,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "16.23%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 2.670769230769231,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.2777",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 2.670769230769231,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.047692307692308,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A14",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 3.047692307692308,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "分子全局上下文",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 3.047692307692308,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "17.4535%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 3.047692307692308,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.290781",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 3.047692307692308,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.4246153846153846,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A15",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 3.4246153846153846,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "按头注意力门控",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 3.4246153846153846,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 3.4246153846153846,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 3.4246153846153846,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "延后未训练",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.801538461538462,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A16",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 3.801538461538462,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "辅助谱图预测",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 3.801538461538462,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "15.32%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 3.801538461538462,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.2711",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 3.801538461538462,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.178461538461538,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A17",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 4.178461538461538,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "自然负例 16→32",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 4.178461538461538,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "15.19%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 4.178461538461538,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.2661",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 4.178461538461538,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.555384615384615,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A18",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 4.555384615384615,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "余弦周期 100→30",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 4.555384615384615,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "17.5720%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 4.555384615384615,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.293389",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 4.555384615384615,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.932307692307693,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A19",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 4.932307692307693,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "关闭图扰动",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 4.932307692307693,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "19.2813%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 4.932307692307693,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.306720",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 4.932307692307693,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.309230769230769,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A20",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.309230769230769,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "谱图监督对比预训练",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.309230769230769,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "14.2872%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.309230769230769,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.258839",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.309230769230769,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.686153846153846,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A21",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.686153846153846,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "候选归一化校正",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.686153846153846,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "16.7688%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.686153846153846,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.277903",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.686153846153846,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 6.063076923076923,
+          "w": 0.9690909090909091,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "A22",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 6.063076923076923,
+          "w": 5.325454545454545,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "模型分数混合负例",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 6.063076923076923,
+          "w": 1.3775,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "18.9260%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 6.063076923076923,
+          "w": 1.1052272727272725,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "0.292857",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 6.063076923076923,
+          "w": 2.6027272727272726,
+          "h": 0.256923076923077,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "A11/A15 延后；A12 已晋升；A17–A22 保留原始结果与状态。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 25,
+      "title": "附录：A23–A32",
+      "type": "table",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "尝试登记（原表提取）",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "附录：A23–A32",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "25 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 0.74,
+          "y": 1.54,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "编号",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 1.829090909090909,
+          "y": 1.54,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "核心改动",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 7.274545454545454,
+          "y": 1.54,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "Top-1%",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 8.772045454545456,
+          "y": 1.54,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "MRR",
+          "overflow": false
+        },
+        {
+          "name": "Table header text",
+          "x": 9.997272727272728,
+          "y": 1.54,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 16,
+          "text": "决定/范围",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 1.9854545454545456,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A23",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 1.9854545454545456,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "五轮权重均值",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 1.9854545454545456,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "18.4678%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 1.9854545454545456,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.300377",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 1.9854545454545456,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.430909090909091,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A24",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 2.430909090909091,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "simulation专项",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 2.430909090909091,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "13.5999%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 2.430909090909091,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.237874",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 2.430909090909091,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 2.8763636363636365,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A25",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 2.8763636363636365,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "逐层独立初始化",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 2.8763636363636365,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 2.8763636363636365,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 2.8763636363636365,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "延后未训练",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.321818181818182,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A26",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 3.321818181818182,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "加合物 + CE",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 3.321818181818182,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "18.21%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 3.321818181818182,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2982",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 3.321818181818182,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 3.7672727272727276,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A27",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 3.7672727272727276,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "正例相对分数负例",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 3.7672727272727276,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 3.7672727272727276,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 3.7672727272727276,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "延后未训练",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.212727272727272,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A28",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 4.212727272727272,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "两阶段难负例采样",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 4.212727272727272,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 4.212727272727272,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "—",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 4.212727272727272,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "延后未训练",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 4.658181818181818,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A29",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 4.658181818181818,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "成对sigmoid损失",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 4.658181818181818,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "14.29%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 4.658181818181818,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.2578",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 4.658181818181818,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.1036363636363635,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A30",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.1036363636363635,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "同步键遮盖",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.1036363636363635,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "17.55%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.1036363636363635,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.289843",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.1036363636363635,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.54909090909091,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A31",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.54909090909091,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "权重续训对照",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.54909090909091,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "16.7173%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.54909090909091,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.284007",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.54909090909091,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 0.74,
+          "y": 5.994545454545455,
+          "w": 0.9690909090909091,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "A32",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 1.829090909090909,
+          "y": 5.994545454545455,
+          "w": 5.325454545454545,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "固定教师蒸馏",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 7.274545454545454,
+          "y": 5.994545454545455,
+          "w": 1.3775,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "17.4638%",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 8.772045454545456,
+          "y": 5.994545454545455,
+          "w": 1.1052272727272725,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "0.292043",
+          "overflow": false
+        },
+        {
+          "name": "Table cell text",
+          "x": 9.997272727272728,
+          "y": 5.994545454545455,
+          "w": 2.6027272727272726,
+          "h": 0.3254545454545455,
+          "size_pt": 15,
+          "text": "未晋升",
+          "overflow": false
+        },
+        {
+          "name": "Table caption",
+          "x": 0.8,
+          "y": 6.55,
+          "w": 11.8,
+          "h": 0.24,
+          "size_pt": 11,
+          "text": "A24 为 sim 验证 9,728；A32 验证完成未晋升，分组测试截至快照尚无汇总。",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    },
+    {
+      "slide": 26,
+      "title": "证据入口与边界",
+      "type": "evidence",
+      "text_boxes": [
+        {
+          "name": "Kicker",
+          "x": 0.62,
+          "y": 0.19,
+          "w": 6.0,
+          "h": 0.2,
+          "size_pt": 10,
+          "text": "附录",
+          "overflow": false
+        },
+        {
+          "name": "Conclusion title",
+          "x": 0.62,
+          "y": 0.42,
+          "w": 12.05,
+          "h": 0.58,
+          "size_pt": 28,
+          "text": "证据入口与边界",
+          "overflow": false
+        },
+        {
+          "name": "Page number",
+          "x": 11.9,
+          "y": 7.15,
+          "w": 0.8,
+          "h": 0.18,
+          "size_pt": 10,
+          "text": "26 / 26",
+          "overflow": false
+        },
+        {
+          "name": "Evidence intro",
+          "x": 0.85,
+          "y": 1.28,
+          "w": 11.55,
+          "h": 0.4,
+          "size_pt": 17,
+          "text": "页内结论对应的原始证据路径如下；详细哈希与运行信息保留在工件中。",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 0.78,
+          "y": 1.95,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：Git 9681055^…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 0.78,
+          "y": 2.19,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "docs/project_memory_zh.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 0.78,
+          "y": 2.67,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：analysis/mas…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 0.78,
+          "y": 2.91,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "analysis/massspecgym_optimization.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 0.78,
+          "y": 3.3899999999999997,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：analysis/mas…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 0.78,
+          "y": 3.63,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "analysis/massspecgym_v15_inchi_fix.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 0.78,
+          "y": 4.109999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：audits/optim…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 0.78,
+          "y": 4.35,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "audits/optimization_a12_a13_decisions_20260911/decision.json",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 0.78,
+          "y": 4.829999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：attempt_24.m…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 0.78,
+          "y": 5.069999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "attempt_24.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 0.78,
+          "y": 5.549999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：audits/c1_co…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 0.78,
+          "y": 5.789999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "audits/c1_complementarity_20260916/result/report.json",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 0.78,
+          "y": 6.269999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：analysis/res…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 0.78,
+          "y": 6.509999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "analysis/cross_domain_research_20260916.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 4.783333333333334,
+          "y": 1.95,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：docs/massspe…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 4.783333333333334,
+          "y": 2.19,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "docs/massspecgym_data_leakage_report_zh.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 4.783333333333334,
+          "y": 2.67,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：analysis/mas…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 4.783333333333334,
+          "y": 2.91,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "attempt_20.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 4.783333333333334,
+          "y": 3.3899999999999997,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：attempt_12.m…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 4.783333333333334,
+          "y": 3.63,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "attempt_12.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 4.783333333333334,
+          "y": 4.109999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：attempt_19.m…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 4.783333333333334,
+          "y": 4.35,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "attempt_19.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 4.783333333333334,
+          "y": 4.829999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：evaluations/…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 4.783333333333334,
+          "y": 5.069999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "evaluations/grouped_a12_a26_20260915/a12/report/metrics.json",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 4.783333333333334,
+          "y": 5.549999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：audits/optim…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 4.783333333333334,
+          "y": 5.789999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "audits/optimization_a32_distillation_20260916/decision.json",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 8.786666666666667,
+          "y": 1.95,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：docs/massspe…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 8.786666666666667,
+          "y": 2.19,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "audits/v15_regression_20260909/specembedding_v15_regression_audit.json",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 8.786666666666667,
+          "y": 2.67,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：analysis/mas…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 8.786666666666667,
+          "y": 2.91,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "docs/paper-change-plans/2026-09-07-MassSpecGym",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 8.786666666666667,
+          "y": 3.3899999999999997,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：attempts.md、…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 8.786666666666667,
+          "y": 3.63,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "attempts.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 8.786666666666667,
+          "y": 4.109999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：attempt_19.m…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 8.786666666666667,
+          "y": 4.35,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "attempt_26.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 8.786666666666667,
+          "y": 4.829999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：analysis/gro…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 8.786666666666667,
+          "y": 5.069999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "analysis/grouped_test_evaluation_v15_20260912.md",
+          "overflow": false
+        },
+        {
+          "name": "Evidence label",
+          "x": 8.786666666666667,
+          "y": 5.549999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.2,
+          "size_pt": 13,
+          "text": "来源：analysis/res…",
+          "overflow": false
+        },
+        {
+          "name": "Evidence path",
+          "x": 8.786666666666667,
+          "y": 5.789999999999999,
+          "w": 3.7433333333333336,
+          "h": 0.42,
+          "size_pt": 10,
+          "text": "analysis/research_queue_20260916.md",
+          "overflow": false
+        }
+      ],
+      "overflow_boxes": []
+    }
+  ]
+}

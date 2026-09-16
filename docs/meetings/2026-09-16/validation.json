@@ -1,0 +1,27 @@
+{
+  "pptx_zip_ok": true,
+  "xml_ok": true,
+  "xml_errors": [],
+  "relationship_order_ok": true,
+  "slide_count": 26,
+  "pdf_pages": 26,
+  "page_count_in_range": true,
+  "expected_range": [
+    24,
+    26
+  ],
+  "overflow_boxes": [],
+  "overflow_ok": true,
+  "editable_objects": "native text, shape, connector and bar objects",
+  "content": "/home/zyl/MYPROS/SpecEmbedding/docs/meetings/2026-09-16/content.md",
+  "content_sha256": "370947295843aafabcb15f97e985d6c4f11400054685261858e6f7f4c5705e8f",
+  "libreoffice": "convert /home/zyl/MYPROS/SpecEmbedding/docs/meetings/2026-09-16/specembedding_meeting_2026-09-16.pptx -> /home/zyl/MYPROS/SpecEmbedding/docs/meetings/2026-09-16/specembedding_meeting_2026-09-16.pdf using filter : impress_pdf_Export\nOverwriting: /home/zyl/MYPROS/SpecEmbedding/docs/meetings/2026-09-16/specembedding_meeting_2026-09-16.pdf",
+  "preview": {
+    "pdf_pages": 26,
+    "preview_pages": [
+      "slide-01.png",
+      "slide-02.png",
+      "slide-03.png"
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "scope": "Internal meeting presentation; no experiment or paper changes",
+  "experiment_snapshot": "2026-09-16 22:30 Asia/Shanghai",
+  "science_record_commit": "54db762",
+  "slides": 26,
+  "pdf_pages": 26,
+  "pptx_sha256": "36584cea7d0b6859ea70ff0efc9a26af34c64ea4b458cfe87d797adbe2b97601",
+  "pdf_sha256": "c1fba86c8dde0f2e18913b484525eabb450d6a46f3b0bed2774e5f55a399da82",
+  "checks": {
+    "pptx_zip_and_xml": "passed",
+    "slide_relationship_order": "passed",
+    "pdf_page_count": "passed",
+    "layout_estimator": "passed; auxiliary, not a substitute for rendered inspection",
+    "rendered_review": "All 26 pages reviewed in contact sheets; cover, timeline, summary and dense appendix enlarged. Corrections to percentage labels, missing comparison table, slide order and text overlap rechecked in regenerated PDF.",
+    "ruff_target_script": "passed",
+    "python_compile_target_script": "passed",
+    "git_diff_check": "passed"
+  },
+  "evidence_checks": [
+    "Historical input-overlap and overlap-clean complete batch_status.json files",
+    "Leakage and v1.5 identity audit, independently reviewed by evidence agent",
+    "A12 original promotion decision metrics",
+    "A12 grouped test original metrics.json",
+    "C1 original fixed-score diagnostic report.json",
+    "A32 original final validation decision.json",
+    "Attempt index and selected-checkpoint cards; A24 distinct validation denominator preserved"
+  ],
+  "limits": [
+    "A32 grouped test was incomplete at the fixed report snapshot",
+    "Later research and task state are not automatically reflected",
+    "No statistical significance or SOTA claim",
+    "Historical exact-SMILES and current two-dimensional identity metrics are not directly comparable"
+  ]
+}
