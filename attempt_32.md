@@ -2,7 +2,7 @@
 
 ## 当前状态与主要假设
 
-状态：**教师编码因临时路径过长中断，修复准备中；未启动正式训练，暂无最终结果**。
+状态：**教师编码路径修复已验收并重新单次派发；正式训练未启动，暂无最终结果**。
 本项与[A31普通续训](attempt_31.md)组成最多两项的受控批次，完整原文、竞争性解释、
 C1诊断和冻结机制集中于[研究记录](analysis/research_queue_20260916.md#a31a32受控批次)。
 
@@ -88,17 +88,23 @@ A22教师编码使用独立固定源码`c1da0c8229a349e586362d931df4024fdbc34821
 完整CPU输入预检已覆盖194,119条训练query及5,711,753个候选分子，没有模型forward。
 原编码任务因多进程通信`AF_UNIX path too long`卡住，经身份核验后已定向停止；
 原日志、工件和锁保留，停止回执为下列教师审计根的`recovery_stop.json`。
-修复仅涉及独立runtime路径，不改变checkpoint、候选或编码参数；重新派发前仍需
-验收及既有GPU准入。编码完整完成并核验教师矩阵后才允许正式训练。
+修复仅涉及独立runtime和输出路径，不改变checkpoint、候选、编码参数或worker数；
+主机Unix socket测试及完整输入绑定通过后，已使用原显存准入和共享锁重新单次派发。
+编码完整完成并核验教师矩阵后才允许正式训练。
 教师准备与队列工件集中于
 `/data1/zyl/SpecEmbedding/audits/a32_teacher_candidate_refresh_20260916/`：
 `teacher_binding.json`、`gpu_preflight/receipt.json`、`ops/acceptance.json`、
 `ops/controller_request.json`和`dispatch/start.json`；终态见`dispatch/exit.json`。
 原预定教师结果`teacher_queue/measurement/measurement.json`未生成，不复用部分编码工件。
+当前恢复根为`/data1/zyl/SpecEmbedding/audits/a32_teacher_candidate_refresh_20260916_r1/`，
+使用短runtime`/data1/zyl/SpecEmbedding/rt/a32t1/`；其下`ops/recovery_acceptance.json`、
+`ops/actual_launch.json`、`dispatch/exit.json`及`teacher_queue/measurement/measurement.json`
+分别保存修复验收、实际派发和后续终态证据。
 
 续训/蒸馏实现已提交`352822f6a60025ffae26c7892fdb3c61a3fcab76`。
 后续矩阵绑定与A32配置派生脚本、命令及检查回执集中于
 `/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/a32_preparation_v2/preparation.json`。
+当前执行命令以同一审计根的`a32_recovery_handoff.json`为准，显式绑定r1教师测量路径。
 准备脚本已修正变长自然候选的填充校验，并通过真实A12训练分数的只读复核；旧版及
 拒绝原因保留在该回执引用中。此修复没有改变候选池或训练计算路径。
 当前仍缺A22真实矩阵；没有生成正式teacher manifest/config，不能用synthetic检查替代
@@ -116,5 +122,5 @@ A22教师编码使用独立固定源码`c1da0c8229a349e586362d931df4024fdbc34821
 | 审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a32_distillation_20260916/`，其下`decision.json` |
 | 固定源码 | `/data1/zyl/repos/SpecEmbedding-a32-distillation-20260916/` |
 | 私有runtime | `/data1/zyl/SpecEmbedding/rt/a32/` |
-| 选优、日志、资源 | 运行根`alignment42_topk256/alignment_selection.json`、`align_train.log`、`resources/` |
+| 选优、日志、资源 | 运行根`alignment42_topk256/`下的`alignment_selection.json`、`align_train.log`、`resources/` |
 | fresh parent、输入、完成审计 | 运行根`baseline_validation/metrics.json`、`inputs_and_commands.json`、`optimization_audit.json` |
