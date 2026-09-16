@@ -2,7 +2,7 @@
 
 ## 结果与决定
 
-状态：**验证审计完成，未晋升；完整分组补测已派发、尚待完成审计**。
+状态：**验证审计完成，未晋升；完整分组补测与独立 CPU final review 已完成，结果仅作冻结后的描述性报告**。
 按完整验证 Top-1 优先、MRR 破同分选择同一 **epoch3**；以下验证数值均来自该
 checkpoint 和本轮重新编码的 fresh A12 parent，A31 为同协议普通续训控制。训练、
 选优、输入绑定、完整验证审计、teacher replay 和 A31/A32 配对审计均已完成，没有
@@ -20,7 +20,32 @@ checkpoint 和本轮重新编码的 fresh A12 parent，A31 为同协议普通续
 Top-5/10/20 分别退步 0.2626/1.3232/0.6384 个百分点，超过允许退步；审计亦确认其余
 保留的 Pareto 候选不满足晋升规则。A32 相对 A31 的教师实用性 gate 通过，但不能替代
 相对 incumbent A12 的晋升规则。最终决定为 `do_not_promote`，保留 A12；测试不参与
-选优，完整分组补测只作冻结后的报告。
+选优，完整分组补测只作冻结后的报告，不能改变冻结的 validation 决定。
+
+### 冻结后的固定 test 分组（描述性）
+
+独立 CPU review 对已冻结 epoch3 读取完整 17,556 条 test query；未加载模型、未执行
+forward、未重新选择 checkpoint。下表只保留 full、simulation_true、simulation_false，括号为相对
+A12 的差值（Recall 为百分点，MRR 为绝对差值）。
+
+| 候选/固定组 | n | Top-1（ΔA12） | Top-5（ΔA12） | Top-20（ΔA12） | MRR（ΔA12） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mass / full_test | 17,556 | 16.4844%（+0.9569 pp） | 38.9895%（+1.2247 pp） | 64.8268%（−0.3133 pp） | 0.280160（+0.008767） |
+| Mass / simulation_true | 9,954 | 13.5724%（+0.6631 pp） | 35.3627%（+0.7635 pp） | 61.7641%（+0.2210 pp） | 0.248274（+0.005234） |
+| Mass / simulation_false | 7,602 | 20.2973%（+1.3418 pp） | 43.7385%（+1.8285 pp） | 68.8371%（−1.0129 pp） | 0.321911（+0.013393） |
+| Formula / full_test | 17,556 | 12.3491%（−0.4614 pp） | 30.0353%（+0.2506 pp） | 55.5138%（−0.1196 pp） | 0.217729（−0.002866） |
+| Formula / simulation_true | 9,954 | 8.0571%（−0.3014 pp） | 26.6626%（−0.2009 pp） | 53.0340%（−0.4018 pp） | 0.179958（−0.002090） |
+| Formula / simulation_false | 7,602 | 17.9690%（−0.6709 pp） | 34.4515%（+0.8419 pp） | 58.7609%（+0.2499 pp） | 0.267185（−0.003882） |
+
+来源分组为 `full_test=17,556`、`simulation_true=9,954`、`simulation_false=7,602`，即
+`17,556=9,954+7,602`。两类候选的 target source/eligible coverage 均为 100%，三组均
+failed=0；Mass candidate raw/eligible coverage 分别为 99.9993%/100%、99.9989%/100%、
+99.9999%/100%，Formula 三组均为 100%/100%。Mass 候选池中 31 个 source-identity-unavailable
+候选被排除在 eligible pool 外。完整 Top-10、四个 CE/adduct 组、instrument 视图、逐 query
+coverage/failure 与绑定审计见[独立验收 acceptance.json](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json)
+和[独立验收 core_table_zh.md](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/core_table_zh.md)。
+完整 Mass 的前列指标改善但 Top-20 回落，Formula 的 Top-1 与 MRR 退步；这些仅是冻结后的
+描述性结果，不改变 validation 的 `do_not_promote` 决定。
 
 ## 假设与来源摘要
 
@@ -53,7 +78,7 @@ Top-5/10/20 分别退步 0.2626/1.3232/0.6384 个百分点，超过允许退步�
   cosine温度基准0.07，目标固定为`L_inbatch + 2*L_candidate_CE + 0.5*2²*mean_query KL(softmax(c_teacher/0.14) || softmax(c_student/0.14))`；不扫描温度或权重。
 - 使用 MassSpecGym v1.5 完整 train 194,119、有效 val 19,423，保留既定排除、自然
   候选、二维身份和原验证排名规则；不使用 test 标签或外部数据选择设置。完整 test
-  与固定条件分组由当前已派发的后续队列报告。
+  与固定条件分组已完成，仅作为冻结后的描述性报告。
 
 ## 机制核验与限制
 
@@ -62,7 +87,7 @@ teacher replay 回执状态为 `complete_a32_teacher_value_replay_review`，128 
 未读取 test。训练记录的 epoch KD 均值从 `0.200030` 降到 `0.162101`，但每轮负例采样
 和增强会变化，因此这只是描述性训练记录，不是固定 held-out 拟合量或因果证据。A32
 相对 A31 的配对 gate 虽通过，不能覆盖其相对 fresh A12 的深层排名退步。单 seed、
-验证集重复选模和未完成 test 分组审计的限制均保留。
+验证集重复选模的限制保留；test 分组审计已完成且不参与选优。
 
 预登记的[D2完整验证诊断](analysis/research_queue_20260916.md#d2教师信息在完整验证候选上的传递诊断)
 及逐query复核已完成：固定教师温度下，A32的完整自然池KL均值和中位数均高于本轮
@@ -104,7 +129,7 @@ teacher replay、配对排名和审计 hash 链均已验收；测试不回写 va
 | A31/A32 配对 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/final_comparison/summary.json)（SHA `df33ef349db087424d543ebe38b463b90f48e41c6e7002e36d5021ea02468d9d`） |
 | D2验证教师传递 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer/summary.json)、同目录`per_query.npz`；[`root_verification.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer_control/root_verification.json) |
 | D3尺度与关系 | [`summary.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d3_scale/summary.json)、同目录`per_query.npz`；[`root_verification.json`](/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d3_scale_control/root_verification.json) |
-| 已派发 grouped 补测 | [`grouped_a32_20260916 audit`](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/)：`request.json`、`compatibility.json`、`dispatch/launch.json`、`controller/`；[`grouped_a32_20260916 output`](/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/) |
+| 冻结后的 grouped test 与独立验收 | [`grouped_a32_20260916 audit`](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/)：`request.json`、`compatibility.json`、`controller/`；[`grouped_a32_20260916 output`](/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/)；[`acceptance.json`](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json)（核心审计 SHA `5e4d278a4eea14c750d12450d474878bed8fa8ef19bca19f60bf9f25127425b6`）；[`core_table_zh.md`](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/core_table_zh.md)；[独立 review source](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review_v2_source/a32_independent_review.py)、[固定 prepare source](/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review_v2_source/a32_prepare.py)、[evaluator](/data1/zyl/repos/SpecEmbedding-a29-sigmoid-20260915/grouped_retrieval_evaluation.py)、[A12/A32 paired comparison](/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/a12_vs_a32_compare/paired_changes.json) |
 
-最终决定仅针对 validation 选中的 epoch3：**未晋升，保留 A12**。当前 grouped test 已派发，
-待其完整审计结束后再更新本卡状态和报告。
+最终决定仅针对 validation 选中的 epoch3：**未晋升，保留 A12**。当前 grouped test 与独立
+CPU review 已完成，仅作为冻结后的描述性报告，不据 test 选择后续模型。
