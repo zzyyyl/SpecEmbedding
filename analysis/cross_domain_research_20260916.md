@@ -130,3 +130,50 @@ F1的同A12原16负身份、完整train离线CE/q已经覆盖该量，不重新�
 版本和SHA。DCL/MVP复用已有原文，不重复下载。未执行外部训练代码或加载外部权重。
 单seed与反复使用验证集做研究选择的边界不变；test只在选择冻结后完整报告，不能追加
 子集探索来决定上述机制、温度、权重或启动条件。
+
+## D2之后：区分分数尺度与相对关系
+
+以下是D2完成后实际联网补读的机制，尚未新增训练。D2没有证明泛化不足的具体成因；
+固定温度KL同时受候选相对关系和分数离散程度影响，须分别检查，不能用较小辅助损失
+代替检索收益，也不能改写A32的冻结结论。
+
+| 候选 | 原文直接证据与协议差异 | 本地依据、反证和执行判断 |
+| --- | --- | --- |
+| S1：每query标准化后蒸馏 | Logit Standardization的Table4固定温度及各行loss权重，对照有/无标准化；任务为CIFAR-100分类，固定类别而非动态分子候选 | D2中A32的检索与KL排序不一致，值得区分尺度与关系；尚无本地尺度证据。先做下述D3，算子成本低，但小样本方差可能放大梯度；未登记训练 |
+| R1：只传递有效难负例间的排序 | CPRD §3.2、Table4–5比较分数蒸馏、归一化margin和局部排序；含冻结ALBEF、CC3M预训练及momentum队列 | 本地没有跨编码教师的匹配概率，原有效负例阈值不能套在cosine上；完整机制改变采样/队列，成本高于S1。暂缓，不简化成任意pairwise loss后声称复现 |
+
+**Logit Standardization in Knowledge Distillation**：读取
+[arXiv 2403.01427v1](https://arxiv.org/html/2403.01427v1) §4.2–4.3、Algorithm1–2、Table2–4；
+[CVPR2024会议页](https://openaccess.thecvf.com/content/CVPR2024/html/Sun_Logit_Standardization_in_Knowledge_Distillation_CVPR_2024_paper.html)
+核对出版信息，会议PDF访问失败，细节引用以上v1。
+核心是在softmax前分别计算`(s-mean(s))/std(s)`，再用共享base temperature。
+[作者KD.py](https://github.com/sunshangquan/logit-standardization-KD/blob/master/mdistiller/distillers/KD.py)
+已读，std参与反传，教师与学生使用同一image输入；实际采用`torch.std`默认样本标准差
+及`1e-7`，与Algorithm1的总体方差表达不同，小候选池须明确选择，不能忽略。
+目前只核验可变master机制，未冻结本地实现commit；大容量分类教师及其权重不引入本项目。
+
+**How to Make Cross Encoder a Good Teacher for Efficient Image-Text Retrieval?**：读取
+[arXiv 2407.07479v1](https://arxiv.org/html/2407.07479v1) §3.2、§4.3、Table2–5，
+[CVPR2024会议页](https://openaccess.thecvf.com/content/CVPR2024/html/Chen_How_to_Make_Cross_Encoder_a_Good_Teacher_for_Efficient_CVPR_2024_paper.html)
+核对发表信息。方法按学生分数挖难负例，用教师匹配分数区分有效负例，再用对比目标
+学习局部顺序；Table4包含不筛选时退步的反证。实验有3M图文预训练与大队列，本地
+固定cosine双塔教师和结构互斥划分不同。本次未找到可与作者确认绑定的官方代码，
+不把二手实现当作原实现；完整方法仅作机制参考。
+
+两篇v1 PDF分别归档到`/data1/zyl/papers/2403.01427v1_Logit_Standardization_KD.pdf`和
+`/data1/zyl/papers/2407.07479v1_CPRD.pdf`，相邻`.source.json`含URL、版本与SHA。
+
+### D3条件诊断预登记
+
+状态：**已预登记，未执行**。仅复用D2已绑定的全部19,423条val保存分数与原candidate
+mask，C1等权教师不变。每个query分别报告有效候选的总体标准差、学生/教师标准差比、
+Pearson相关系数，以及`E=mean((z_student-z_teacher)^2)/2=1-rho`。
+这里`z=(s-mean)/std`只用于尺度无关的关系诊断，不是新的训练目标或温度选优。
+汇总A32、A31、本轮fresh A12的均值、中位数和配对差值；方差不超过`1e-12`或少于
+两个有效候选的query单列数量与原因，完整清单不丢弃、不改变检索分母。
+
+若A32相对A31的E均值和中位数均降低，而`abs(log(std_student/std_teacher))`均值
+和中位数均升高，则支持“相对关系与尺度出现不同变化”这一有限解释，S1可进入下一批
+实现评估；反向或不一致则不优先S1，不扫描温度求有利KL。正式训练还须检查原17项
+采样的方差与梯度稳定性，固定标准差定义、mask、退化行处理、权重和唯一对照；
+静态标准化只保序，绝不称为已提高Top-1。本诊断不覆盖视图差异，不追加test读取。
