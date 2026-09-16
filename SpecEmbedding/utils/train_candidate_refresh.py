@@ -50,6 +50,17 @@ METADATA_SHA256 = "da003b6b022310a1875ba770046436c5efb497415f1a79fb106a5ed93f429
 DATASET_MANIFEST_SHA256 = "967bed53ade38b1a8581138c43f382eb9f907996d927a95057d7f9d68f7c5678"
 CHECKPOINT_SHA256 = "dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584"
 SELECTION_SHA256 = "28082f2aa9962420ea74cf9542a861449ffd7343dcc633181cd0505c465155af"
+TEACHER_BINDING_SCHEMA_VERSION = 1
+TEACHER_BINDING_STATE = "complete_a22_teacher_binding"
+TEACHER_ATTEMPT = "A22"
+TEACHER_SELECTED_EPOCH = 28
+TEACHER_CHECKPOINT_SHA256 = "7141e5f95ff2f184f33d582d0f44d8168c9f76045c1c4a06acf932251ef2aecf"
+TEACHER_SELECTION_SHA256 = "d1a3033fd0a0aa6157acea677b045c82974d7b8315ec99a7df95d724406403c2"
+TEACHER_DECISION_SHA256 = "c603651cdf6be224cd55d0168da3797515739f52c9139ab3010dfd0f5fed2eff"
+TEACHER_AUDIT_SHA256 = "9b714a72dbe88462cbe2c66c4f9e1ad5b4918a1779efe8f0e23dee75822ad482"
+TEACHER_GRAPH_MANIFEST_SHA256 = "96dd05b98102af05848a9ad3d511a3918d7f519a1e4c39cb922c3fa2837d3ec0"
+TEACHER_GRAPH_PREPARATION_SHA256 = "fdb3d4eb89f04d7cf0fa43b457e0d6ecd61a179a3f455a4dbbbc53236edf16a3"
+TEACHER_GRAPH_AUDIT_SHA256 = "55cd08f3e7208dda5e41e123e76b34d7d4445b445383719f8ae6f8fc2a9f9ff5"
 
 _SOURCE_MODULES = (
     "SpecEmbedding.utils.train_candidate_refresh",
@@ -258,6 +269,193 @@ def _validate_decision(
     }
 
 
+def _teacher_file_record(value: Any, label: str) -> tuple[Path, str]:
+    if not isinstance(value, dict) or set(value) != {"path", "sha256"}:
+        raise ValueError(f"teacher binding {label} must contain exactly path and sha256")
+    path = _resolve(value.get("path"))
+    expected = _require_sha(value.get("sha256"), f"teacher binding {label}.sha256")
+    if not path.is_file():
+        raise FileNotFoundError(f"teacher binding {label} does not exist: {path}")
+    actual = _sha256(path)
+    if actual != expected:
+        raise ValueError(f"teacher binding {label} SHA-256 changed: {path}")
+    return path, expected
+
+
+def _teacher_json(path: Path, label: str) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"cannot read teacher binding {label}: {path}") from error
+    if not isinstance(value, dict):
+        raise ValueError(f"teacher binding {label} must be a JSON object: {path}")
+    return value
+
+
+def _teacher_path_value(value: Any, label: str) -> Path:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"teacher binding {label} must be a concrete path")
+    return _resolve(value)
+
+
+def _teacher_expected_counts(value: Any, label: str) -> None:
+    if value != EXPECTED_COUNTS:
+        raise ValueError(f"teacher binding {label} differs from the fixed MassSpecGym counts")
+
+
+def _teacher_formal_counts(value: Any, label: str) -> None:
+    if value != FORMAL_COUNTS:
+        raise ValueError(f"teacher binding {label} differs from the formal train/validation counts")
+
+
+def _validate_teacher_binding(
+    binding_path: Path,
+    binding_sha256: str,
+    *,
+    checkpoint_path: Path,
+    selection_path: Path,
+    decision_path: Path,
+    metadata_path: Path,
+    data_path: Path,
+    graph_cache: Path,
+) -> dict[str, Any]:
+    """Validate the explicit A22 epoch-28 input binding without touching model code."""
+
+    binding_path = _resolve(binding_path)
+    expected_binding_sha = _require_sha(binding_sha256, "teacher binding manifest SHA-256")
+    if not binding_path.is_file():
+        raise FileNotFoundError(f"teacher binding manifest does not exist: {binding_path}")
+    actual_binding_sha = _sha256(binding_path)
+    if actual_binding_sha != expected_binding_sha:
+        raise ValueError(f"teacher binding manifest SHA-256 changed: {binding_path}")
+    binding = _teacher_json(binding_path, "manifest")
+    if binding.get("schema_version") != TEACHER_BINDING_SCHEMA_VERSION:
+        raise ValueError("teacher binding manifest schema version is unsupported")
+    if binding.get("state") != TEACHER_BINDING_STATE or binding.get("attempt") != TEACHER_ATTEMPT:
+        raise ValueError("teacher binding is not the completed A22 binding")
+    if binding.get("selected_epoch") != TEACHER_SELECTED_EPOCH:
+        raise ValueError("teacher binding selected epoch is not A22 epoch 28")
+    if binding.get("split") != "validation" or binding.get("test_used") is not False:
+        raise ValueError("teacher binding must be validation-only")
+
+    selected = binding.get("selected")
+    if not isinstance(selected, dict):
+        raise ValueError("teacher binding selected records are missing")
+    checkpoint_record = _teacher_file_record(selected.get("checkpoint"), "selected.checkpoint")
+    selection_record = _teacher_file_record(selected.get("selection"), "selected.selection")
+    decision_record = _teacher_file_record(selected.get("decision"), "selected.decision")
+    audit_record = _teacher_file_record(selected.get("audit"), "selected.audit")
+    if checkpoint_record[0] != checkpoint_path or checkpoint_record[1] != TEACHER_CHECKPOINT_SHA256:
+        raise ValueError("teacher binding checkpoint path or SHA-256 differs from A22 epoch 28")
+    if selection_record[0] != selection_path or selection_record[1] != TEACHER_SELECTION_SHA256:
+        raise ValueError("teacher binding selection path or SHA-256 differs from A22 epoch 28")
+    if decision_record[0] != decision_path or decision_record[1] != TEACHER_DECISION_SHA256:
+        raise ValueError("teacher binding decision path or SHA-256 differs from the audited A22 decision")
+    if audit_record[1] != TEACHER_AUDIT_SHA256:
+        raise ValueError("teacher binding audit SHA-256 differs from the audited A22 recovery audit")
+
+    selection = _teacher_json(selection_record[0], "alignment selection")
+    if (_teacher_path_value(selection.get("checkpoint"), "selection.checkpoint") != checkpoint_path
+            or selection.get("checkpoint_sha256") != TEACHER_CHECKPOINT_SHA256):
+        raise ValueError("teacher alignment selection is not bound to the A22 checkpoint")
+    config_snapshot = selection.get("config_snapshot")
+    fulltrain = config_snapshot.get("fulltrain") if isinstance(config_snapshot, dict) else None
+    if not isinstance(fulltrain, dict):
+        raise ValueError("teacher alignment selection lacks the fulltrain snapshot")
+    _teacher_expected_counts(fulltrain.get("expected_counts"), "alignment selection counts")
+    fulltrain_v15 = fulltrain.get("v15")
+    if (fulltrain.get("candidate_types") != ["mass"]
+            or fulltrain.get("exclude_val_query_indices") != VAL_EXCLUSIONS
+            or not isinstance(fulltrain_v15, dict)
+            or fulltrain_v15.get("graph_policy") != "rdkit_sanitized"):
+        raise ValueError("teacher alignment selection protocol differs from the audited A22 protocol")
+
+    decision = _teacher_json(decision_record[0], "A22 decision")
+    if (decision.get("state") != "complete_decision" or decision.get("attempt") != TEACHER_ATTEMPT
+            or decision.get("selected_epoch") != TEACHER_SELECTED_EPOCH
+            or decision.get("selected_checkpoint_sha256") != TEACHER_CHECKPOINT_SHA256
+            or decision.get("split") != "validation" or decision.get("test_used") is not False):
+        raise ValueError("teacher binding A22 decision is not the validation-only epoch-28 decision")
+    _teacher_formal_counts(decision.get("full_epoch_counts"), "A22 decision counts")
+
+    audit = _teacher_json(audit_record[0], "A22 recovery audit")
+    if (audit.get("state") != "complete_validation_audit"
+            or audit.get("selected_epoch") != TEACHER_SELECTED_EPOCH
+            or audit.get("test_evaluated_by_this_audit") is not False):
+        raise ValueError("teacher binding audit is not a complete validation-only epoch-28 audit")
+    _teacher_formal_counts(audit.get("full_epoch_counts"), "A22 audit counts")
+
+    candidate = binding.get("candidate")
+    if not isinstance(candidate, dict):
+        raise ValueError("teacher binding candidate contract is missing")
+    metadata_record = _teacher_file_record(candidate.get("metadata"), "candidate.metadata")
+    dataset_record = _teacher_file_record(candidate.get("dataset_manifest"), "candidate.dataset_manifest")
+    graph_manifest_record = _teacher_file_record(candidate.get("graph_manifest"), "candidate.graph_manifest")
+    graph_preparation_record = _teacher_file_record(candidate.get("graph_preparation"), "candidate.graph_preparation")
+    graph_audit_record = _teacher_file_record(candidate.get("graph_audit"), "candidate.graph_audit")
+    if metadata_record[0] != metadata_path or metadata_record[1] != METADATA_SHA256:
+        raise ValueError("teacher binding candidate metadata path or SHA-256 differs")
+    if (dataset_record[0] != data_path / "dataset_manifest.json"
+            or dataset_record[1] != DATASET_MANIFEST_SHA256):
+        raise ValueError("teacher binding dataset manifest path or SHA-256 differs")
+    if (graph_manifest_record[0] != graph_cache / "manifest.json"
+            or graph_manifest_record[1] != TEACHER_GRAPH_MANIFEST_SHA256):
+        raise ValueError("teacher binding graph manifest path or SHA-256 differs")
+    if (graph_preparation_record[0] != graph_cache / "preparation.json"
+            or graph_preparation_record[1] != TEACHER_GRAPH_PREPARATION_SHA256):
+        raise ValueError("teacher binding graph preparation path or SHA-256 differs")
+    if (graph_audit_record[0] != graph_cache / "audit.json"
+            or graph_audit_record[1] != TEACHER_GRAPH_AUDIT_SHA256):
+        raise ValueError("teacher binding graph audit path or SHA-256 differs")
+    if (_teacher_path_value(candidate.get("data_path"), "candidate.data_path") != data_path
+            or _teacher_path_value(candidate.get("graph_cache"), "candidate.graph_cache") != graph_cache):
+        raise ValueError("teacher binding candidate data or graph-cache root differs")
+    if (candidate.get("split") != "train" or candidate.get("candidate_type") != "mass"
+            or candidate.get("forcing") is not False
+            or candidate.get("query_count") != TRAIN_QUERY_COUNT
+            or candidate.get("candidate_width") != 256
+            or candidate.get("target_pool_rows") != TARGET_POOL_ROWS
+            or candidate.get("target_pool_entries") != TARGET_POOL_ENTRIES
+            or candidate.get("source_positions") != ["raw_query_index", "query_target_row"]
+            or candidate.get("val_exclusions") != VAL_EXCLUSIONS):
+        raise ValueError("teacher binding candidate/query contract differs from D33")
+    _teacher_expected_counts(candidate.get("expected_counts"), "candidate counts")
+
+    return {
+        "path": str(binding_path),
+        "sha256": expected_binding_sha,
+        "state": binding["state"],
+        "teacher": {
+            "attempt": TEACHER_ATTEMPT,
+            "selected_epoch": TEACHER_SELECTED_EPOCH,
+            "checkpoint": str(checkpoint_path),
+            "checkpoint_sha256": checkpoint_record[1],
+            "selection": str(selection_path),
+            "selection_sha256": selection_record[1],
+            "decision": str(decision_path),
+            "decision_sha256": decision_record[1],
+            "audit": str(audit_record[0]),
+            "audit_sha256": audit_record[1],
+            "test_used": False,
+        },
+        "candidate": {
+            "metadata": str(metadata_path),
+            "metadata_sha256": metadata_record[1],
+            "data_path": str(data_path),
+            "dataset_manifest": str(dataset_record[0]),
+            "dataset_manifest_sha256": dataset_record[1],
+            "graph_cache": str(graph_cache),
+            "graph_manifest": str(graph_manifest_record[0]),
+            "graph_manifest_sha256": graph_manifest_record[1],
+            "query_count": TRAIN_QUERY_COUNT,
+            "candidate_width": 256,
+            "candidate_type": "mass",
+            "forcing": False,
+            "source_positions": ["raw_query_index", "query_target_row"],
+        },
+    }
+
+
 def _validate_dataset_manifest(data_path: Path) -> tuple[dict[str, Any], str]:
     manifest_path = data_path / "dataset_manifest.json"
     manifest_sha = _sha256(manifest_path)
@@ -396,6 +594,8 @@ def prepare_train_inputs(
     decision_path: Path,
     params_path: Path,
     entry_path: Path | None = None,
+    teacher_binding: Path | None = None,
+    teacher_binding_sha256: str | None = None,
 ) -> PreparedTrainInputs:
     """Load and bind complete train inputs without constructing or running a model."""
 
@@ -407,20 +607,38 @@ def prepare_train_inputs(
     graph_cache = _resolve(graph_cache)
     params_path = _resolve(params_path)
     selection_path = checkpoint.parent / "alignment_selection.json"
-    if _sha256(checkpoint) != CHECKPOINT_SHA256:
-        raise ValueError("A12 checkpoint SHA-256 differs from the fixed selected checkpoint")
+    if teacher_binding is None:
+        if teacher_binding_sha256 is not None:
+            raise ValueError("teacher binding SHA-256 requires --teacher-binding")
+        if _sha256(checkpoint) != CHECKPOINT_SHA256:
+            raise ValueError("A12 checkpoint SHA-256 differs from the fixed selected checkpoint")
+    else:
+        if teacher_binding_sha256 is None:
+            raise ValueError("A22 teacher binding requires its manifest SHA-256")
+        teacher_binding = _resolve(teacher_binding)
+        if _sha256(checkpoint) != TEACHER_CHECKPOINT_SHA256:
+            raise ValueError("A22 teacher checkpoint SHA-256 differs from the fixed selected checkpoint")
     if _sha256(metadata_path) != METADATA_SHA256:
         raise ValueError("D33 training metadata SHA-256 differs from the audited input")
     manifest, manifest_sha = _validate_dataset_manifest(data_path)
     settings, params_receipt = _load_params(params_path)
-    decision = _validate_decision(decision_path, checkpoint, selection_path)
+    if teacher_binding is None:
+        decision = _validate_decision(decision_path, checkpoint, selection_path)
+    else:
+        decision = _validate_teacher_binding(
+            teacher_binding, teacher_binding_sha256, checkpoint_path=checkpoint,
+            selection_path=selection_path, decision_path=_resolve(decision_path),
+            metadata_path=metadata_path, data_path=data_path, graph_cache=graph_cache,
+        )
     selection = json.loads(selection_path.read_text(encoding="utf-8"))
     model_config = selection.get("model_config")
     if formal_model_type(model_config) != "gine":
-        raise ValueError("D33 A12 measurement currently requires the selected GINE model")
+        label = "A22 teacher" if teacher_binding is not None else "A12"
+        raise ValueError(f"D33 {label} measurement currently requires the selected GINE model")
     tokenizer_protocol = copy.deepcopy(selection["config_snapshot"]["data"]["tokenizer"])
     if tokenizer_protocol.get("max_len") != 100:
-        raise ValueError("A12 checkpoint tokenizer max_len differs from the fixed 100-token protocol")
+        label = "A22 teacher" if teacher_binding is not None else "A12"
+        raise ValueError(f"{label} checkpoint tokenizer max_len differs from the fixed 100-token protocol")
     stage_started = time.perf_counter()
     index = load_training_candidates(metadata_path, data_path, EXPECTED_COUNTS, VAL_EXCLUSIONS, pool_cache_size=1)
     _stage(preparation_timing, "candidate_input_load", wall=time.perf_counter() - stage_started, batches=1)
@@ -435,16 +653,19 @@ def prepare_train_inputs(
     molecules = StrictValidationMolecules(index.metadata["mol_smiles"], store)
     _stage(preparation_timing, "molecule_dataset_bind", wall=time.perf_counter() - stage_started, batches=1)
     input_paths = _source_paths(metadata_path, data_path)
+    reference_audit = decision["teacher"]["audit"] if teacher_binding is not None else decision["a12"]["audit"]
     input_paths.update({
         "checkpoint": checkpoint,
         "alignment_selection": selection_path,
         "decision": _resolve(decision_path),
-        "reference_validation_audit": _resolve(decision["a12"]["audit"]),
+        "reference_validation_audit": _resolve(reference_audit),
         "params": params_path,
         "graph_preparation": graph_cache / "preparation.json",
         "graph_manifest": graph_cache / "manifest.json",
         "graph_audit": graph_cache / "audit.json",
     })
+    if teacher_binding is not None:
+        input_paths["teacher_binding"] = teacher_binding
     reference_verification = input_paths["reference_validation_audit"].with_name("verification.json")
     if reference_verification.is_file():
         input_paths["reference_validation_verification"] = reference_verification
@@ -464,6 +685,9 @@ def prepare_train_inputs(
         "params": params_receipt,
         "graph_preparation_state": graph_preparation["state"],
     }
+    if teacher_binding is not None:
+        model_protocol["binding_mode"] = "a22_teacher"
+        model_protocol["teacher_binding"] = copy.deepcopy(decision)
     preparation_timing["preparation_total_wall_seconds"] = time.perf_counter() - preparation_started
     return PreparedTrainInputs(index=index, metadata=index.metadata, sequences=sequences, molecules=molecules,
                                graph_receipt=graph_receipt, graph_root=graph_cache, model_protocol=model_protocol,
@@ -1006,6 +1230,8 @@ def run_train_candidate_refresh(
     device: str,
     output: Path,
     entry_path: Path | None = None,
+    teacher_binding: Path | None = None,
+    teacher_binding_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Strict production wrapper: preflight, strict CUDA model load, then full train measurement."""
 
@@ -1013,7 +1239,8 @@ def run_train_candidate_refresh(
     resolved_device, initial_device_receipt = _strict_cuda(device)
     prepared = prepare_train_inputs(checkpoint=checkpoint, metadata_path=metadata_path, data_path=data_path,
                                     graph_cache=graph_cache, decision_path=decision_path, params_path=params_path,
-                                    entry_path=entry_path)
+                                    entry_path=entry_path, teacher_binding=teacher_binding,
+                                    teacher_binding_sha256=teacher_binding_sha256)
     # CPU preparation can take minutes and the resource state may have changed
     # meanwhile.  Recheck the explicit device immediately before model load;
     # any failure propagates without retrying or falling back to CPU.
@@ -1045,7 +1272,8 @@ def run_train_candidate_refresh(
         )
         model_load_seconds = time.perf_counter() - stage_started
         if formal_model_type(receipt["model_config"]) != "gine":
-            raise ValueError("D33 A12 model receipt changed away from GINE")
+            label = "A22 teacher" if teacher_binding is not None else "A12"
+            raise ValueError(f"D33 {label} model receipt changed away from GINE")
         model_receipt = {"checkpoint": receipt["checkpoint"], "checkpoint_sha256": receipt["checkpoint_sha256"],
                          "selection": receipt["selection"], "selection_sha256": receipt["selection_sha256"],
                          "model_type": receipt["model_type"], "model_config": receipt["model_config"],
