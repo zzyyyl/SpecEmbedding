@@ -1,0 +1,96 @@
+# A32：固定互补教师指导单个双塔
+
+## 当前状态与主要假设
+
+状态：**准备中，未启动正式训练，暂无最终结果**。
+本项与[A31普通续训](attempt_31.md)组成最多两项的受控批次，完整原文、竞争性解释、
+C1诊断和冻结机制集中于[研究记录](analysis/research_queue_20260916.md#a31a32受控批次)。
+
+唯一主要假设：在真实标签监督外，学习固定A12/A22组合对自然候选的相对分数分布，
+可能把部分互补信息保留到单个原512维双塔。C1的同query完整验证五项指标改善提供
+本地执行依据；它是两个现有模型的分数诊断，不是本项结果，也不能保证单模型能压缩
+全部收益。A22未晋升且从头训练，不能将互补解释为A22遗忘A12或单模型容量不足。
+
+原文Hinton§1–2/§4提供ensemble-to-single、soft/hard监督及温度补偿的先例；Menon
+§4.3/Table1提供双塔检索softmax蒸馏旁证。其分类/语音或文本cross-attention教师与
+本地谱图—分子双塔不同。本项不声称复现整篇论文，也不引入交叉编码器或新负例策略。
+
+## 初始化、教师与固定目标
+
+学生与A31从同一已审计A12 epoch22完整权重开始；checkpoint SHA256
+`dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`，
+selection SHA`28082f2aa9962420ea74cf9542a861449ffd7343dcc633181cd0505c465155af`。
+严格加载全部参数后重建优化器；不冻结塔，不恢复旧optimizer，不走谱图预训练stage1。
+
+教师固定为A12 epoch22与A22 epoch28的raw cosine等权均值；A22 checkpoint SHA为
+`7141e5f95ff2f184f33d582d0f44d8168c9f76045c1c4a06acf932251ef2aecf`。
+只生成完整train教师分数；不使用验证/测试标签生成训练目标。A12的D33分数可复用，
+A22必须补编码选中的epoch28，禁止用source epoch25的历史刷新缓存替代。
+
+对每query当前hard CE使用的同一个正例及至多16个自然负身份：
+
+```text
+c_teacher = (c_A12 + c_A22) / 2
+p_teacher = softmax(c_teacher / 0.14)
+p_student = softmax(c_student / 0.14)
+L = L_inbatch + 2 * L_candidate_CE + 0.5 * 2^2 * mean_query KL(p_teacher || p_student)
+```
+
+固定cosine温度基准0.07、蒸馏T=2、权重0.5，不扫描；原hard CE的学习scale不变。
+教师detached，学生cosine复用本批已编码的谱图/正负分子，不额外forward。
+按原始query和source position精确查表，正例由positive mask定位，不硬编码列0，
+不合并同身份候选取最大值、不forcing。变长池保留全部query分母；只有正例时KL为0。
+教师使用规范输入，学生保持原训练增强；该视图差异可能造成指导冲突，是待检验风险。
+
+除新增此项外，完全继承A31的seed42、batch128、质量block32、候选CE权重2、均匀16
+负身份、原增强、AdamW lr/weight_decay均1e-4、100轮上限/T_max100、patience5和裁剪1。
+完整train194,119、有效val19,423和六条既定排除不变；Mass自然候选、二维身份和原
+验证排名规则不变。推理只有一个原双塔及512维cosine，不需要教师、不增加模型参数。
+
+## 预登记诊断、反证与验收
+
+启动前核验两张教师矩阵的checkpoint/source/config、完整query顺序、candidate metadata、
+graph manifest、source positions、有效mask及SHA；缺失、错位、非finite或版本不符
+即停止，不降级为另一教师。实现用独立KL/梯度oracle、变长归约、教师不反传、禁用
+路径一致和strict初始化测试；静态与输入检查不证明模型收益。
+
+训练保存每轮KD项和同一原始batch分项，首批保存足够的cosine/query/source绑定以独立
+复算。机制预测是学生向教师分布靠近，且完整验证收益不以深层排名超容差退步为代价。
+KL下降只是辅助证据；若相对普通续训没有检索收益，不能称教师成功，即使超过旧A12。
+若KD未下降或出现非finite，先区分绑定/实现故障与训练冲突；不自动扫温度/权重。
+
+两项均完成后，复用相同query/candidate/evaluator的完整验证排名进行A32/A31配对比较，
+报告Top-1/5/10/20、MRR及命中获得/丢失。预登记教师实用性标准为：相对A31 Top-1
+提高超过0.2个百分点，其余Top-k退步不超过0.2个百分点且MRR退步不超过0.002。
+此标准用于判断教师价值，不替代既定相对fresh A12的晋升规则。
+
+checkpoint仍完整验证Top-1优先、MRR破同分。相对本轮fresh A12至少一个Top-k增加
+超过0.2个百分点，所有Top-k退步不超过0.2个百分点、MRR退步不超过0.002，且完整
+训练/选优/输入审计通过才进入晋升复核。分别回答是否胜过A12、是否胜过普通续训；
+不得按两个epoch拼接指标或放宽门槛。失败停止本固定变体，不泛化为蒸馏无效。
+
+选择与决定冻结后，保留权重并补测完整官方test17,556条Mass/Formula及全部既定
+条件分组，测试不参与下一设置选择；单seed和反复验证选模限制保留。
+
+## 缓存、资源与工件入口
+
+规范token/图/候选只读复用；教师分数为两个固定checkpoint专属工件，更新任何教师
+或构造参数时必须重新校验并停用不匹配缓存。两张194119×256 float32分数各约0.199 GB，
+按当前小候选池查表，不增加学生图编码量。A22需一次全train GPU编码，D33历史约10
+分钟只作量级参考，包含数百万候选分子；实际成本和CPU准备另记录，保留全部输出银行。
+训练速度与显存开销须实测，不把查表开销小写成实测加速。
+
+使用与A31相同GPU准入和共享锁；CPU审计可并行，GPU0/1各最多一个项目阶段。
+A32必须等待选中教师完整分数审计通过；A31不依赖该分数，可在独立资源上先执行。
+不改活跃源码或配置，不做真实数据CPU神经forward，不覆盖目录/自动重试。
+
+以下为预定入口，**目前不是已生成工件**；固定commit与teacher实际指纹在预检后回填。
+
+| 内容 | 预定入口 |
+| --- | --- |
+| 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a32_20260916_topk256/` |
+| 审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a32_distillation_20260916/`，其下`decision.json` |
+| 固定源码 | `/data1/zyl/repos/SpecEmbedding-a32-distillation-20260916/` |
+| 私有runtime | `/data1/zyl/SpecEmbedding/rt/a32/` |
+| 选优、日志、资源 | 运行根`alignment42_topk256/alignment_selection.json`、`align_train.log`、`resources/` |
+| fresh parent、输入、完成审计 | 运行根`baseline_validation/metrics.json`、`inputs_and_commands.json`、`optimization_audit.json` |

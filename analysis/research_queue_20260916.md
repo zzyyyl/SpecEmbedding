@@ -97,10 +97,48 @@ CPU计算30.74秒、峰值RSS1.58 GiB，独立重放6.54秒、0.82 GiB；不含�
 ensemble的soft targets与真实标签配合、相同高温及T²补偿提供机制先例；原文使用分类/
 语音任务，未提供本地结构互斥检索消融，本次未确认其官方代码。
 同温度下对mean cosine作softmax对应归一化几何平均概率，不能写成算术概率平均。
-正式配置、teacher完整train绑定、初始化/预算及验收另在实验卡冻结；当前尚未派发。
+正式配置、teacher完整train绑定、初始化/预算及验收在下述批次与实验卡冻结；当前尚未派发。
 
 重复结构频次方向已被[F1完整诊断](identity_frequency_20260915.md)覆盖且未通过原筛选，
 本次复查不新增相同报告、不扫描逆频次指数，也不把C1的互补性解释为频次的因果证据。
+
+## A31/A32受控批次
+
+状态：**两项已预登记、实现准备中，均未训练**。本批最多两项，
+[A31](../attempt_31.md)普通续训控制与[A32](../attempt_32.md)固定教师蒸馏共享已审计A12
+起点、seed42、完整数据、原512维结构与100轮上限/T_max100/patience5。重建AdamW
+而非恢复旧优化器；相同预算上限不意味着实际早停轮数相同。C1是执行依据，不是教师
+效果或单模型容量充分的证明。A31可独立执行，A32依赖完整教师分数审计。
+
+固定A32在原`L_inbatch + 2*L_candidate`外增加
+`0.5*2²*mean_query KL(softmax(c_teacher/0.14) || softmax(c_student/0.14))`。
+`c_teacher=(c_A12+c_A22)/2`；同一原始query及hard CE实际正例/至多16负例的source
+条目查表，保留全部query分母，无负例时贡献0。学生沿用增强，教师规范输入；这是
+必要配套及额外不确定性。只复用当前forward，不增加参数或推理塔；不是全256候选
+学生forward，也不是把融合模型直接作为新incumbent。
+
+选择softmax指导而非绝对cosine MSE的旁证为
+[Menon等，ICML2022原文](https://proceedings.mlr.press/v162/menon22a/menon22a.pdf)
+§2.3/§4.3与Table1：softmax CE蒸馏改善其文本双塔，朴素MSE并非总有效；原文主要
+使用BERT cross-attention教师和文本重排，不是本地同容量两个cosine教师。本文的
+M3SE还有特定margin目标，本轮没有实现，不能把本项称为M3SE复现。原文机制、温度
+补偿只支持可尝试性，不提供本地权重0.5/T2的最优性证据；这两个值一次固定，不扫描。
+本次未确认与该论文绑定的官方实现，因此独立实现并手算梯度核验。
+
+已只读核验D33 A12完整train矩阵可复用：`194119×256`、raw cosine、有效mask与原
+candidate索引一致，query binding与raw query/target row逐项相同；每target row
+唯一正例与exact SMILES和二维身份均一致，但实现仍从positive mask定位source列。
+A12 score SHA为`da5f051c34bbd1e8dc32159ec1fb217db0e92bb028a2b20b4e5a8e6df9055f61`，
+candidate metadata SHA为`da003b6b022310a1875ba770046436c5efb497415f1a79fb106a5ed93f429163`。
+来源位于`/data1/zyl/SpecEmbedding/audits/train_candidate_refresh_feasibility_20260912/`
+下`gpu_queue/measurement/`，保留原measurement与query/mask/graph绑定。A22 epoch28
+尚无精确完整train分数，须新编码，不能用既有source epoch25缓存替代或静默降级。
+
+两项保持原晋升门槛和fresh A12比较；教师价值另要求A32相对A31 Top-1增加超过0.2
+个百分点、其余Top-k退步不超过0.2个百分点且MRR退步不超过0.002。先分别完成审计，
+再用同query排名比较，不混淆“续训改善”与“教师指导改善”。辅助KL下降不替代检索
+结果；完成后冻结选择并补测完整test及固定分组，不据test调参。本批结束后更新判断，
+不自动接第三项或扫描教师权重。
 
 ## 其它文献线索
 
