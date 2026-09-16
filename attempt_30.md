@@ -2,8 +2,8 @@
 
 ## 当前状态
 
-状态：**验证审计与决定已完成，未晋升；固定分组补测已派发，尚无补测结果**。
-正式队列和独立CPU审计实际退出码均为0；保留A12。
+状态：**训练、验证审计、最终决定及固定分组补测均已完成，未晋升**。
+正式队列、独立验证审计和分组复核实际退出码均为0；保留A12。
 本项是[双塔受控优化批次](analysis/pairwise_alignment_20260915.md)的第二项；A29已完成且
 未晋升，本批不再新增第三项。实现与输入检查不代表检索收益。
 
@@ -93,7 +93,8 @@ train194,119、val19,423及完整唯一query覆盖，自然负例采样已重放
 输入和源码绑定均通过，未使用恢复选项。决定与测试前冻结清单已保存。
 
 分组补测采用已有S29固定评价源码`bcb7928`，两类候选的CPU formal preflight均已通过，
-各覆盖完整17,556条query，模型、输入和缓存兼容性已确认；GPU预测等待资源准入。
+各覆盖完整17,556条query，模型、输入和缓存兼容性已确认；双预测、排名审计、分组汇总
+与A12配对均已完成，独立CPU复核通过。
 补测只读复用同evaluator的A12报告。
 S30新增训练增强字段使其evaluator源码指纹不同，不能将旧A12报告直接当作S30报告。
 预检失败时先排查，不绕过指纹或自动重试。补测队列、逐query与完整分组结果入口见下表。
@@ -106,7 +107,14 @@ S30新增训练增强字段使其evaluator源码指纹不同，不能将旧A12�
 没有归档每一次worker随机增强图，不能将输入检查当作完整训练视图的实测轨迹。
 “前列改善且无深层回退”的检索预测未出现，削弱本轮成对遮盖能解决A19取舍的假设。
 这不证明一般图增强无效，也不否定MolCLR的整套方法。没有新的训练/验证证据时停止
-该变体，不扫描遮盖率；完成已冻结的分组补测后结束本批。测试结果不会改变此决定。
+该变体，不扫描遮盖率；已完成冻结的分组补测，本批结束。测试结果不会改变此决定。
+
+同一epoch20的完整test结果为Mass Top-1/5/10/20：15.1686/38.1978/51.7430/65.3851%，
+MRR0.268674；Formula-conditioned：12.1725/29.4942/41.1085/55.2689%，MRR0.215040。
+Mass完整Top-1/MRR下降但较深排名略升，Formula完整五项均下降；simulation组两种
+候选的五项均下降，补集和其它条件组有取舍。完整表、覆盖、失败及配对变化集中于
+[分组评价记录](analysis/grouped_test_evaluation_v15_20260912.md#a30成对边遮盖模型的完整分组测试)，
+不以这些测试观察选择MoE或下一轮配置。
 
 ## 缓存、资源与工件入口
 
@@ -133,7 +141,7 @@ GPU0/1可分别运行独立项目阶段，显存空闲至少10,000 MiB、利用�
 训练单次派发与退出证据集中于审计根`dispatch/`和运行根`status.json`；共享文件锁仅在
 GPU阶段持有，阶段结束后释放。分组评价使用另外的固定请求、输出和逐阶段runtime。
 
-集中工件如下；分组输出在队列完成并核验前仍属于预登记入口：
+集中工件如下；分组输出及独立复核现已完成：
 
 | 内容 | 路径 |
 | --- | --- |
@@ -150,6 +158,7 @@ GPU阶段持有，阶段结束后释放。分组评价使用另外的固定请�
 | 测试前冻结 | 审计根`decision.json`、`selection_freeze.json` |
 | 分组队列与状态 | `/data1/zyl/SpecEmbedding/audits/grouped_a30_20260915/`下的`dispatch/`、`controller/controller_status.json` |
 | 分组结果与逐query | `/data1/zyl/SpecEmbedding/evaluations/grouped_a30_20260915/`下的`report/`、`a12_vs_a30_compare/paired_changes.json` |
+| 分组独立复核 | `/data1/zyl/SpecEmbedding/audits/grouped_a30_20260915/independent_review/`下的`review.json`、`execution.json`、`exit_code.txt`及冻结脚本 |
 | 输入实施验收与单次派发 | 审计根`input_acceptance/report.json`、`dispatch/`下的`acceptance.json`、`request.json`、`start.json`、`exit.json` |
 | 现有研究证据 | 审计根`research/a30_bond_evidence.json`、`root_verification.json` |
 
