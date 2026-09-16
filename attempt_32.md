@@ -2,7 +2,7 @@
 
 ## 当前状态与主要假设
 
-状态：**完整教师编码、真实输入验收及正式预检已通过，派发校验器修复中；训练未启动，暂无最终结果**。
+状态：**完整教师编码、真实输入验收及正式预检已通过，正式队列已单次派发；尚未完成训练与最终审计，暂无最终结果**。
 本项与[A31普通续训](attempt_31.md)组成最多两项的受控批次，完整原文、竞争性解释、
 C1诊断和冻结机制集中于[研究记录](analysis/research_queue_20260916.md#a31a32受控批次)。
 
@@ -91,8 +91,8 @@ A22教师编码使用独立固定源码`c1da0c8229a349e586362d931df4024fdbc34821
 修复仅涉及独立runtime和输出路径，不改变checkpoint、候选、编码参数或worker数；
 主机Unix socket测试及完整输入绑定通过后，已使用原显存准入和共享锁重新单次派发。
 恢复编码已正常退出，完整覆盖194,119条训练query、5,711,753个候选分子及49,126,117个
-有效候选分数；输入与源码指纹前后一致。两套教师的矩阵绑定及配置派生已完成，必须
-进一步通过公共loader与完整输入验收后才允许正式训练。
+有效候选分数；输入与源码指纹前后一致。两套教师的矩阵绑定、配置派生、公共loader
+与完整输入验收均已完成，正式队列在此基础上派发。
 教师准备与队列工件集中于
 `/data1/zyl/SpecEmbedding/audits/a32_teacher_candidate_refresh_20260916/`：
 `teacher_binding.json`、`gpu_preflight/receipt.json`、`ops/acceptance.json`、
@@ -106,21 +106,25 @@ A22教师编码使用独立固定源码`c1da0c8229a349e586362d931df4024fdbc34821
 续训/蒸馏实现已提交`352822f6a60025ffae26c7892fdb3c61a3fcab76`。
 后续矩阵绑定与A32配置派生脚本、命令及检查回执集中于
 `/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/a32_preparation_v2/preparation.json`。
-当前执行命令以同一审计根的`a32_recovery_handoff.json`为准，显式绑定r1教师测量路径。
+已执行的构建命令见同一审计根的`a32_recovery_handoff.json`，显式绑定r1教师测量路径。
 准备脚本已修正变长自然候选的填充校验，并通过真实A12训练分数的只读复核；旧版及
 拒绝原因保留在该回执引用中。此修复没有改变候选池或训练计算路径。
 真实teacher manifest已生成于该审计根`a32_teacher_manifest.json`，配置位于下表正式
 审计根`params.yaml`；构建回执及退出证据见`a32_manifest_build_control/`。构建成功
 不替代真实矩阵的公共loader、完整输入与来源审计；这些CPU验收及正式预检现均已通过。
-派发前校验发现队列adapter读取的manifest绑定字段与真实预检格式不符，尚未启动
-正式队列；原adapter/request保留，修复仅针对编排读取格式，不改变训练配置或教师。
+派发前校验曾发现队列adapter读取的manifest绑定字段与真实预检格式不符，原
+adapter/request保留且未派发。修正版严格校验两个蒸馏回执及inputs中的同一manifest
+路径和SHA，经真实输入验收后使用独立`dispatch_v2/`单次派发；训练源码、配置及教师
+均未改变。原问题、修复与验收集中于正式审计根`ops_v2/root_acceptance.json`。
 正式派发模板和CPU输入验收入口归档于同一审计根的
-`a32_dispatch_preparation/preparation.json`，保留待绑定指纹并拒绝提前派发；真实教师
-完成后执行公共loader、完整来源链及parent初始化验收，再进行正式预检与单次派发。
+`a32_dispatch_preparation/preparation.json`保存原准备模板；实际绑定采用正式审计根
+`dispatch_v2/request.json`，实际启动和终态分别见`dispatch_v2/start.json`、`exit.json`。
+公共loader、完整来源链及parent初始化验收通过后才派发；进程启动不代表训练或审计完成。
 
 下表独立源码已固定于上述实现commit；正式配置已生成，输入验收与预检日志分别位于
-审计根`input_acceptance_control/`、`formal_preflight/`。其余为正式训练预定入口，
-**目前不是已生成训练结果**；真实教师指纹保存在manifest和构建回执。
+审计根`input_acceptance_control/`、`formal_preflight/`，验收结果见`input_acceptance/report.json`。
+正式队列回执位于`ops_v2/actual_launch.json`；以下入口的完整性与最终指标仍待完成审计，
+不能把准备产物写成训练结果。真实教师指纹保存在manifest和构建回执。
 
 | 内容 | 预定入口 |
 | --- | --- |
