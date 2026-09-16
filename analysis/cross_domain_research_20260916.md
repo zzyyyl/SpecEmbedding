@@ -1,10 +1,10 @@
 # 等待期间的跨领域方法筛选
 
-状态：**文献与实现路径筛选完成；A32验证审计后暂缓W1，没有从本页新增正式模型或GPU派发。**
+状态：**A32验证审计后暂缓W1；下一批A33小型分子Graphormer已预登记，待实现与资源预检，未派发。**
 本页接续[研究队列](research_queue_20260916.md)，不取代A31/A32批次或实验卡。
 研究目标仍是单谱图到分子的双塔检索，Top-1优先、MRR为辅；完整train/val、Mass自然
-候选、二维身份、无forcing和晋升门槛不变。下述条件在A32结果未知时登记；现已按其
-完整验证审计更新执行判断，不使用中途成绩或任何test分组结果制定下一设置。
+候选、二维身份、无forcing和晋升门槛不变。W1初始条件在A32结果未知时登记，现已按其
+完整验证审计更新执行判断；后续分子塔研究另列于文末，不使用中途成绩或任何test分组结果制定下一设置。
 
 ## 当前问题与竞争解释
 
@@ -224,3 +224,110 @@ clean teacher/noisy student可有效。Table6既有仅去掉student augmentation
 蒸馏特有变化的量；目前不启动新的GPU probe。若未来只改KD视图，仍应保留原hard
 监督的增强路径；在线同步两教师视图或增加canonical学生forward都会增加计算。
 **S2延后**，待有能改变决策的特异预测及完整成本核验，不直接去掉所有增强或延长训练。
+
+## Graphormer分子塔与相关机制
+
+用户已澄清要替换的是**分子侧**。本次重新核对A12实际
+`runtime_params.yaml`、`SpecEmbedding/models.py`和`models_align.py`：谱图塔为
+4层、512维、16头、FFN宽512的标准Transformer，m/z正弦编码与强度融合后做masked mean
+pooling；分子塔为4层、128维GINE，最终投影到共同512维空间。峰序列已有全局注意力，
+尚无显式峰对关系偏置；不能把“缺少全局注意力”当作谱图侧瓶颈。
+
+[GLACIER v1 §3.1](https://arxiv.org/html/2606.29161v1#S3.SS1)的Graphormer编码的是
+分子原子/键，而非实验谱图。其[MassSpecGym训练配置](https://github.com/coleygroup/ms-pred/blob/main/configs/glacier/joint_train_msg.yaml)
+以及本地复现的`/data1/zyl/GLACIER/audit/checkpoint_environment.json`均为5层、隐藏256；
+本地`joint_model.py`为8头、FFN宽1024。整套模型另有碎片检测及强度预测，不能将其
+总体收益归因于Graphormer，也不能把谱图峰按序连接后的最短路径当作已知化学键图。
+本地源码核验commit为`c0cb5bc0c81ca13c8390754bf23ae8c205f6e584`；这不是新增GLACIER实验。
+
+| 候选机制 | 原文和直接证据 | 本地区别、成本和决定 |
+| --- | --- | --- |
+| 小型Graphormer分子塔 | [Graphormer v5](https://arxiv.org/html/2106.05234v5) §3.1–3.2、§4.3/Table5隔离结构编码；本地D26/D30及A14机制分析提供局部传播相关线索 | 原子对可按距离/路径键作选择性全局交互，区别于A14广播同一均值向量；A14未整体改善仍是反证。优先准备[A33](../attempt_33.md)，先核验增强关系与成本 |
+| P1：谱图峰对m/z差值注意力偏置 | Pairwise Attention，J. Proteome Res. 2025，DOI 10.1021/acs.jproteome.5c00063；Methods Eq.(3)–(11)、Table2–4直接比较有/无PA | 区别于A07单峰母离子差值残差，但不是用户本次指定方向；保存下述原文证据，延后，不与分子塔同时更改 |
+| 分子塔GINE与全局注意力结合 | [GraphGPS v4](https://arxiv.org/html/2205.12454v4) §3.3、§4.1/Table2及App.B；[官方代码](https://github.com/rampasek/GraphGPS) | 框架而非Graphormer直接升级；需保留局部消息及合适结构编码。不同于A14均值context；原消融也有加全局注意力不改善的任务。分子性质预测不等于质谱检索，暂列第二方向 |
+| 分子塔可更新的节点对表示 | [GRIT v1](https://arxiv.org/html/2305.17589v1) §3、§4.2/Table5及App.B.6；[官方代码](https://github.com/LiamMa/GRIT) | 使用真实邻接的随机游走相对编码、节点对更新及degree scaler。Table5支持配套机制，不能删到普通attention后称GRIT；还需维护可学习的节点对状态，其激活不能跨优化步缓存，优先级低于A33 |
+
+另核验较新的[Topology-Informed Graph Transformer v3，2026-01-08](https://arxiv.org/html/2402.02005v3)
+及[官方实现](https://github.com/leemingo/tigt)：App.B/Table4有环拓扑、双路径MPNN、
+全局注意力消融；原始工作为2024年workshop，不能表述为新发表的2026年顶会模型。
+需要cycle/clique图输入，当前没有环结构瓶颈的特异证据，暂不增加候选训练。
+Exphormer/Spexphormer面向稀疏大图效率；D26训练目标图平均约26个原子，尚无必须稀疏化的证据，
+不因新模型名优先替换。上述图方法的研究证据不能直接用于承诺MS/MS Top-1改善。
+
+### P1的证据与反证
+
+已取得并读取[Pairwise Attention全文](https://pmc.ncbi.nlm.nih.gov/articles/PMC12235698/)，
+核心是`attention = softmax(QK^T/sqrt(d) + g_layer(MLP(Fourier(m_i-m_j))))`。
+MLP含SiLU并跨层共享，投影到head偏置的线性层逐层独立；论文没有要求小分子真值
+分子式、碎片标签或外部教师才能计算该偏置。[作者代码](https://github.com/statisticalbiotechnology/pairwise)
+的encoder/model_parts路径须与生效配置一起绑定，不能把仓库里的可选triangle模块
+当作本论文必用机制。尚未执行外部代码或引入其权重。
+
+Table2的Base/PA均值在nine-species V1为0.464/0.523、V2为0.471/0.538；这是肽段
+de novo sequencing的全覆盖precision，**不是本地Mass候选检索**。Table3的更大规模训练
+改善较小，且PA仍低于reported Casanovo。肽残基质量和断裂系列较规则，小分子可能
+有不同电荷、加合物、重排及不相关峰；m/z差值不自动等于中性损失。已有QK路径也能
+隐式利用峰关系，因此新假设是显式关系偏置改善学习，而非原输入完全丢失质量差。
+
+DreaMS也提供谱图侧Graphormer-like设计，但其大规模外部预训练与本地不同。
+本次复核原文Extended Data Fig.3和已归档源码后，保留[R05的实现区分](massspecgym_optimization.md#r05dreams原文与差值编码的实现区分)：
+`linear(f(m_i)-f(m_j))`不同于`MLP(Fourier(m_i-m_j))`，前者的query行常数在softmax中
+抵消。不能照搬该分支再宣称实现了非可分离的峰对质量关系。A07未晋升是相关反证，
+但只检查了母离子到单峰的输入残差，未检验P1的峰—峰注意力偏置。
+
+补充检索到[InstaNovo-FM预印本v2，2026-09](https://www.biorxiv.org/content/10.64898/2026.09.03.747733v2.full)
+的作者正文检索片段，描述masking×PA的四组对照且部署版本不需要PA。目前全文入口
+不可用，**仅正文片段可核验**，不引用未读附件或具体消融数字。这提示PA并非通用收益，
+仍需保持原训练目标做本地受控检验。
+
+### 本机可行性与下一步边界
+
+宿主机只读核验为两张RTX4090，每张24,564 MiB。两卡显存不能直接视作单任务48 GB，
+仍按原每卡一个项目GPU阶段和显存准入执行。参数规模与运行成本分开判断：
+
+| 结构 | 参数数目 | 计数范围与依据 |
+| --- | ---: | --- |
+| A12分子GINE，4层128维 | 304,584 | 当前`GINEEncoder`完整分子编码器，CPU仅构造计数、未forward |
+| A33拟用4层128维、FFN512 | 793,088 | 标准attention/FFN/LayerNorm块构造估算；尚未包括原子/键、度数、路径偏置和读出，并非已实现模型的完整计数 |
+| GLACIER配置的5层256维、FFN1024 | 3,948,800 | 同样仅计标准Transformer块，不含条件输入、结构编码及碎片/强度预测头 |
+
+标准块按每层`4d²+2dF+9d+F`计，保留线性bias及两次仿射LayerNorm。
+A12完整双塔的9,046,985参数另由原`alignment_selection.json`中stage2资源记录核验；
+A33将保留本地类别embedding输入，不能把另一套one-hot输入假设下的估算当成最终数目。
+原工件位于`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a12_20260911_topk256/`
+下`alignment42_topk256/alignment_selection.json`。
+
+当前每步batch128、每query最多16个负例，意味着**至多2,176次分子图编码**，并非只有
+128张图；负例分支仍需反向传播。原子对attention及路径偏置随图大小近似二次增长，
+稠密padding还受该批最大图影响。D26的最大72原子仅约束训练目标图，不能代替完整
+负候选的大小预检。A33先采用4层128维、最多10跳路径键，不照搬GLACIER整套规模。
+
+按用户提出的增强缓存思路，固定每次增强的完整随机输入可以重现该图；无需因此固定
+每个分子永远使用同一视图。A33照常抽样增强后，以实际图内容及构造版本缓存离散度数、
+距离和路径；缓存命中不改变后续随机序列。先测有界缓存的命中率、CPU节省及字节量，
+不预生成全部epoch。缓存减少结构预处理，但学习中的attention/embedding仍须重新算。
+具体指纹、失效规则、资源准入及超过两倍step耗时的延后条件集中于[A33卡](../attempt_33.md)。
+正式计时必须覆盖完整正负例forward/backward/optimizer及验证编码；尚不能给出训练时间
+倍率或显存保证。
+
+P1原论文仅增加约29.5k参数，却报告batch100/150峰时显存9.3→17 GB，吞吐7.17→4.95
+step/s，说明pair激活才是主要成本。原任务含9层编码器及肽解码器、使用A100，其数字
+不能外推本地。以本地batch128、100峰为例，一份128通道float32 pair特征就需625 MiB，
+尚不含梯度和其他中间张量。若单独恢复P1，则保持现有4层512、峰预算、GINE及监督，只新增关系
+偏置；先验证分块计算与直接计算的输出/梯度一致及实际峰值，不能靠参数少判断免费。
+
+P1若后续恢复，正式训练前必须固定PA源码/公式对应关系、padding及峰排列性质、m/z差符号、关闭
+开关时的A12等价路径、保存重载、全输入预检和每步显存/耗时。若成本可接受，P1有
+足以支持**一次**受控试验的相关任务模块对照，不要求诊断提前证明检索收益。
+正式卡另行预登记A12 parent、随机初始化、唯一主要改动与原Top-k/MRR晋升标准；
+保留完整train/val、自然候选、二维身份和现有增强，不同时增加CE输入、改负例或扩容。
+SpecEmbedding质谱侧预训练的共享结构不改，使用独立下游分支。学习embedding重新
+编码，构造变更的缓存按新指纹隔离；不删除活跃任务引用的缓存。
+
+本节是后续受控批次的研究依据，P1延后；当前优先准备的是分子塔A33，尚无新模型收益
+或派发。A31/A32批次已结束，新批次先准备一项，不自动用满两项名额。
+本次判断仅来自既有训练/验证证据和文献，不用刚完成的A32测试分组筛选方法。
+原文XML保存于`/data1/zyl/papers/JPR_2025_Pairwise_Attention.xml`，来源为Europe PMC
+`PMC12235698/fullTextXML`，SHA-256为
+`25d876b7c8dbf905d2e4391300a6bb0b78110243c615eb11e742b7b64e6974bd`；PDF入口失败，
+不把XML归档写成已取得PDF。P1未占用attempt编号；分子塔A33的参数与成本验收另列实验卡。
