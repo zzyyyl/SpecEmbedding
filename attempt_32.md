@@ -2,7 +2,7 @@
 
 ## 当前状态与主要假设
 
-状态：**准备中，未启动正式训练，暂无最终结果**。
+状态：**教师编码已单次排队等待GPU，未启动正式训练，暂无最终结果**。
 本项与[A31普通续训](attempt_31.md)组成最多两项的受控批次，完整原文、竞争性解释、
 C1诊断和冻结机制集中于[研究记录](analysis/research_queue_20260916.md#a31a32受控批次)。
 
@@ -84,7 +84,16 @@ checkpoint仍完整验证Top-1优先、MRR破同分。相对本轮fresh A12至�
 A32必须等待选中教师完整分数审计通过；A31不依赖该分数，可在独立资源上先执行。
 不改活跃源码或配置，不做真实数据CPU神经forward，不覆盖目录/自动重试。
 
-以下为预定入口，**目前不是已生成工件**；固定commit与teacher实际指纹在预检后回填。
+A22教师编码使用独立固定源码`c1da0c8229a349e586362d931df4024fdbc34821`，
+完整CPU输入预检已覆盖194,119条训练query及5,711,753个候选分子，没有模型forward。
+后台队列等待GPU0/1并使用既有共享锁；编码完成后仍须核验教师矩阵，才允许正式训练。
+教师准备与队列工件集中于
+`/data1/zyl/SpecEmbedding/audits/a32_teacher_candidate_refresh_20260916/`：
+`teacher_binding.json`、`gpu_preflight/receipt.json`、`ops/acceptance.json`、
+`ops/controller_request.json`和`dispatch/start.json`；终态见`dispatch/exit.json`。
+预定教师结果为其下`teacher_queue/measurement/measurement.json`，不能将排队视作编码完成。
+
+以下为正式训练预定入口，**目前不是已生成训练工件**；训练固定commit与teacher实际指纹在预检后回填。
 
 | 内容 | 预定入口 |
 | --- | --- |
