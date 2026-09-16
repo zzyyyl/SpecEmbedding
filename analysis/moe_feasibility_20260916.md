@@ -40,7 +40,15 @@ MLP；谱图对齐投影 `spec_proj` 为 Linear(512,512)、ReLU、Dropout、Line
 Sparse Upcycling 原文给出的官方实现入口为
 [V-MoE](https://github.com/google-research/vmoe) 和
 [T5X MoE](https://github.com/google-research/t5x/tree/main/t5x/contrib/moe)。本次确认作者
-仓库入口；尚未完成拟采用路由算子的固定版本代码审查。LIMoE 的专属官方训练实现
+仓库入口。进一步直接读取V-MoE release
+[`fc7b61a`的routing.py](https://github.com/google-research/vmoe/blob/fc7b61a63fe8aa8fb1676d7cad809ef669127ec8/vmoe/nn/routing.py)，
+该文件7,081字节、SHA256为`833dee0ffcfc4ae689469cdd176e8b48527238dca369f8e7db33daf3841334fb`。
+此版本使用softmax gate、importance及带噪声的load辅助损失；没有后来main中的gshard
+项，不能混用版本。Top-K选择不可微，router经combine weights和辅助项学习。
+本地无capacity/无丢query、Top-2后归一化的算子仍需单独实现审计，不能直接照搬原dispatcher。
+Sparse Upcycling v2 PDF已存于`/data1/zyl/papers/2212.05055v2_Sparse_Upcycling.pdf`，
+相邻`.source.json`保存版本、来源和SHA，主代理已校验。
+LIMoE 的专属官方训练实现
 本次未确认，不将第三方实现记为作者代码。本次未找到可直接移植为本地同协议
 MassSpecGym 收益结论的 MoE 消融；这不是“此类论文不存在”的断言。
 补充谱学/图模型的原文作者入口分别为
@@ -133,6 +141,8 @@ router 的一阶梯度为零；专家先发生差异后才可能获得该梯度�
 query 分配不同，但不保证防止塌缩。训练态独立 dropout 又使复制专家的输出不完全
 相同，故只能承诺 eval 态初始化等价，不能声称训练随机过程与 dense 相同。
 零 router、固定 Top-2 tie、未使用专家、辅助平衡与主梯度须在 synthetic 检查中区分。
+本地最后还会L2归一化，因此取消combine weight归一化并不能靠公共幅度变化解决
+复制初始化时的主梯度问题。必要的随机路由/负载正则与其成本应作为MoE配套一起登记。
 必要路由稳定机制需核对固定版本官方代码后预登记，不以“只改一个假设”为由删掉
 原机制必要部分，也不同时堆叠未经依据的路由技巧。
 
