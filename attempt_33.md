@@ -2,7 +2,7 @@
 
 ## 状态与预期决定
 
-状态：**准备中，训练与评价接入及增强缓存一致性验证完成，待资源预检；未派发正式训练，暂无最终结果**。
+状态：**CPU资源输入准备完成，CUDA资源测量后台等待GPU；未派发正式训练，暂无最终结果**。
 用户明确希望评估替换分子侧，谱图侧保持A12。A31/A32受控批次已结束；本次为下一批的
 第一项，先完成本项再决定是否需要第二项，不同时扫描GraphGPS、GRIT和多个模型尺寸。
 
@@ -142,28 +142,33 @@ CPU仅构造计数确认：现有GINE完整分子编码器304,584参数，A33分
 
 ## 工件位置与当前缺项
 
-核心组件已提交`a6af2ec`，训练/验证/正式补测接入为`3c2de98`，单次CUDA资源测量
-准入控制器为`73a6b7f`。生产候选损失路径的合成测试已确认冷缓存、命中缓存和零容量
+固定源码commit为`93ce2e101c86b719877d0bfd20331baba989196f`。
+生产候选损失路径的合成测试已确认冷缓存、命中缓存和零容量
 缓存的图、采样、损失、梯度及随机状态一致，并覆盖序列化后重建；这不证明真实训练
 提速或检索提升。旧分组批次控制器仍绑定其原predictor，不能直接调用它补测A33；
 A33补测必须另行绑定已支持新模型的固定源码。
 外部审计根下已生成`config/params.yaml`、
 `config/probe_params.yaml`、`config/graphormer.json`及`config/configuration_receipt.json`，
 回执绑定各配置SHA与A12原运行配置。`cpu_relations/`已保存合成图关系预处理测量及
-源码绑定回执，结果与适用边界见研究记录；真实批次资源测量及其余运行工件尚未生成。
-正式启动前回填最终固定源码commit和完整输入预检。
+源码绑定回执。真实批次CPU准备也已完成，完整输入计数、缓存重放一致性与成本集中于
+`/data1/zyl/SpecEmbedding/rt/a33_graphormer/probe/probe_manifest.json`；原命令、日志与
+退出回执为审计根下`cpu_probe_prepare/`。固定输入覆盖全部194,119条训练query；
+资源批次按预登记规则取128条，不能当作正式训练。结果及成本边界见研究记录。
+GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志为`probe_monitor.log`，
+状态/完成回执为`gpu_probe_result/`；测量通过后才评估正式训练派发。
+正式运行根、权重、fresh parent及完成决定尚未生成，正式训练仍须单独完成启动预检。
 本轮验证候选编码batch固定为512（A12原运行是1024），本轮fresh parent也使用512；
 这是已登记的评价资源设置，不改变候选集合、训练batch或选优规则。
 
-| 工件 | 计划位置 |
+| 工件 | 位置与生成状态 |
 | --- | --- |
-| 固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/` |
-| 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20260916_topk256/` |
+| 固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/`，已冻结 |
+| 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20260916_topk256/`，计划位置 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
 | 输入/资源预检与完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
-| runtime与新增关系缓存 | `/data1/zyl/SpecEmbedding/rt/a33_graphormer/`及独立指纹缓存子目录；正式准备时绑定 |
+| runtime与新增关系缓存 | `/data1/zyl/SpecEmbedding/rt/a33_graphormer/`；`probe/`已生成资源输入，正式训练runtime另行绑定 |
 
-待完成：真实批次CPU关系预处理成本验收、CUDA训练/完整候选编码
-资源测量、完整输入预检、单次派发。当前无模型指标、完成审计或晋升决定。
+待完成：CUDA完整训练step与验证候选编码资源测量、成本验收、正式训练启动预检与
+单次派发。当前无模型指标、完成审计或晋升决定。
