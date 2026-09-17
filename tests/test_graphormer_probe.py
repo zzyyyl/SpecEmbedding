@@ -20,6 +20,7 @@ from probe_graphormer_resources import (
     _validate_formal_a12_context,
 )
 from SpecEmbedding.data.datasets_candidates import CandidateAlignmentBatch
+from SpecEmbedding.utils.graphormer_execution import GraphormerExecutionSettings
 from SpecEmbedding.utils.graphormer_probe import (
     _aggregate_steps,
     _audit_model_parameters_finite,
@@ -311,6 +312,169 @@ def test_measurement_stops_molecule_validation_at_first_failure(monkeypatch: pyt
     assert molecule_calls == ["a12"]
     assert result["independent_molecule_encoding"]["a33"]["state"] == "not_run"
     assert result["failure"]["variant"] == "a12"
+
+
+def test_measurement_opt_in_reports_chunk_execution_and_candidate_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeGraphormer(torch.nn.Linear):
+        def __init__(self):
+            super().__init__(1, 1)
+            self.graphormer_execution = GraphormerExecutionSettings.from_dict({
+                "schema_version": "graphormer-execution-v1",
+                "enabled": True,
+                "chunking": "greedy_contiguous",
+                "max_graphs": 2,
+                "max_padded_pairs": 64,
+                "activation_checkpoint": True,
+                "use_reentrant": False,
+                "preserve_rng_state": True,
+                "device_anchor": "chunk_x",
+                "graph_order": "input",
+                "relation_slice": "packed_contiguous_v1",
+                "over_budget": "fail",
+            })
+
+    execution = FakeGraphormer().graphormer_execution.as_dict()
+    a12 = torch.nn.Linear(1, 1)
+    a33 = FakeGraphormer()
+    calls: list[tuple[str, int]] = []
+
+    class Summary:
+        @staticmethod
+        def as_dict() -> dict:
+            return {"logical_queries": 128}
+
+    def complete_step(model, trainer, batch, initial_state, **kwargs):
+        calls.append(("a33" if model is a33 else "a12", kwargs["candidate_epoch"]))
+        return {"state": "complete"}
+
+    def complete_molecule(model, batch, tail, initial_state, **kwargs):
+        return {"state": "complete", "execution": kwargs.get("execution")}
+
+    monkeypatch.setattr(probe_module, "GraphormerAlignmentModel", FakeGraphormer)
+    monkeypatch.setattr(probe_module, "require_strict_cuda", lambda device: torch.device("cpu"))
+    monkeypatch.setattr(probe_module, "summarize_candidate_batch", lambda batch: Summary())
+    monkeypatch.setattr(probe_module, "_run_cuda_train_step", complete_step)
+    monkeypatch.setattr(probe_module, "_run_cuda_molecule_encoding", complete_molecule)
+    result = run_cuda_measurement(
+        a12=a12,
+        a33=a33,
+        trainer_a12=object(),
+        trainer_a33=object(),
+        candidate_batch=object(),
+        eval_batch=object(),
+        tail_batch=object(),
+        device="cuda:0",
+        warmup_steps=0,
+        measure_steps=1,
+        candidate_epoch=9,
+        execution=execution,
+    )
+    assert result["state"] == "complete"
+    assert result["candidate_epoch"] == 9
+    assert result["execution"]["a12"] == {"mode": "dense_reference", "settings": None}
+    assert result["execution"]["a33"]["settings"] == execution
+    assert result["execution"]["same_candidate_batch"] is True
+    assert calls == [("a12", 9), ("a33", 9), ("a12", 9), ("a33", 9)]
+    assert result["independent_molecule_encoding"]["a12"].get("execution") is None
+    assert result["independent_molecule_encoding"]["a33"]["execution"] == execution
+    with pytest.raises(ValueError, match="pass the bound execution settings"):
+        run_cuda_measurement(
+            a12=a12,
+            a33=a33,
+            trainer_a12=object(),
+            trainer_a33=object(),
+            candidate_batch=object(),
+            eval_batch=object(),
+            tail_batch=object(),
+            device="cuda:0",
+            warmup_steps=0,
+            measure_steps=1,
+        )
+
+
+def test_measurement_legacy_result_omits_opt_in_execution_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Summary:
+        @staticmethod
+        def as_dict() -> dict:
+            return {"logical_queries": 128}
+
+    def complete_step(*args, **kwargs):
+        return {"state": "complete"}
+
+    def complete_molecule(*args, **kwargs):
+        return {"state": "complete"}
+
+    a12 = torch.nn.Linear(1, 1)
+    a33 = torch.nn.Linear(1, 1)
+    monkeypatch.setattr(probe_module, "require_strict_cuda", lambda device: torch.device("cpu"))
+    monkeypatch.setattr(probe_module, "summarize_candidate_batch", lambda batch: Summary())
+    monkeypatch.setattr(probe_module, "_run_cuda_train_step", complete_step)
+    monkeypatch.setattr(probe_module, "_run_cuda_molecule_encoding", complete_molecule)
+    result = run_cuda_measurement(
+        a12=a12,
+        a33=a33,
+        trainer_a12=object(),
+        trainer_a33=object(),
+        candidate_batch=object(),
+        eval_batch=object(),
+        tail_batch=object(),
+        device="cuda:0",
+        warmup_steps=0,
+        measure_steps=1,
+    )
+    assert "execution" not in result
+    assert "candidate_epoch" not in result
+
+
+def test_measurement_can_skip_validation_with_explicit_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Summary:
+        @staticmethod
+        def as_dict() -> dict:
+            return {"logical_queries": 128}
+
+    train_calls: list[str] = []
+
+    def complete_step(model, trainer, batch, initial_state, **kwargs):
+        train_calls.append("a12" if model is a12 else "a33")
+        return {"state": "complete"}
+
+    def forbidden_molecule(*args, **kwargs):
+        raise AssertionError("validation encoding must be skipped")
+
+    a12 = torch.nn.Linear(1, 1)
+    a33 = torch.nn.Linear(1, 1)
+    monkeypatch.setattr(probe_module, "require_strict_cuda", lambda device: torch.device("cpu"))
+    monkeypatch.setattr(probe_module, "summarize_candidate_batch", lambda batch: Summary())
+    monkeypatch.setattr(probe_module, "_run_cuda_train_step", complete_step)
+    monkeypatch.setattr(probe_module, "_run_cuda_molecule_encoding", forbidden_molecule)
+    result = run_cuda_measurement(
+        a12=a12,
+        a33=a33,
+        trainer_a12=object(),
+        trainer_a33=object(),
+        candidate_batch=object(),
+        eval_batch=None,
+        tail_batch=None,
+        device="cuda:0",
+        warmup_steps=0,
+        measure_steps=1,
+        include_validation=False,
+    )
+    assert result["state"] == "complete"
+    assert len(train_calls) == 4
+    assert result["validation_measurement"] == {
+        "state": "skipped",
+        "reason": "include_validation=False; validation batches were not encoded",
+    }
+    assert all(row["state"] == "skipped" for row in result["independent_molecule_encoding"].values())
+
+
+def test_execution_metadata_does_not_claim_skipped_validation_was_measured() -> None:
+    metadata = probe_module._execution_measurement_metadata(
+        {"schema_version": "graphormer-execution-v1"}, include_validation=False
+    )
+    assert "same_validation_batches" not in metadata
+    assert metadata["validation_measurement"]["state"] == "skipped"
 
 
 def _consume_probe_rng() -> None:

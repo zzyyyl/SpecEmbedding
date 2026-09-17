@@ -34,6 +34,10 @@ from SpecEmbedding.models_align import GINEEncoder, SpecMolAlignModel
 from SpecEmbedding.models_graphormer import GraphormerAlignmentModel, normalize_graphormer_config
 from SpecEmbedding.models_precursor_delta import build_spectrum_encoder
 from SpecEmbedding.trainer.trainer_candidates import CandidateTrainerAlign
+from SpecEmbedding.utils.graphormer_execution import (
+    GraphormerExecutionSettings,
+    normalize_graphormer_execution,
+)
 from SpecEmbedding.utils.graphormer_relations import (
     GraphormerRelationCache,
     GraphormerRelationSettings,
@@ -653,6 +657,52 @@ def _build_a12_model(parent: Mapping[str, Any]) -> SpecMolAlignModel:
     )
 
 
+def _canonical_execution(value: Mapping[str, Any] | GraphormerExecutionSettings | None) -> dict[str, Any] | None:
+    """Canonicalize optional chunk execution without changing the legacy path."""
+
+    if value is None:
+        return None
+    if isinstance(value, GraphormerExecutionSettings):
+        return value.as_dict()
+    return normalize_graphormer_execution(value)
+
+
+def _bound_execution(model: Any) -> dict[str, Any] | None:
+    value = getattr(model, "graphormer_execution", None)
+    if value is None:
+        return None
+    if isinstance(value, GraphormerExecutionSettings):
+        return value.as_dict()
+    return _canonical_execution(value)
+
+
+def _execution_measurement_metadata(
+    execution: dict[str, Any], *, include_validation: bool = True
+) -> dict[str, Any]:
+    """Describe the dense A12 control and chunked A33 on shared inputs.
+
+    Validation is an explicit resource-measurement choice.  The historical
+    path measures it, while tail-only resource cases can opt out without
+    claiming that the validation batches were encoded.
+    """
+
+    metadata = {
+        "schema_version": execution["schema_version"],
+        "a12": {"mode": "dense_reference", "settings": None},
+        "a33": {"mode": "chunked_graphormer", "settings": execution},
+        "same_candidate_batch": True,
+        "logical_batch_and_negative_budget_unchanged": True,
+    }
+    if include_validation:
+        metadata["same_validation_batches"] = True
+    else:
+        metadata["validation_measurement"] = {
+            "state": "skipped",
+            "reason": "include_validation=False; validation batches were not encoded",
+        }
+    return metadata
+
+
 def _state_sha256(state: Mapping[str, torch.Tensor]) -> str:
     digest = hashlib.sha256()
     for name in sorted(state):
@@ -669,6 +719,7 @@ def build_probe_models(
     graphormer_config: Mapping[str, Any],
     *,
     construction_seed: int = MASS_SAMPLER_SEED,
+    graphormer_execution: Mapping[str, Any] | GraphormerExecutionSettings | None = None,
 ) -> tuple[SpecMolAlignModel, GraphormerAlignmentModel, dict[str, Any]]:
     """Construct A12/A33 with identical fresh shared tensors."""
 
@@ -676,11 +727,16 @@ def build_probe_models(
     parent["type"] = "gine"
     parent.setdefault("mol_encoder", {})["graph_policy"] = "rdkit_sanitized"
     graph_settings = normalize_graphormer_config(dict(graphormer_config), parent_mol_config=parent["mol_encoder"])
+    execution = _canonical_execution(graphormer_execution)
     torch.random.default_generator.manual_seed(construction_seed)
     a12 = _build_a12_model(parent)
     reference_state = a12.state_dict()
     torch.random.default_generator.manual_seed(construction_seed)
-    a33 = GraphormerAlignmentModel(parent_model_config=parent, graphormer_config=graph_settings)
+    a33 = GraphormerAlignmentModel(
+        parent_model_config=parent,
+        graphormer_config=graph_settings,
+        graphormer_execution=execution,
+    )
     candidate_state = a33.state_dict()
     shared = {}
     for name, value in reference_state.items():
@@ -690,7 +746,7 @@ def build_probe_models(
                  f"A12/A33 shared initialization differs at {name}")
         shared[name] = value
     _require(shared, "A12/A33 shared initialization is empty")
-    return a12, a33, {
+    report = {
         "construction_seed": construction_seed,
         "shared_parameter_count": int(sum(value.numel() for value in shared.values())),
         "shared_state_tensor_sha256": _state_sha256(shared),
@@ -698,11 +754,15 @@ def build_probe_models(
         "a33_parameter_count": int(sum(value.numel() for value in a33.parameters())),
         "graphormer": graph_settings,
     }
+    if execution is not None:
+        report["graphormer_execution"] = execution
+    return a12, a33, report
 
 
 def _trainer_probe_state(trainer: CandidateTrainerAlign, *, epoch: int = PROBE_EPOCH) -> None:
     """Initialize the same accounting fields that ``train_epoch`` initializes."""
 
+    _require(type(epoch) is int and epoch >= 1, "Probe candidate epoch must be a positive integer")
     import hashlib as _hashlib
 
     dataset = trainer.train_loader.dataset
@@ -782,11 +842,12 @@ def _new_trainer(model, dataset: CandidateAlignDataset, device: torch.device, sa
 
 
 def _reset_model_and_optimizer(model, initial_state, *, lr: float, weight_decay: float, seed: int,
-                               device: torch.device, trainer: CandidateTrainerAlign):
+                               device: torch.device, trainer: CandidateTrainerAlign,
+                               candidate_epoch: int = PROBE_EPOCH):
     model.load_state_dict(initial_state, strict=True)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     _seed_probe(seed, device)
-    _trainer_probe_state(trainer)
+    _trainer_probe_state(trainer, epoch=candidate_epoch)
     return optimizer
 
 
@@ -815,11 +876,13 @@ def _run_cuda_train_step(
     weight_decay: float,
     seed: int,
     clip_norm: float = 1.0,
+    candidate_epoch: int = PROBE_EPOCH,
 ) -> dict[str, Any]:
     """Run exactly one formal candidate loss/clip/AdamW step on CUDA."""
 
     optimizer = _reset_model_and_optimizer(
         model, initial_state, lr=lr, weight_decay=weight_decay, seed=seed, device=device, trainer=trainer,
+        candidate_epoch=candidate_epoch,
     )
     model.train()
     torch.cuda.synchronize(device)
@@ -942,13 +1005,15 @@ def _run_cuda_train_step(
 
 
 def _run_cuda_molecule_encoding(model, batch: Batch, tail: Batch, initial_state, *, device: torch.device,
-                                seed: int) -> dict[str, Any]:
+                                seed: int, execution: dict[str, Any] | None = None) -> dict[str, Any]:
     model.load_state_dict(initial_state, strict=True)
     _seed_probe(seed, device)
     model.eval()
     result = {"state": "complete", "device": str(device), "molecules": int(batch.num_graphs),
               "tail_batch_size": int(tail.num_graphs),
               "tail_index": TAIL_MOLECULE_INDEX, "tail_nodes": TAIL_NODE_COUNT}
+    if execution is not None:
+        result["execution"] = execution
     for name, value in (("eval_batch", batch), ("tail", tail)):
         torch.cuda.synchronize(device)
         torch.cuda.reset_peak_memory_stats(device)
@@ -1039,16 +1104,42 @@ def run_cuda_measurement(
     warmup_steps: int = 1,
     measure_steps: int = 2,
     seed: int = MASS_SAMPLER_SEED,
+    candidate_epoch: int = PROBE_EPOCH,
+    execution: Mapping[str, Any] | GraphormerExecutionSettings | None = None,
+    include_validation: bool = True,
 ) -> dict[str, Any]:
-    """Interleave bounded cold/warmup/steady CUDA measurements for A12/A33."""
+    """Interleave bounded cold/warmup/steady CUDA measurements for A12/A33.
+
+    ``include_validation`` defaults to the historical behavior.  Setting it
+    to ``False`` leaves every candidate training step unchanged and skips the
+    independent validation molecule encodings explicitly; this is intended
+    for tail-only resource cases.
+    """
 
     device = require_strict_cuda(device)
     for name, value in (("warmup_steps", warmup_steps), ("measure_steps", measure_steps)):
         _require(type(value) is int and value >= 0, f"{name} must be a non-negative integer")
+    _require(type(candidate_epoch) is int and candidate_epoch >= 1,
+             "candidate_epoch must be a positive integer")
+    _require(type(include_validation) is bool, "include_validation must be a boolean")
     _require(measure_steps > 0, "measure_steps must be positive")
     batch_summary = summarize_candidate_batch(candidate_batch)
     models = {"a12": a12, "a33": a33}
     trainers = {"a12": trainer_a12, "a33": trainer_a33}
+    execution = _canonical_execution(execution)
+    if execution is not None:
+        _require(execution["enabled"], "CUDA measurement execution settings must enable chunking")
+        _require(isinstance(a33, GraphormerAlignmentModel),
+                 "Chunked CUDA measurement requires a Graphormer A33 model")
+        if _bound_execution(a33) != execution:
+            raise ValueError("Chunked execution settings differ from the constructed A33 model")
+    elif isinstance(a33, GraphormerAlignmentModel) and _bound_execution(a33) is not None:
+        raise ValueError("A33 has opt-in chunked execution; pass the bound execution settings explicitly")
+    execution_metadata = (
+        None
+        if execution is None
+        else _execution_measurement_metadata(execution, include_validation=include_validation)
+    )
     initial = {name: {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
                for name, model in models.items()}
     records = {name: {"cold": [], "warmup_reset": [], "reset_step_steady": []} for name in models}
@@ -1059,16 +1150,19 @@ def run_cuda_measurement(
                 row = _run_cuda_train_step(
                     models[name], trainers[name], candidate_batch, initial[name], device=device,
                     lr=lr, weight_decay=weight_decay, seed=seed + iteration,
+                    candidate_epoch=candidate_epoch,
                 )
                 row["phase"] = phase
                 row["iteration"] = iteration
+                if execution_metadata is not None or candidate_epoch != PROBE_EPOCH:
+                    row["candidate_epoch"] = candidate_epoch
                 records[name][phase].append(row)
                 if row["state"] != "complete":
                     aggregate = {
                         name: {phase: _aggregate_steps(rows) for phase, rows in phases.items()}
                         for name, phases in records.items()
                     }
-                    return {
+                    result = {
                         "state": "failed",
                         "device": str(device),
                         "logical_batch": batch_summary.as_dict(),
@@ -1087,33 +1181,56 @@ def run_cuda_measurement(
                         "test_evaluated": False,
                         "formal_checkpoint_reusable": False,
                     }
+                    if execution_metadata is not None:
+                        result["execution"] = execution_metadata
+                    if not include_validation:
+                        result["validation_measurement"] = {
+                            "state": "skipped",
+                            "reason": "include_validation=False; validation batches were not encoded",
+                        }
+                    if candidate_epoch != PROBE_EPOCH:
+                        result["candidate_epoch"] = candidate_epoch
+                    return result
     aggregate = {
         name: {phase: _aggregate_steps(rows) for phase, rows in phases.items()}
         for name, phases in records.items()
     }
-    molecule = {}
     molecule_failure = None
-    for name in ("a12", "a33"):
-        if molecule_failure is not None:
-            molecule[name] = {
-                "state": "not_run",
-                "reason": "earlier molecule encoding failed; measurement stops at first failure",
+    if include_validation:
+        molecule = {}
+        for name in ("a12", "a33"):
+            if molecule_failure is not None:
+                molecule[name] = {
+                    "state": "not_run",
+                    "reason": "earlier molecule encoding failed; measurement stops at first failure",
+                }
+                continue
+            molecule[name] = _run_cuda_molecule_encoding(
+                models[name], eval_batch, tail_batch, initial[name], device=device, seed=seed + 100,
+                execution=execution if name == "a33" else None,
+            )
+            if molecule[name].get("state") != "complete":
+                molecule_failure = {
+                    "variant": name,
+                    "phase": "independent_molecule_encoding",
+                    "step": molecule[name],
+                }
+    else:
+        molecule = {
+            name: {
+                "state": "skipped",
+                "reason": "include_validation=False; validation batches were not encoded",
             }
-            continue
-        molecule[name] = _run_cuda_molecule_encoding(
-            models[name], eval_batch, tail_batch, initial[name], device=device, seed=seed + 100,
-        )
-        if molecule[name].get("state") != "complete":
-            molecule_failure = {
-                "variant": name,
-                "phase": "independent_molecule_encoding",
-                "step": molecule[name],
-            }
+            for name in models
+        }
     training_ok = all(
         aggregate[name][phase]["state"] in {"complete", "skipped"}
         for name in aggregate for phase in ("cold", "warmup_reset", "reset_step_steady")
     )
-    molecule_ok = all(values.get("state") == "complete" for values in molecule.values())
+    molecule_ok = (
+        True if not include_validation
+        else all(values.get("state") == "complete" for values in molecule.values())
+    )
     result = {
         "state": "complete" if training_ok and molecule_ok else "partial_failure",
         "device": str(device),
@@ -1128,6 +1245,15 @@ def run_cuda_measurement(
         "test_evaluated": False,
         "formal_checkpoint_reusable": False,
     }
+    if execution_metadata is not None:
+        result["execution"] = execution_metadata
+    if not include_validation:
+        result["validation_measurement"] = {
+            "state": "skipped",
+            "reason": "include_validation=False; validation batches were not encoded",
+        }
+    if candidate_epoch != PROBE_EPOCH:
+        result["candidate_epoch"] = candidate_epoch
     if molecule_failure is not None:
         result["failure"] = molecule_failure
     return result
