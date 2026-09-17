@@ -77,6 +77,7 @@ from SpecEmbedding.utils.fingerprint_validation import FingerprintRetrievalValid
 from SpecEmbedding.utils.formal_alignment import build_formal_alignment, fingerprint_input_bits, formal_model_type
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.graph_fingerprint_validation import GraphFingerprintRetrievalValidator
+from SpecEmbedding.utils.graphormer_relations import GraphormerRelationCache, GraphormerRelationSettings
 from SpecEmbedding.utils.mass_batching import MassBlockBatchSampler, molecular_exact_masses
 from SpecEmbedding.utils.massspecgym_v15 import classified_full_spectra
 from SpecEmbedding.utils.model import SiameseModel
@@ -119,6 +120,100 @@ def seed_worker(worker_id):
     worker_seed = torch.initial_seed() % 2**32
     np.random.seed(worker_seed)
     random.seed(worker_seed)
+
+
+_GRAPHORMER_RELATION_RUNTIME_FIELDS = {
+    "backend", "source_fingerprint", "schema_version", "cache_max_bytes",
+}
+
+
+def _graphormer_relation_runtime_from_configured(configured, model_settings, location):
+    """Build one explicitly bound relation cache from a train/eval config block."""
+    if configured is None:
+        raise ValueError(
+            f"Graphormer requires {location} with explicit "
+            "backend, source_fingerprint, schema_version and cache_max_bytes"
+        )
+    raw = configured.to_dict() if hasattr(configured, "to_dict") else configured
+    if not isinstance(raw, dict) or set(raw) != _GRAPHORMER_RELATION_RUNTIME_FIELDS:
+        raise ValueError(
+            f"{location} must contain exactly backend, "
+            "source_fingerprint, schema_version and cache_max_bytes"
+        )
+    source_fingerprint = raw["source_fingerprint"]
+    if (not isinstance(source_fingerprint, str) or len(source_fingerprint) != 64
+            or set(source_fingerprint) - set("0123456789abcdef")):
+        raise ValueError("Graphormer relation source_fingerprint must be a lowercase SHA-256 digest")
+    if type(raw["cache_max_bytes"]) is not int or raw["cache_max_bytes"] <= 0:
+        raise ValueError("Graphormer relation cache_max_bytes must be a positive integer")
+    relation_settings = GraphormerRelationSettings(
+        max_distance=model_settings["max_distance"], max_degree=model_settings["max_degree"],
+        max_hops=model_settings["max_hops"], backend=raw["backend"],
+        source_fingerprint=source_fingerprint, schema_version=raw["schema_version"])
+    cache = GraphormerRelationCache(relation_settings, max_bytes=raw["cache_max_bytes"])
+    if cache.implementation_fingerprint != source_fingerprint:
+        raise ValueError("Graphormer relation source_fingerprint differs from the loaded implementation")
+    return relation_settings, cache
+
+
+def _graphormer_relation_runtime():
+    """Require the explicit A33 training relation/cache contract from params."""
+    return _graphormer_relation_runtime_from_configured(
+        getattr(config.train.align, "graphormer_relations", None),
+        config.model.graphormer.to_dict(),
+        "train.align.graphormer_relations",
+    )
+
+
+def _graphormer_validation_relation_runtime():
+    """Require a separately recorded, explicit A33 validation cache contract."""
+    return _graphormer_relation_runtime_from_configured(
+        getattr(config.retrieval_validation, "graphormer_relations", None),
+        config.model.graphormer.to_dict(),
+        "retrieval_validation.graphormer_relations",
+    )
+
+
+def _graphormer_runtime_pair():
+    """Bind train and validation relation semantics before any dataset is built."""
+    train_runtime = _graphormer_relation_runtime()
+    validation_runtime = _graphormer_validation_relation_runtime()
+    if train_runtime[0].as_config_dict() != validation_runtime[0].as_config_dict():
+        raise ValueError("Graphormer train and validation relation settings differ")
+    return {"train": train_runtime, "validation": validation_runtime}
+
+
+def _graphormer_runtime_receipt(runtime):
+    settings, cache = runtime
+    return {
+        "settings": settings.as_dict(),
+        "cache_max_bytes": cache.max_bytes,
+        "implementation_fingerprint": cache.implementation_fingerprint,
+    }
+
+
+def _validate_graphormer_recipe(*, batch_size, align_settings, candidate_settings,
+                                augmentation_settings, score_pool_enabled):
+    """Require the registered A33 training recipe for the new graph encoder."""
+    if (
+        batch_size != 128
+        or align_settings.get("batching") != "mass_blocks"
+        or align_settings.get("mass_block_size") != 32
+        or align_settings.get("batch_size") != 128
+        or candidate_settings.get("enabled") is not True
+        or candidate_settings.get("negative_count") != 16
+        or float(candidate_settings.get("loss_weight", float("nan"))) != 2.0
+        or score_pool_enabled
+        or "sampling" in candidate_settings
+        or "partition_correction" in candidate_settings
+        or augmentation_settings.get("edge_mask_mode") != "independent_rows"
+        or float(augmentation_settings.get("node_drop_rate", float("nan"))) != 0.1
+        or float(augmentation_settings.get("edge_mask_rate", float("nan"))) != 0.1
+    ):
+        raise ValueError(
+            "Graphormer requires the registered A33 recipe: batch128, mass_blocks/32, "
+            "natural 16 candidates with loss weight 2, and independent_rows 0.1/0.1 graph augmentation"
+        )
 
 
 def _score_pool_settings():
@@ -197,6 +292,7 @@ def train_align(
     spectrum_initialization=None,
     alignment_initialization=None,
     candidate_distillation: CandidateDistillation | None = None,
+    graphormer_runtime=None,
 ):
     if seed < 0:
         raise ValueError("seed must be a non-negative integer")
@@ -351,8 +447,20 @@ def train_align(
     kind = getattr(config.model, 'type', 'gine')
     fingerprint_model = kind == 'fingerprint'
     uses_fingerprints = kind in ('fingerprint', 'gine_fingerprint')
-    if kind not in ('gine', 'fingerprint', 'gine_fingerprint'):
+    graphormer_model = kind == 'graphormer'
+    if kind not in ('gine', 'fingerprint', 'gine_fingerprint', 'graphormer'):
         raise ValueError('Unknown alignment model type')
+    if graphormer_model:
+        _validate_graphormer_recipe(
+            batch_size=batch_size,
+            align_settings=config.train.align.to_dict(),
+            candidate_settings=candidate_settings,
+            augmentation_settings=config.augmentation.to_dict(),
+            score_pool_enabled=score_pool_enabled,
+        )
+        formal_model_type(config.model.to_dict())
+        if spec_encoder is not None or fingerprint_inputs is not None or fingerprint_smiles is not None:
+            raise ValueError('Graphormer alignment requires fresh spectrum construction and graph inputs')
     if parent_initialization_enabled:
         if (kind != 'gine' or spec_encoder is not None or uses_fingerprints
                 or score_pool_enabled or spectrum_initialization is not None
@@ -437,8 +545,19 @@ def train_align(
 
     logging.info("1. 初始化数据集与 DataLoader...")
     # 使用自定义的 AlignGraphDataset (继承自 TrainDataset)
-    dataset_class = {'gine': AlignGraphDataset, 'fingerprint': FingerprintAlignmentDataset,
+    dataset_class = {'gine': AlignGraphDataset, 'graphormer': AlignGraphDataset,
+                     'fingerprint': FingerprintAlignmentDataset,
                      'gine_fingerprint': GraphFingerprintAlignmentDataset}[kind]
+    graphormer_settings = None
+    train_graphormer_cache = val_graphormer_cache = None
+    val_graphormer_settings = None
+    if graphormer_model:
+        relation_runtime = graphormer_runtime or _graphormer_runtime_pair()
+        if set(relation_runtime) != {"train", "validation"}:
+            raise ValueError("Graphormer relation runtime must contain separate train and validation bindings")
+        train_graphormer_settings, train_graphormer_cache = relation_runtime["train"]
+        val_graphormer_settings, val_graphormer_cache = relation_runtime["validation"]
+        graphormer_settings = train_graphormer_settings
     def dataset_extra(split):
         if not uses_fingerprints:
             return {}
@@ -454,6 +573,8 @@ def train_align(
         graph_cache_size=0 if fingerprint_model else graph_cache_size,
         full_spectra=formal_fulltrain,
         graph_policy=config.model.mol_encoder.graph_policy,
+        **({'graphormer_settings': graphormer_settings, 'graphormer_cache': train_graphormer_cache}
+           if graphormer_model else {}),
         **({"augment_config": config.augmentation.to_dict()} if formal_fulltrain else {}),
         **dataset_extra('train'),
     )
@@ -465,6 +586,8 @@ def train_align(
         graph_cache_size=0 if fingerprint_model else graph_cache_size,
         full_spectra=formal_fulltrain,
         graph_policy=config.model.mol_encoder.graph_policy,
+        **({'graphormer_settings': val_graphormer_settings, 'graphormer_cache': val_graphormer_cache}
+           if graphormer_model else {}),
         **({"augment_config": config.augmentation.to_dict()} if formal_fulltrain else {}),
         **dataset_extra('validation'),
     )
@@ -494,7 +617,8 @@ def train_align(
         logging.info("Alignment mass blocks: queries=%s batch=%s block=%s mass_sha256=%s",
                      len(smiles), batch_size, config.train.align.mass_block_size, sampler.mass_sha256)
     if candidate_settings["enabled"]:
-        candidate_dataset_class = {'gine': CandidateAlignDataset, 'fingerprint': CandidateFingerprintDataset,
+        candidate_dataset_class = {'gine': CandidateAlignDataset, 'graphormer': CandidateAlignDataset,
+                                   'fingerprint': CandidateFingerprintDataset,
                                    'gine_fingerprint': CandidateGraphFingerprintDataset}[kind]
         train_dataset = candidate_dataset_class(
             train_dataset, training_candidates,
@@ -539,7 +663,7 @@ def train_align(
     logging.info("2. 初始化模型...")
 
     has_pretrained_spec = spec_encoder is not None
-    if uses_fingerprints or graph_context:
+    if uses_fingerprints or graph_context or graphormer_model:
         model = build_formal_alignment({key: value for key, value in config.model.to_dict().items()
                                         if key != 'spectrum_auxiliary'})
     else:
@@ -612,7 +736,8 @@ def train_align(
                 "inherited_weights": False,
                 "state_dict_sha256": initial_state_sha256,
                 "model_type": getattr(config.model, "type", "gine"),
-                "construction": ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"],
+                "construction": (["GraphormerAlignmentModel"] if graphormer_model else
+                                  ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"]),
                 "construction_order_note": (
                     "This records the train_align construction order (molecular encoder, then spectrum encoder); "
                     "formal checkpoint-loader construction order is not a training-order claim."
@@ -641,7 +766,8 @@ def train_align(
                 "parameter_names": model_parameter_names,
                 "parameter_names_sha256": parameter_names_sha256(model_parameter_names),
                 "model_type": getattr(config.model, "type", "gine"),
-                "construction": ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"],
+                "construction": (["GraphormerAlignmentModel"] if graphormer_model else
+                                  ["GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel"]),
                 "construction_order_note": (
                     "This records the train_align construction order (molecular encoder, then spectrum encoder); "
                     "formal checkpoint-loader construction order is not a training-order claim."
@@ -1337,6 +1463,17 @@ def main():
     kind = getattr(config.model, 'type', 'gine')
     fingerprint_model = kind == 'fingerprint'
     uses_fingerprints = kind in ('fingerprint', 'gine_fingerprint')
+    graphormer_model = kind == 'graphormer'
+    if graphormer_model:
+        try:
+            formal_model_type(config.model.to_dict())
+        except ValueError as error:
+            parser.error(str(error))
+        if (not args.formal_fulltrain or args.pretrained_spec or not args.validation_index
+                or not args.validation_graph_cache or not args.candidate_training_input
+                or any((args.fingerprint_training_index, args.training_fingerprint_cache,
+                        args.validation_fingerprint_cache))):
+            parser.error('Graphormer requires fresh formal full training, natural candidates, and an audited graph cache')
     fingerprint_paths = (args.fingerprint_training_index, args.training_fingerprint_cache, args.validation_fingerprint_cache)
     if any(fingerprint_paths) != uses_fingerprints or (uses_fingerprints and not all(fingerprint_paths)):
         parser.error('Fingerprint model and all three fixed input paths must be provided together')
@@ -1365,6 +1502,23 @@ def main():
         parser.error("Score-pool training requires --score-pool-refresh-root")
     if not args.score_pool_training_input and args.score_pool_refresh_root is not None:
         parser.error("--score-pool-refresh-root requires --score-pool-training-input")
+    graphormer_runtime = None
+    graphormer_runtime_receipt = None
+    graphormer_training_runtime_receipt = None
+    if graphormer_model:
+        try:
+            _validate_graphormer_recipe(
+                batch_size=args.batch_size,
+                align_settings=config.train.align.to_dict(),
+                candidate_settings=candidate_settings,
+                augmentation_settings=config.augmentation.to_dict(),
+                score_pool_enabled=score_pool_enabled,
+            )
+            graphormer_runtime = _graphormer_runtime_pair()
+        except ValueError as error:
+            parser.error(str(error))
+        graphormer_runtime_receipt = _graphormer_runtime_receipt(graphormer_runtime["validation"])
+        graphormer_training_runtime_receipt = _graphormer_runtime_receipt(graphormer_runtime["train"])
     args.exclude_val_query_indices = sorted(set(args.exclude_val_query_indices))
     if any(index < 0 for index in args.exclude_val_query_indices):
         parser.error("--exclude-val-query-indices must contain non-negative integers")
@@ -1468,6 +1622,14 @@ def main():
         graph_cache = None
         if args.validation_graph_cache:
             graph_cache, graph_receipt = load_validation_graph_cache(args.validation_index, index, args.validation_graph_cache)
+        graphormer_validation_settings = None
+        graphormer_validation_cache = None
+        if kind == 'graphormer':
+            if graphormer_runtime is None:
+                raise ValueError('Graphormer validation relation runtime was not prepared before loading data')
+            graphormer_validation_settings, graphormer_validation_cache = graphormer_runtime['validation']
+            if graph_cache is None:
+                raise ValueError('Graphormer retrieval validation requires the audited graph cache')
         if uses_fingerprints:
             receipt = fingerprint_inputs['validation']['cache']
             validator_class = FingerprintRetrievalValidator if fingerprint_model else GraphFingerprintRetrievalValidator
@@ -1479,6 +1641,9 @@ def main():
                 **({} if fingerprint_model else {'graph_cache': graph_cache}))
         else:
             validator_kwargs = {"graph_cache": graph_cache, **metadata_extra}
+            if graphormer_validation_settings is not None:
+                validator_kwargs['graphormer_settings'] = graphormer_validation_settings
+                validator_kwargs['graphormer_cache'] = graphormer_validation_cache
             if weight_averaging["enabled"]:
                 validator_kwargs["index_binding"] = {
                     "path": str(args.validation_index.resolve()), "sha256": sha256_file(args.validation_index),
@@ -1574,6 +1739,7 @@ def main():
         spectrum_condition_metadata=spectrum_condition_metadata,
         spectrum_targets=spectrum_targets,
         spectrum_initialization=args.spectrum_initialization,
+        graphormer_runtime=graphormer_runtime,
         selection_metadata={
             "dataset_type": args.dataset_type,
             "candidate_training_input": candidate_input_fingerprint,
@@ -1600,6 +1766,10 @@ def main():
                if condition_metadata_receipts is not None else {}),
             **({'candidate_distillation_manifest': candidate_distillation_manifest_fingerprint}
                if candidate_distillation_manifest_fingerprint is not None else {}),
+            **({'graphormer_relations': graphormer_runtime_receipt}
+               if graphormer_runtime_receipt is not None else {}),
+            **({'graphormer_training_relations': graphormer_training_runtime_receipt}
+               if graphormer_training_runtime_receipt is not None else {}),
         },
         alignment_initialization=parent_cli_settings,
         candidate_distillation=candidate_distillation,

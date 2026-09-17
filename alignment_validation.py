@@ -15,6 +15,7 @@ from SpecEmbedding.utils.fingerprint_validation import FingerprintRetrievalValid
 from SpecEmbedding.utils.formal_alignment import fingerprint_input_bits, formal_model_type, load_formal_alignment
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.graph_fingerprint_validation import GraphFingerprintRetrievalValidator
+from SpecEmbedding.utils.grouped_retrieval_formal import _graphormer_relation_runtime
 from SpecEmbedding.utils.massspecgym_v15 import write_json
 from SpecEmbedding.utils.optimization_audit import audit_snapshot
 from SpecEmbedding.utils.retrieval_validation import (
@@ -84,7 +85,18 @@ def main(argv=None):
     index = load_validation_index(args.index, args.data_path, config.fulltrain.expected_counts.to_dict(),
                                   config.fulltrain.exclude_val_query_indices, config.data.tokenizer.to_dict())
     selection = json.loads((args.checkpoint.parent / "alignment_selection.json").read_text())
-    kind = formal_model_type(selection['model_config']) if args.checkpoint_model_config else 'gine'
+    selection_kind = formal_model_type(selection['model_config'])
+    kind = selection_kind if args.checkpoint_model_config else 'gine'
+    if selection_kind == 'graphormer' and not args.checkpoint_model_config:
+        raise ValueError('Graphormer validation requires --checkpoint-model-config')
+    if selection_kind == 'graphormer' and args.graph_cache is None:
+        raise ValueError('Graphormer validation requires the audited graph cache')
+    graphormer_settings = graphormer_cache = graphormer_receipt = None
+    if selection_kind == 'graphormer':
+        graphormer_settings, graphormer_cache, graphormer_receipt = _graphormer_relation_runtime(
+            selection['model_config'], config.retrieval_validation.to_dict())
+        if selection.get('graphormer_relations') != graphormer_receipt:
+            raise ValueError('Graphormer relation binding differs from the selected checkpoint')
     adduct_settings = adduct_model_settings(selection['model_config'])
     if (adduct_settings is not None) != bool(args.spectrum_metadata_cache):
         raise ValueError('Baseline adduct model and explicit observed metadata disagree')
@@ -163,7 +175,9 @@ def main(argv=None):
             fingerprint_provenance=expected_cache['provenance'], index_sha256=sha256_file(args.index), **control,
             **({} if kind == 'fingerprint' else {'graph_cache': graph_cache}))
     else:
-        validator = AlignmentRetrievalValidator(index, config.retrieval_validation, args.output, graph_cache=graph_cache, **control)
+        validator = AlignmentRetrievalValidator(
+            index, config.retrieval_validation, args.output, graph_cache=graph_cache,
+            graphormer_settings=graphormer_settings, graphormer_cache=graphormer_cache, **control)
     args.output.mkdir(parents=True)
     setup_logging(args.output / "validation.log")
     device = resolve_device(args.device)
@@ -209,6 +223,8 @@ def main(argv=None):
         extra.update(saved_score_audit="passed", snapshot_sha256=sha256_file(snapshot))
     if model_receipt is not None:
         extra['checkpoint_model'] = model_receipt
+    if graphormer_receipt is not None:
+        extra['graphormer_relations'] = graphormer_receipt
     if fingerprint_input is not None:
         extra['validation_fingerprint_cache'] = fingerprint_input['cache']
     if metadata is not None:

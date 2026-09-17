@@ -122,10 +122,13 @@ class CandidateAlignDataset(Dataset):
         graphs = []
         for molecule in sampled.molecule_indices:
             graph = self._graph(int(molecule))
-            if self.base.is_augment and np.random.random() < self.base.augment_config["prob"]:
-                graphs.append(self.base.aug_mol(graph))
+            if getattr(self.base, "graphormer_settings", None) is None:
+                graphs.append(self.base.aug_mol(graph) if self.base.is_augment
+                              and np.random.random() < self.base.augment_config["prob"] else graph.clone())
+            elif self.base.is_augment and np.random.random() < self.base.augment_config["prob"]:
+                graphs.append(self.base.prepare_mol_graph(self.base.aug_mol(graph), augmented=True))
             else:
-                graphs.append(graph.clone())
+                graphs.append(self.base.prepare_mol_graph(graph, augmented=False))
         if hasattr(self, 'spectrum_condition_metadata'):
             adduct_id = int(self.adduct_ids_by_dataset[index])
             collision_energy = float(self.collision_energy_by_dataset[index])

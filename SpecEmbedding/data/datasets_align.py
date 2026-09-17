@@ -7,6 +7,11 @@ from torch_geometric.data import Batch
 from SpecEmbedding.data.datasets import TrainDataset
 from SpecEmbedding.data.graph_utils import smiles_to_graph
 from SpecEmbedding.utils.graph_augmentation import sample_edge_mask, validate_edge_mask_mode
+from SpecEmbedding.utils.graphormer_relations import (
+    GraphormerRelationCache,
+    GraphormerRelationSettings,
+    prepare_graph,
+)
 
 
 class AlignGraphDataset(TrainDataset):
@@ -14,12 +19,29 @@ class AlignGraphDataset(TrainDataset):
     质谱-分子图对齐数据集。
     将 SMILES 转换为 PyG 的 Data 对象，用于 GNN (如 GINE) 训练。
     """
-    def __init__(self, *args, graph_cache_size: int = 0, full_spectra: bool = False, graph_policy=None, **kwargs):
+    def __init__(self, *args, graph_cache_size: int = 0, full_spectra: bool = False, graph_policy=None,
+                 graphormer_settings=None, graphormer_cache=None, **kwargs):
         super().__init__(*args, **kwargs)
         if graph_cache_size < -1:
             raise ValueError("graph_cache_size must be -1, 0, or a positive integer")
         self.graph_cache_size = graph_cache_size
         self.graph_policy = graph_policy
+        if graphormer_settings is None and graphormer_cache is not None:
+            raise ValueError("Graphormer relation cache requires explicit relation settings")
+        if graphormer_settings is not None:
+            self.graphormer_settings = (
+                graphormer_settings if isinstance(graphormer_settings, GraphormerRelationSettings)
+                else GraphormerRelationSettings(**dict(graphormer_settings))
+            )
+            if graphormer_cache is None:
+                raise ValueError("Graphormer relation cache capacity must be explicit")
+            if not isinstance(graphormer_cache, GraphormerRelationCache):
+                raise TypeError("graphormer_cache must be a GraphormerRelationCache")
+            if graphormer_cache.settings != self.graphormer_settings:
+                raise ValueError("Graphormer relation cache/settings differ")
+        else:
+            self.graphormer_settings = None
+        self.graphormer_cache = graphormer_cache
         self.edge_mask_mode = validate_edge_mask_mode(self.augment_config.get("edge_mask_mode"))
         self._mol_cache = OrderedDict()
         self.full_spectra = full_spectra
@@ -56,6 +78,8 @@ class AlignGraphDataset(TrainDataset):
         数据增强：图结构扰动
         """
         mol_graph = item.clone()
+        if getattr(self, "graphormer_settings", None) is not None and not hasattr(mol_graph, "stable_node_ids"):
+            mol_graph.stable_node_ids = torch.arange(mol_graph.x.shape[0], dtype=torch.long)
         # [新增] 图结构扰动 (Graph Structure Perturbation)
         # A. 节点丢弃 (Node Dropping)
         if self.augment_config.get("node_drop_rate", 0) > 0:
@@ -71,6 +95,8 @@ class AlignGraphDataset(TrainDataset):
 
                 # 更新节点特征
                 mol_graph.x = mol_graph.x[node_mask]
+                if hasattr(mol_graph, 'stable_node_ids'):
+                    mol_graph.stable_node_ids = mol_graph.stable_node_ids[node_mask]
                 if hasattr(mol_graph, 'node_mass'):
                     mol_graph.node_mass = mol_graph.node_mass[node_mask]
 
@@ -100,6 +126,20 @@ class AlignGraphDataset(TrainDataset):
                 mol_graph.edge_attr = mol_graph.edge_attr[edge_mask]
         return mol_graph
 
+    def prepare_mol_graph(self, graph, *, augmented: bool):
+        """Attach Graphormer relations after augmentation, in the worker process.
+
+        The ordinary GINE path returns a clone with the historical fields only.
+        The Graphormer path prepares CPU relations from the exact graph view so
+        node dropping/edge masking cannot reuse canonical relations.
+        """
+        graph = graph.clone()
+        if getattr(self, "graphormer_settings", None) is None:
+            return graph
+        if not hasattr(graph, "stable_node_ids"):
+            graph.stable_node_ids = torch.arange(graph.x.shape[0], dtype=torch.long)
+        return prepare_graph(graph, cache=self.graphormer_cache, settings=self.graphormer_settings)
+
     def full_spectrum_item(self, index):
         """Read one complete-spectrum item with the existing spectral augmentation."""
         if not self.full_spectra:
@@ -125,10 +165,15 @@ class AlignGraphDataset(TrainDataset):
             ints.append(torch.tensor(spec_view[1], dtype=torch.float32))
             masks.append(torch.tensor(spec_view[2], dtype=torch.bool))
 
-            if self.is_augment and np.random.random() < self.augment_config["prob"]:
-                mols.append(self.aug_mol(mol))
+            if getattr(self, "graphormer_settings", None) is None:
+                # Keep the legacy GINE graph object/RNG path byte-for-byte: the
+                # relation opt-in must not add a clone or a transient PyG key.
+                mols.append(self.aug_mol(mol) if self.is_augment and np.random.random() < self.augment_config["prob"]
+                            else mol.clone())
+            elif self.is_augment and np.random.random() < self.augment_config["prob"]:
+                mols.append(self.prepare_mol_graph(self.aug_mol(mol), augmented=True))
             else:
-                mols.append(mol.clone())
+                mols.append(self.prepare_mol_graph(mol, augmented=False))
 
         mzs = torch.stack(mzs, dim=0)
         ints = torch.stack(ints, dim=0)

@@ -14,7 +14,8 @@ from SpecEmbedding.loss_align import (
 from SpecEmbedding.models_align import GINEEncoder, SpecMolAlignModel
 from SpecEmbedding.models_fingerprint import FingerprintAlignmentModel
 from SpecEmbedding.models_graph_fingerprint import GraphFingerprintAlignmentModel, validate_fingerprint_residual
-from SpecEmbedding.models_precursor_delta import build_spectrum_encoder, validate_spectrum_config
+from SpecEmbedding.models_graphormer import GraphormerAlignmentModel, normalize_graphormer_config
+from SpecEmbedding.models_precursor_delta import SPEC_FIELDS, build_spectrum_encoder, validate_spectrum_config
 from SpecEmbedding.models_spectrum_conditioning import validate_spectrum_conditioning
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.spectrum_condition_metadata import (
@@ -24,6 +25,7 @@ from SpecEmbedding.utils.spectrum_condition_metadata import (
 ALIGN_FIELDS = {'final_dim', 'dropout_rate', 'tau'}
 GINE_FIELDS = {'emb_dim', 'n_layers', 'dropout_rate', 'size_feature_dim', 'norm_type', 'norm_eps', 'graph_policy'}
 FINGERPRINT_FIELDS = {'input_bits', 'hidden_dim', 'emb_dim', 'dropout_rate', 'norm_eps', 'graph_policy'}
+GRAPHORMER_PARENT_FIELDS = GINE_FIELDS
 
 
 def formal_model_type(model_config):
@@ -31,13 +33,17 @@ def formal_model_type(model_config):
     if not isinstance(model_config, dict):
         raise ValueError('Incomplete formal model configuration')
     kind = model_config.get('type', 'gine')
-    if kind not in ('gine', 'fingerprint', 'gine_fingerprint'):
+    if kind not in ('gine', 'fingerprint', 'gine_fingerprint', 'graphormer'):
         raise ValueError('Unknown formal alignment model type')
     fields = {'spec_encoder', 'mol_encoder', 'align'}
     if 'type' in model_config:
         fields.add('type')
     if kind == 'gine_fingerprint':
         fields.add('fingerprint_residual')
+    if kind == 'graphormer':
+        fields.add('graphormer')
+        if set(model_config) != {'type', 'spec_encoder', 'mol_encoder', 'align', 'graphormer'}:
+            raise ValueError('A33 Graphormer cannot combine optional alignment branches')
     if 'spectrum_auxiliary' in model_config:
         from SpecEmbedding.models_spectrum_aux import auxiliary_model_settings
 
@@ -63,6 +69,23 @@ def formal_model_type(model_config):
         fields.add('inbatch_sigmoid')
     if set(model_config) != fields:
         raise ValueError('Incomplete formal model configuration')
+    if kind == 'graphormer':
+        if set(model_config['mol_encoder']) != GRAPHORMER_PARENT_FIELDS:
+            raise ValueError('Graphormer must retain the complete A12 parent molecular configuration')
+        if model_config['mol_encoder']['graph_policy'] != 'rdkit_sanitized':
+            raise ValueError('Graphormer requires the rdkit_sanitized graph policy')
+        normalized = normalize_graphormer_config(
+            model_config['graphormer'], parent_mol_config=model_config['mol_encoder'])
+        if normalized != model_config['graphormer']:
+            raise ValueError('Graphormer configuration is not canonical or is incomplete')
+        if normalized['hidden_dim'] != model_config['mol_encoder']['emb_dim']:
+            raise ValueError('Graphormer width must match the A12 molecular embedding width')
+        validate_spectrum_config(model_config['spec_encoder'])
+        if set(model_config['spec_encoder']) != SPEC_FIELDS:
+            raise ValueError('Graphormer A33 must retain the plain A12 spectrum encoder configuration')
+        if set(model_config['align']) != ALIGN_FIELDS:
+            raise ValueError('Incomplete Graphormer alignment fields')
+        return kind
     if kind == 'gine_fingerprint':
         validate_fingerprint_residual(model_config['fingerprint_residual'])
     validate_spectrum_config(model_config['spec_encoder'])
@@ -85,7 +108,7 @@ def formal_model_type(model_config):
 
 def fingerprint_input_bits(model_config):
     kind = formal_model_type(model_config)
-    if kind == 'gine':
+    if kind in ('gine', 'graphormer'):
         return None
     return model_config['fingerprint_residual' if kind == 'gine_fingerprint' else 'mol_encoder']['input_bits']
 
@@ -227,6 +250,13 @@ def _validate_continuation_selection(selection):
 
 def build_formal_alignment(model_config):
     kind = formal_model_type(model_config)
+    if kind == 'graphormer':
+        parent = {key: copy.deepcopy(value) for key, value in model_config.items()
+                  if key not in {'type', 'graphormer'}}
+        return GraphormerAlignmentModel(
+            parent_model_config=parent,
+            graphormer_config=copy.deepcopy(model_config['graphormer']),
+        )
     if 'spectrum_auxiliary' in model_config:
         from SpecEmbedding.models_spectrum_aux import attach_spectrum_auxiliary
 

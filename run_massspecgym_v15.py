@@ -459,6 +459,59 @@ def _validate_continuation_scope(args, runtime_config):
     return "A31"
 
 
+def _validate_graphormer_scope(runtime_config, *, molecule_input, candidate_settings,
+                               score_pool_settings):
+    """Validate the final A33 recipe after all runner overrides are applied."""
+    if molecule_input != "graphormer":
+        return
+    align = runtime_config.get("train", {}).get("align", {})
+    augmentation = runtime_config.get("augmentation", {})
+    expected_align = {
+        "batching": "mass_blocks",
+        "mass_block_size": 32,
+        "batch_size": 128,
+    }
+    if any(align.get(name) != expected for name, expected in expected_align.items()):
+        raise ValueError("Graphormer requires the registered A33 batch128 mass-block/32 recipe")
+    if candidate_settings != {
+        "enabled": True,
+        "negative_count": 16,
+        "loss_weight": 2.0,
+        "pool_cache_size": 128,
+        "graph_cache_size": 10000,
+    }:
+        raise ValueError("Graphormer requires the registered A33 natural 16-candidate loss-weight-2 recipe")
+    if score_pool_settings.get("enabled") is not False:
+        raise ValueError("Graphormer cannot combine score-pool candidate training")
+    if align.get("weight_averaging", {}).get("enabled", False):
+        raise ValueError("Graphormer cannot combine weight averaging")
+    if align.get("parent_initialization", {}).get("enabled", False):
+        raise ValueError("Graphormer requires fresh initialization")
+    if align.get("candidate_distillation", {}).get("enabled", False):
+        raise ValueError("Graphormer cannot combine candidate distillation")
+    if align.get("spectrum_initialization") is not None:
+        raise ValueError("Graphormer cannot combine spectrum pretraining")
+    if (augmentation.get("edge_mask_mode") != "independent_rows"
+            or float(augmentation.get("node_drop_rate", float("nan"))) != 0.1
+            or float(augmentation.get("edge_mask_rate", float("nan"))) != 0.1):
+        raise ValueError("Graphormer requires independent_rows graph augmentation at node/edge rate 0.1")
+    train_relations = align.get("graphormer_relations")
+    validation_relations = runtime_config.get("retrieval_validation", {}).get("graphormer_relations")
+    fields = {"backend", "source_fingerprint", "schema_version", "cache_max_bytes"}
+    if (not isinstance(train_relations, dict) or not isinstance(validation_relations, dict)
+            or set(train_relations) != fields or set(validation_relations) != fields):
+        raise ValueError("Graphormer requires explicit train and validation relation runtime settings")
+    semantic_fields = fields - {"cache_max_bytes"}
+    if any(train_relations.get(name) != validation_relations.get(name) for name in semantic_fields):
+        raise ValueError("Graphormer train and validation relation settings differ")
+    for relation in (train_relations, validation_relations):
+        fingerprint = relation["source_fingerprint"]
+        if (not isinstance(fingerprint, str) or len(fingerprint) != 64
+                or any(char not in "0123456789abcdef" for char in fingerprint)
+                or type(relation["cache_max_bytes"]) is not int or relation["cache_max_bytes"] <= 0):
+            raise ValueError("Graphormer relation runtime has an invalid source fingerprint or cache capacity")
+
+
 def _load_condition_receipts(data_path, root, counts, exclusions, tokenizer_config, settings, index=None):
     metadata = {
         split: load_spectrum_condition_cache(
@@ -594,9 +647,10 @@ def preflight(args):
                 or set(config.model.spec_encoder.to_dict()) != {'embedding_dim', 'n_head', 'n_layer',
                                                                'dim_feedward', 'dim_target', 'feedward_activation'}):
             raise ValueError('Clean pretraining requires the original GINE optimization with complete prepared inputs')
+    graphormer_model = getattr(args, 'molecule_input', 'gine') == 'graphormer'
     fingerprint_model = getattr(args, 'molecule_input', 'gine') == 'fingerprint'
     uses_fingerprints = getattr(args, 'molecule_input', 'gine') in ('fingerprint', 'gine_fingerprint')
-    independent_baseline = getattr(args, 'checkpoint_model_config', False) or uses_fingerprints
+    independent_baseline = getattr(args, 'checkpoint_model_config', False) or uses_fingerprints or graphormer_model
     auxiliary_settings = auxiliary_model_settings(config.model.to_dict())
     auxiliary_training_weight(config.model.to_dict(), config.train.align.to_dict())
     target_path = getattr(args, 'spectrum_target_cache', None)
@@ -641,6 +695,16 @@ def preflight(args):
         raise ValueError('Independent baseline construction requires optimization and a prepared full validation index')
     if config.fulltrain.v15.graph_policy != "rdkit_sanitized" or config.fulltrain.v15.alignment_seed != 42:
         raise ValueError("Approved v1.5 protocol requires sanitized graphs and alignment seed 42")
+    if graphormer_model:
+        if (not getattr(args, 'optimize_alignment', False)
+                or getattr(args, 'prepared_data', None) is None
+                or getattr(args, 'prepared_validation_index', None) is None
+                or getattr(args, 'validation_graph_cache', None) is None
+                or getattr(args, 'alignment_training_candidates', None) is None
+                or not getattr(args, 'checkpoint_model_config', False)
+                or uses_fingerprints):
+            raise ValueError('Graphormer requires fresh formal training, natural candidates and an audited graph cache')
+        formal_model_type(config.model.to_dict())
     if config.fulltrain.v15.audit_workers < 1:
         raise ValueError("Candidate audit requires at least one CPU worker")
     validate_baseline_scope(config.fulltrain)
@@ -663,6 +727,8 @@ def preflight(args):
     elif getattr(args, 'molecule_input', 'gine') == 'gine_fingerprint':
         runtime_config['model']['type'] = 'gine_fingerprint'
         runtime_config['model']['fingerprint_residual'] = config.graph_fingerprint_residual.to_dict()
+    elif getattr(args, 'molecule_input', 'gine') == 'graphormer':
+        runtime_config['model']['type'] = 'graphormer'
     if formal_model_type(runtime_config['model']) != getattr(args, 'molecule_input', 'gine'):
         raise ValueError('Molecule input argument differs from the model configuration')
     _validate_continuation_scope(args, runtime_config)
@@ -901,6 +967,12 @@ def preflight(args):
     # been applied to runtime_config.  This closes the mutation window between
     # the early cheap gate and the manifest that will be handed to train_align.
     _validate_continuation_scope(args, runtime_config)
+    _validate_graphormer_scope(
+        runtime_config,
+        molecule_input=getattr(args, "molecule_input", "gine"),
+        candidate_settings=candidate_settings,
+        score_pool_settings=score_pool_settings,
+    )
     if metadata_path is not None:
         _, receipts = load_spectrum_metadata(args.prepared_data, metadata_path,
             counts=config.fulltrain.expected_counts.to_dict(), exclusions=config.fulltrain.exclude_val_query_indices,
@@ -1290,7 +1362,9 @@ def main(argv=None):
     parser.add_argument("--baseline-checkpoint", type=Path, help="Frozen v1.5 seed42 baseline for the alignment optimization branch")
     parser.add_argument("--checkpoint-model-config", action="store_true",
                         help="Build the baseline from its own verified model configuration, sharing the full data protocol")
-    parser.add_argument('--molecule-input', choices=('gine', 'fingerprint', 'gine_fingerprint'), default='gine')
+    parser.add_argument('--molecule-input', choices=('gine', 'fingerprint', 'gine_fingerprint', 'graphormer'),
+                        default=None,
+                        help='Molecular tower; omitted means the explicit model.type in the pinned config')
     parser.add_argument('--fingerprint-training-index', type=Path)
     parser.add_argument('--training-fingerprint-cache', type=Path)
     parser.add_argument('--validation-fingerprint-cache', type=Path)
@@ -1321,6 +1395,8 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--write-preflight", action="store_true")
     args = parser.parse_args(argv)
+    if args.molecule_input is None:
+        args.molecule_input = getattr(config.model, 'type', 'gine')
     fp_paths = (args.fingerprint_training_index, args.training_fingerprint_cache, args.validation_fingerprint_cache)
     uses_fingerprints = args.molecule_input in ('fingerprint', 'gine_fingerprint')
     if (uses_fingerprints != any(fp_paths) or (uses_fingerprints and not all(fp_paths))):

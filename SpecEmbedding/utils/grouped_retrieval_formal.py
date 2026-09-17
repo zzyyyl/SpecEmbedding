@@ -23,6 +23,7 @@ from SpecEmbedding.utils.formal_alignment import (
     load_formal_alignment,
 )
 from SpecEmbedding.utils.fulltrain import sha256_file
+from SpecEmbedding.utils.graphormer_relations import GraphormerRelationCache, GraphormerRelationSettings
 from SpecEmbedding.utils.grouped_retrieval_encoding import encode_test_scores, test_molecules
 from SpecEmbedding.utils.grouped_retrieval_inputs import load_test_inputs
 from SpecEmbedding.utils.grouped_retrieval_prediction import (
@@ -50,12 +51,18 @@ _FORMAL_SOURCE_MODULES = (
     'SpecEmbedding.models_adduct',
     'SpecEmbedding.models_attention_pool',
     'SpecEmbedding.models_graph_context',
+    'SpecEmbedding.models_graphormer',
     'SpecEmbedding.models_spectrum_aux',
     'SpecEmbedding.models_qk_norm',
     'SpecEmbedding.models_spectrum_conditioning',
     'SpecEmbedding.utils.spectrum_condition_metadata',
     'SpecEmbedding.utils.grouped_retrieval_query_binding',
+    'SpecEmbedding.utils.graphormer_relations',
 )
+
+_GRAPHORMER_RELATION_FIELDS = {
+    'backend', 'source_fingerprint', 'schema_version', 'cache_max_bytes',
+}
 
 
 def _read_json(path):
@@ -257,6 +264,43 @@ def _resolve_retrieval_settings(params_path, settings):
     return pinned, receipt
 
 
+def _graphormer_relation_runtime(model_config, retrieval_settings):
+    """Build the relation cache only from an explicit, pinned evaluator block.
+
+    The molecular model records the architectural bucket limits.  Backend,
+    implementation fingerprint, schema and cache capacity belong to the
+    evaluator/runtime contract and therefore must be present in the pinned
+    ``retrieval_validation.graphormer_relations`` mapping.  This keeps an old
+    GINE params file unchanged while preventing a Graphormer run from silently
+    receiving the relation module's defaults.
+    """
+    if formal_model_type(model_config) != 'graphormer':
+        return None, None, None
+    raw = retrieval_settings.get('graphormer_relations')
+    if not isinstance(raw, dict) or set(raw) != _GRAPHORMER_RELATION_FIELDS:
+        raise ValueError(
+            'Graphormer evaluator requires retrieval_validation.graphormer_relations '
+            'with backend, source_fingerprint, schema_version and cache_max_bytes')
+    if (not isinstance(raw['source_fingerprint'], str) or len(raw['source_fingerprint']) != 64
+            or set(raw['source_fingerprint']) - set('0123456789abcdef')):
+        raise ValueError('Graphormer relation source_fingerprint must be a lowercase SHA-256 digest')
+    if (type(raw['cache_max_bytes']) is not int or raw['cache_max_bytes'] <= 0):
+        raise ValueError('Graphormer relation cache_max_bytes must be a positive integer')
+    graph_config = model_config['graphormer']
+    relation_settings = GraphormerRelationSettings(
+        max_distance=graph_config['max_distance'], max_degree=graph_config['max_degree'],
+        max_hops=graph_config['max_hops'], backend=raw['backend'],
+        source_fingerprint=raw['source_fingerprint'], schema_version=raw['schema_version'])
+    relation_cache = GraphormerRelationCache(relation_settings, max_bytes=raw['cache_max_bytes'])
+    if relation_cache.implementation_fingerprint != raw['source_fingerprint']:
+        raise ValueError('Graphormer relation source_fingerprint differs from the loaded implementation')
+    return relation_settings, relation_cache, {
+        'settings': relation_settings.as_dict(),
+        'cache_max_bytes': relation_cache.max_bytes,
+        'implementation_fingerprint': relation_cache.implementation_fingerprint,
+    }
+
+
 def _selection_protocol(index, manifest, selection):
     audit = selection.get('fulltrain_audit')
     if not isinstance(audit, dict):
@@ -336,13 +380,13 @@ def _load_fixed_caches(index, index_path, model_config, selection, *, graph_cach
     dataset_sha = index['dataset_manifest_sha256']
     graph, graph_receipt = None, None
     bits, fp, fp_receipt = None, None, None
-    if kind == 'gine' and fingerprint_cache is not None:
-        raise ValueError('GINE formal prediction cannot receive a fingerprint cache')
+    if kind in ('gine', 'graphormer') and fingerprint_cache is not None:
+        raise ValueError(f'{kind} formal prediction cannot receive a fingerprint cache')
     if kind == 'fingerprint' and graph_cache is not None:
         raise ValueError('Fingerprint formal prediction cannot receive a graph cache')
-    if kind in ('gine', 'gine_fingerprint'):
+    if kind in ('gine', 'gine_fingerprint', 'graphormer'):
         if graph_cache is None:
-            raise ValueError('Formal GINE prediction requires an audited graph cache')
+            raise ValueError(f'Formal {kind} prediction requires an audited graph cache')
         provenance = graph_cache_provenance(index['mol_smiles'], index_sha256=index_sha,
                                             dataset_manifest_sha256=dataset_sha)
         graph, graph_receipt = load_graph_cache(index['mol_smiles'], graph_cache, provenance)
@@ -474,6 +518,10 @@ def _load_runtime(checkpoint, input_dir, manifest_path, freeze_path, *, device, 
         raise ValueError('Formal checkpoint selection changed during loading')
     caches = _load_fixed_caches(index, index_path, formal_receipt['model_config'], selection,
                                 graph_cache=graph_cache, fingerprint_cache=fingerprint_cache)
+    graphormer_settings, graphormer_cache, graphormer_binding = _graphormer_relation_runtime(
+        formal_receipt['model_config'], settings)
+    if graphormer_binding is not None and selection.get('graphormer_relations') != graphormer_binding:
+        raise ValueError('Graphormer relation binding differs from the selected checkpoint')
     freeze_after, _ = validate_selection_freeze(
         freeze_path, checkpoint_sha256=checkpoint_sha, selection_path=selection_path,
         model_config=formal_receipt['model_config'])
@@ -494,6 +542,8 @@ def _load_runtime(checkpoint, input_dir, manifest_path, freeze_path, *, device, 
         'freeze_receipt': freeze_receipt, 'index': index, 'manifest': manifest,
         'input_receipt': input_receipt, 'index_path': index_path, 'manifest_path': manifest_path,
         'caches': caches, 'binding': binding,
+        'graphormer_settings': graphormer_settings, 'graphormer_cache': graphormer_cache,
+        'graphormer_binding': graphormer_binding,
         'adduct_settings': formal_receipt['model_config']['spec_encoder'].get('adduct_conditioning'),
         'spectrum_conditioning': formal_receipt['model_config'].get('spectrum_conditioning'),
         'source': source, 'evaluator': evaluator,
@@ -571,6 +621,7 @@ def preflight_formal_prediction(checkpoint, input_dir, manifest_path, selection_
         'checkpoint_sha256': runtime['checkpoint_sha256'], 'model_type': runtime['model_kind'],
         'model_config': runtime['model_config'], 'formal_receipt': runtime['formal_receipt'],
         'simulation_profile': runtime.get('simulation_profile'),
+        'graphormer_relations': runtime.get('graphormer_binding'),
         'selection_freeze': runtime['freeze_receipt'], 'input_receipt': runtime['input_receipt'],
         'binding': runtime['binding'], 'source': runtime['source'], 'evaluator': runtime['evaluator'],
         'cache_receipts': {key: value for key, value in runtime['caches'].items() if key.endswith('receipt')},
@@ -620,7 +671,9 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
             torch.cuda.reset_peak_memory_stats(device)
         molecules = test_molecules(runtime['index'], runtime['model_kind'],
                                    graph_cache=runtime['caches']['graph'],
-                                   fingerprint_cache=runtime['caches']['fingerprint'])
+                                   fingerprint_cache=runtime['caches']['fingerprint'],
+                                   graphormer_settings=runtime.get('graphormer_settings'),
+                                   graphormer_cache=runtime.get('graphormer_cache'))
         cuda_event_started = torch.cuda.Event(enable_timing=True) if device.type == 'cuda' else None
         cuda_event_ended = torch.cuda.Event(enable_timing=True) if device.type == 'cuda' else None
         cuda_stream = torch.cuda.current_stream(device) if device.type == 'cuda' else None
@@ -661,6 +714,7 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
                 'model_type': runtime['model_kind'], 'model_config': runtime['model_config'],
                 'formal_receipt': runtime['formal_receipt'], 'source': runtime['source'],
                 'binding': copy.deepcopy(runtime['binding']),
+                'graphormer_relations': runtime.get('graphormer_binding'),
                 'cache_receipts': {key: value for key, value in runtime['caches'].items() if key.endswith('receipt')},
             }
             return write_prediction_artifacts(
@@ -683,6 +737,7 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
             'model_type': runtime['model_kind'], 'model_config': runtime['model_config'],
             'formal_receipt': runtime['formal_receipt'], 'source': runtime['source'],
             'binding': copy.deepcopy(runtime['binding']),
+            'graphormer_relations': runtime.get('graphormer_binding'),
             'cache_receipts': {key: value for key, value in runtime['caches'].items() if key.endswith('receipt')},
         }
         return write_prediction_artifacts(
@@ -716,6 +771,7 @@ def run_formal_prediction(checkpoint, input_dir, manifest_path, selection_freeze
                     'model_type': runtime['model_kind'], 'model_config': runtime['model_config'],
                     'formal_receipt': runtime['formal_receipt'], 'source': runtime['source'],
                     'binding': copy.deepcopy(runtime['binding']),
+                    'graphormer_relations': runtime.get('graphormer_binding'),
                     'cache_receipts': {key: value for key, value in runtime['caches'].items()
                                       if key.endswith('receipt')},
                 }

@@ -15,17 +15,26 @@ from SpecEmbedding.utils.grouped_retrieval_query_binding import validate_test_qu
 from SpecEmbedding.utils.retrieval_validation import StrictValidationMolecules
 
 
-def test_molecules(index, kind, *, graph_cache=None, fingerprint_cache=None):
-    if kind not in ('gine', 'fingerprint', 'gine_fingerprint'):
+def test_molecules(index, kind, *, graph_cache=None, fingerprint_cache=None,
+                   graphormer_settings=None, graphormer_cache=None):
+    if kind not in ('gine', 'fingerprint', 'gine_fingerprint', 'graphormer'):
         raise ValueError(f'Unknown formal molecular model type: {kind!r}')
     if (kind in ('fingerprint', 'gine_fingerprint')) != (fingerprint_cache is not None):
         raise ValueError('Molecular model and fixed fingerprint input disagree')
-    if (kind in ('gine', 'gine_fingerprint')) != (graph_cache is not None):
+    if (kind in ('gine', 'gine_fingerprint', 'graphormer')) != (graph_cache is not None):
         raise ValueError('Molecular model and audited graph input disagree')
+    if kind != 'graphormer' and (graphormer_settings is not None or graphormer_cache is not None):
+        raise ValueError('Graphormer relation settings are only valid for a graphormer model')
+    if kind == 'graphormer' and graphormer_settings is None:
+        raise ValueError('Graphormer formal prediction requires explicit relation settings')
     if kind == 'fingerprint':
         return ValidationFingerprints(fingerprint_cache)
     if kind == 'gine_fingerprint':
         return GraphFingerprintValidationMolecules(index['mol_smiles'], fingerprint_cache, graph_cache)
+    if kind == 'graphormer':
+        return StrictValidationMolecules(
+            index['mol_smiles'], graph_cache,
+            graphormer_settings=graphormer_settings, graphormer_cache=graphormer_cache)
     return StrictValidationMolecules(index['mol_smiles'], graph_cache)
 
 

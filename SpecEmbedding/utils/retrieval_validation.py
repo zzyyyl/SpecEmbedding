@@ -16,6 +16,7 @@ from SpecEmbedding.data.datasets_eval import SpecSequenceDataset, mol_collate_fn
 from SpecEmbedding.data.graph_utils import smiles_to_graph
 from SpecEmbedding.data.tokenizer import Tokenizer
 from SpecEmbedding.utils.fulltrain import sha256_file
+from SpecEmbedding.utils.graphormer_relations import GraphormerRelationCache, GraphormerRelationSettings, prepare_graph
 from SpecEmbedding.utils.massspecgym_v15 import IDENTITY_POLICY, identity, verify_dataset
 from SpecEmbedding.utils.molecule_graph_cache import graph_cache_provenance, load_graph_cache, molecule_order_sha256
 from SpecEmbedding.utils.spectrum_controls import ControlledValidationSpectra
@@ -192,9 +193,25 @@ def load_validation_graph_cache(index_path, index, directory):
 
 
 class StrictValidationMolecules(Dataset):
-    def __init__(self, smiles, graph_cache=None):
+    def __init__(self, smiles, graph_cache=None, *, graphormer_settings=None, graphormer_cache=None):
         self.smiles = smiles
         self.graph_cache = graph_cache
+        if graphormer_settings is None and graphormer_cache is not None:
+            raise ValueError('Graphormer relation cache requires explicit relation settings')
+        if graphormer_settings is not None:
+            self.graphormer_settings = (
+                graphormer_settings if isinstance(graphormer_settings, GraphormerRelationSettings)
+                else GraphormerRelationSettings(**dict(graphormer_settings))
+            )
+            if graphormer_cache is None:
+                raise ValueError('Graphormer relation cache capacity must be explicit')
+            if not isinstance(graphormer_cache, GraphormerRelationCache):
+                raise TypeError('graphormer_cache must be a GraphormerRelationCache')
+            if graphormer_cache.settings != self.graphormer_settings:
+                raise ValueError('Graphormer relation cache/settings differ')
+        else:
+            self.graphormer_settings = None
+        self.graphormer_cache = graphormer_cache
         if graph_cache is not None:
             source = graph_cache.manifest['provenance']
             if len(graph_cache) != len(smiles) or source['molecule_order_sha256'] != molecule_order_sha256(smiles):
@@ -208,6 +225,8 @@ class StrictValidationMolecules(Dataset):
                  if self.graph_cache is None else self.graph_cache[index])
         if graph is None:
             raise ValueError(f"Previously eligible validation molecule failed to encode: {self.smiles[index]}")
+        if self.graphormer_settings is not None:
+            graph = prepare_graph(graph, cache=self.graphormer_cache, settings=self.graphormer_settings)
         return {"graph": graph, "original_idx": index}
 
 
@@ -244,7 +263,8 @@ def retrieval_metrics(scores, positive, valid, top_k=(1, 5, 10, 20)):
 
 class AlignmentRetrievalValidator:
     def __init__(self, index, settings, output_dir=None, *, spectrum_control=None, control_settings=None, graph_cache=None,
-                 spectrum_metadata=None, spectrum_condition_metadata=None, index_binding=None):
+                 spectrum_metadata=None, spectrum_condition_metadata=None, index_binding=None,
+                 graphormer_settings=None, graphormer_cache=None):
         self.index = index
         self.settings = settings
         self.output_dir = Path(output_dir) if output_dir is not None else None
@@ -252,7 +272,20 @@ class AlignmentRetrievalValidator:
         self._model_state_binding = None
         if graph_cache is not None and graph_cache.manifest['provenance']['dataset_manifest_sha256'] != index.get('dataset_manifest_sha256'):
             raise ValueError('Validation graph cache belongs to a different dataset')
-        self.molecules = StrictValidationMolecules(index['mol_smiles'], graph_cache)
+        self.graphormer_settings = None
+        if graphormer_settings is not None:
+            self.graphormer_settings = (
+                graphormer_settings if isinstance(graphormer_settings, GraphormerRelationSettings)
+                else GraphormerRelationSettings(**dict(graphormer_settings))
+            )
+            if graphormer_cache is None:
+                raise ValueError('Graphormer relation cache capacity must be explicit')
+        self.graphormer_cache = graphormer_cache
+        self.molecules = StrictValidationMolecules(
+            index['mol_smiles'], graph_cache,
+            graphormer_settings=self.graphormer_settings,
+            graphormer_cache=graphormer_cache,
+        )
         self.graph_cache_fingerprint = (None if graph_cache is None else {
             'directory': str(graph_cache.root), 'manifest_sha256': sha256_file(graph_cache.root / 'manifest.json'),
             'audit_sha256': sha256_file(graph_cache.root / 'audit.json')})
@@ -296,6 +329,12 @@ class AlignmentRetrievalValidator:
 
     def snapshot_metadata(self):
         extra = {"spectrum_control": self.control_metadata} if self.control_metadata is not None else {}
+        if self.graphormer_settings is not None:
+            extra['graphormer_relations'] = {
+                'settings': self.graphormer_settings.as_dict(),
+                'cache_max_bytes': self.graphormer_cache.max_bytes,
+                'implementation_fingerprint': self.graphormer_cache.implementation_fingerprint,
+            }
         if self.graph_cache_fingerprint is not None:
             extra['validation_graph_cache'] = self.graph_cache_fingerprint
         if self.spectrum_metadata_fingerprint is not None:
