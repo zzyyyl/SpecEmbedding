@@ -29,6 +29,11 @@ from torch.nn import functional as F
 from SpecEmbedding.data.graph_utils import ATOM_FEATURES, BOND_FEATURES
 from SpecEmbedding.models_align import GINEEncoder, SpecMolAlignModel
 from SpecEmbedding.models_precursor_delta import build_spectrum_encoder
+from SpecEmbedding.utils.graphormer_execution import (
+    GraphormerExecutionSettings,
+    encode_graph_batch_in_chunks,
+    normalize_graphormer_execution,
+)
 
 # These values are part of the A33 relation-cache schema.  Values below
 # ``max_distance`` are real shortest-path distances.  The other three values
@@ -396,9 +401,9 @@ class GraphormerEncoder(nn.Module):
             path_edges = path_edges.to(torch.long)
         if path_length.ndim != 1 or path_length.shape[0] != path_edges.shape[0]:
             raise ValueError("gr_path_length must be packed as [N*N]")
-        # Accumulate one hop at a time.  At most one [pairs, heads] edge
-        # representation exists at any point; this avoids a [pairs, hops,
-        # heads] activation surviving through the whole path projection.
+        # Accumulate one hop at a time rather than explicitly stacking a
+        # [pairs, hops, heads] path representation. Autograd may still retain
+        # intermediate values; activation checkpointing controls that lifetime.
         path_bias = torch.zeros(
             (path_edges.shape[0], self.n_heads),
             dtype=self.edge_dis_encoder.dtype,
@@ -542,7 +547,13 @@ class GraphormerEncoder(nn.Module):
 class GraphormerAlignmentModel(SpecMolAlignModel):
     """The A33 Graphormer molecule tower with the A12 spectrum tower intact."""
 
-    def __init__(self, *, parent_model_config: dict, graphormer_config: dict | None = None):
+    def __init__(
+        self,
+        *,
+        parent_model_config: dict,
+        graphormer_config: dict | None = None,
+        graphormer_execution: dict | None = None,
+    ):
         if not isinstance(parent_model_config, dict):
             raise ValueError("parent_model_config must be a mapping")
         if parent_model_config.get("type") in {"graphormer", "graphormer_alignment"}:
@@ -560,6 +571,10 @@ class GraphormerAlignmentModel(SpecMolAlignModel):
         # itself receives already-tokenized graphs.
         if settings["hidden_dim"] != parent_mol.get("emb_dim"):
             raise ValueError("A33 Graphormer hidden_dim must match the parent molecular embedding width")
+        execution = normalize_graphormer_execution(graphormer_execution)
+        execution_settings = (
+            GraphormerExecutionSettings.from_dict(execution) if execution is not None else None
+        )
 
         # A12's fresh constructor consumes RNG in the order molecule -> spectrum
         # -> projection heads.  Construct that reference once, retain every
@@ -632,6 +647,7 @@ class GraphormerAlignmentModel(SpecMolAlignModel):
             self.inbatch_bias = candidate.inbatch_bias
             self.register_buffer("inbatch_bias_calibrated", candidate.inbatch_bias_calibrated)
         self.spectrum_conditioning = candidate.spectrum_conditioning
+        self.graphormer_execution = execution_settings
         self._construction_config = {
             **parent,
             "type": "graphormer",
@@ -642,11 +658,13 @@ class GraphormerAlignmentModel(SpecMolAlignModel):
             "mol_encoder": copy.deepcopy(parent_mol),
             "graphormer": copy.deepcopy(settings),
         }
+        if execution is not None:
+            self._construction_config["graphormer_execution"] = execution
 
     def construction_config(self) -> dict:
         return copy.deepcopy(self._construction_config)
 
-    def encode_mol(self, mol_graph, normalize: bool = False):
+    def _encode_mol_dense(self, mol_graph):
         relation_kwargs = {
             name: getattr(mol_graph, name, None)
             for name in (
@@ -663,7 +681,23 @@ class GraphormerAlignmentModel(SpecMolAlignModel):
             mol_graph.graph_size_features,
             **relation_kwargs,
         )
-        result = self.mol_proj(result)
+        return self.mol_proj(result)
+
+    def encode_mol(self, mol_graph, normalize: bool = False):
+        execution = self.graphormer_execution
+        if execution is None or not execution.enabled:
+            result = self._encode_mol_dense(mol_graph)
+        else:
+            checkpoint_active = (
+                execution.activation_checkpoint and self.training and torch.is_grad_enabled()
+            )
+            result = encode_graph_batch_in_chunks(
+                mol_graph,
+                self._encode_mol_dense,
+                settings=execution,
+                device=self.mol_proj[0].weight.device,
+                checkpoint_active=checkpoint_active,
+            )
         return F.normalize(result, dim=-1) if normalize else result
 
 

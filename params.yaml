@@ -59,6 +59,23 @@ graphormer_encoder:
   initialization_scheme: graphormer_v1
   graph_policy: rdkit_sanitized
 
+# Inactive A33 memory execution preset. Copy explicitly into
+# model.graphormer_execution in a separately resource-verified run; an absent
+# block keeps the historical dense Graphormer path.
+graphormer_execution_preset:
+  schema_version: graphormer-execution-v1
+  enabled: true
+  chunking: greedy_contiguous
+  max_graphs: 128
+  max_padded_pairs: 1048576
+  activation_checkpoint: true
+  use_reentrant: false
+  preserve_rng_state: true
+  device_anchor: chunk_x
+  graph_order: input
+  relation_slice: packed_contiguous_v1
+  over_budget: fail
+
 # Inactive CPU relation-cache preset. Formal use requires explicit copies into
 # train.align.graphormer_relations and retrieval_validation.graphormer_relations,
 # binding source_fingerprint to the frozen implementation/RDKit/schema digest.

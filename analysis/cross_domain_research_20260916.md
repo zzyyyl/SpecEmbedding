@@ -385,7 +385,7 @@ backward/clip/optimizer step。训练logical batch128和每query16负例不变�
 此上限将单份FP32八头bias限制为32 MiB，但不等于整体显存上限；关系输入、重算时
 激活与两塔其余部分仍须实测。参数与图关系定义不变，执行配置单独保存并严格重载。
 
-训练分块拟使用`torch.utils.checkpoint(..., use_reentrant=False, preserve_rng_state=True)`，
+训练分块使用`torch.utils.checkpoint(..., use_reentrant=False, preserve_rng_state=True)`，
 在反向时重算块内编码，避免同时保留所有块的内部激活；评价关闭重算。
 [PyTorch 2.5原文](https://docs.pytorch.org/docs/2.5/checkpoint.html)说明它以额外计算换显存，
 并保存CPU及识别到的设备随机状态；未识别的新设备不能保证重放一致。因此CUDA张量
@@ -397,8 +397,15 @@ backward/clip/optimizer step。训练logical batch128和每query16负例不变�
 梯度和后续随机状态一致。分块相对旧整批会改变dropout具体采样轨迹，不能称逐位或
 随机轨迹等价；保留的是独立dropout的机制与概率，以及全部训练样本、增强和损失定义。
 此执行调整在正式A33尚未派发时预登记，不从模型结果倒推设置；不更改缓存随机输入。
-当前仅为待实现/验收的资源方案，不宣称已消除OOM或通过两倍成本门槛。活跃的旧资源
-预检源码与请求保持原样；新方案须另行冻结配置/源码、复测常见及训练尾部后才能采用。
+主工作树已实现packed连续切片，运行时不逐图拆解并重新拼批。CPU合成检查覆盖生产
+双向多正例in-batch与2倍候选CE、分子塔/投影/温度的梯度、同分块checkpoint的输出及
+后续CPU RNG、391原子形状的完整覆盖，以及执行配置的严格checkpoint重载；专项和
+模型/正式构造回归58项通过，候选训练/验证/分组/原资源探针相关回归120项通过。
+实现与入口为`SpecEmbedding/utils/graphormer_execution.py`、`models_graphormer.py`和
+`tests/test_graphormer_execution.py`；`params.yaml`只新增未激活的执行预设。
+CUDA RNG重放、显存与耗时仍待实测，不宣称已消除OOM或通过两倍成本门槛。现有trainer
+仍先搬运完整关系输入，分块不会消除这部分内存；它限制的是attention补齐与激活保留。
+活跃的旧资源预检源码与请求保持原样；新方案须另行冻结配置/源码、复测常见及训练尾部后才能采用。
 
 P1原论文仅增加约29.5k参数，却报告batch100/150峰时显存9.3→17 GB，吞吐7.17→4.95
 step/s，说明pair激活才是主要成本。原任务含9层编码器及肽解码器、使用A100，其数字

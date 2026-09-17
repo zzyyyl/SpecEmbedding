@@ -18,6 +18,7 @@ from SpecEmbedding.models_graphormer import GraphormerAlignmentModel, normalize_
 from SpecEmbedding.models_precursor_delta import SPEC_FIELDS, build_spectrum_encoder, validate_spectrum_config
 from SpecEmbedding.models_spectrum_conditioning import validate_spectrum_conditioning
 from SpecEmbedding.utils.fulltrain import sha256_file
+from SpecEmbedding.utils.graphormer_execution import normalize_graphormer_execution
 from SpecEmbedding.utils.spectrum_condition_metadata import (
     validate_selection_spectrum_conditions,
 )
@@ -42,7 +43,22 @@ def formal_model_type(model_config):
         fields.add('fingerprint_residual')
     if kind == 'graphormer':
         fields.add('graphormer')
-        if set(model_config) != {'type', 'spec_encoder', 'mol_encoder', 'align', 'graphormer'}:
+        if 'graphormer_execution' in model_config:
+            if model_config['graphormer_execution'] is None:
+                raise ValueError('Graphormer execution settings cannot be null when explicitly present')
+            normalized_execution = normalize_graphormer_execution(model_config['graphormer_execution'])
+            if normalized_execution != model_config['graphormer_execution']:
+                raise ValueError('Graphormer execution settings are not canonical')
+            if (not normalized_execution['enabled']
+                    or normalized_execution['max_graphs'] != 128
+                    or normalized_execution['max_padded_pairs'] != 1048576
+                    or not normalized_execution['activation_checkpoint']):
+                raise ValueError(
+                    'Formal A33 Graphormer execution requires enabled chunking with '
+                    'max_graphs=128, max_padded_pairs=1048576 and activation_checkpoint=True'
+                )
+            fields.add('graphormer_execution')
+        if set(model_config) != fields:
             raise ValueError('A33 Graphormer cannot combine optional alignment branches')
     if 'spectrum_auxiliary' in model_config:
         from SpecEmbedding.models_spectrum_aux import auxiliary_model_settings
@@ -252,10 +268,11 @@ def build_formal_alignment(model_config):
     kind = formal_model_type(model_config)
     if kind == 'graphormer':
         parent = {key: copy.deepcopy(value) for key, value in model_config.items()
-                  if key not in {'type', 'graphormer'}}
+                  if key not in {'type', 'graphormer', 'graphormer_execution'}}
         return GraphormerAlignmentModel(
             parent_model_config=parent,
             graphormer_config=copy.deepcopy(model_config['graphormer']),
+            graphormer_execution=copy.deepcopy(model_config.get('graphormer_execution')),
         )
     if 'spectrum_auxiliary' in model_config:
         from SpecEmbedding.models_spectrum_aux import attach_spectrum_auxiliary
