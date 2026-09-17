@@ -281,6 +281,18 @@ python run_massspecgym_v15.py --gpus 0 1 --device cuda:0 \
 seed42 全量 alignment 训练；不派发测试或 reranker。去掉 `--dry-run` 前固定干净源码并使用
 独立 detached tmux。GPU 阶段各自等待，不复用旧目录。
 
+新固定源码的优化入口可追加
+`--gpu-claim-root /data1/zyl/SpecEmbedding/audits/gpu_claims`，与使用同一目录的本项目
+任务共享每卡互斥锁。此选项要求`--optimize-alignment`，仅支持物理GPU0/1；单卡和
+GPU池模式均可使用。门槛持续满足后取得锁，在锁内复查完整输入与UUID，最后再检查
+显存，然后启动唯一直接子进程；CPU阶段不占锁。利用率、显存门槛与原等待策略不变。
+
+训练/评价子进程继承锁的文件描述符；控制器异常且尚不能确认子进程退出时，只关闭
+控制器自己的描述符，锁随子进程保留。子进程已确认退出才释放锁，非零退出保留日志
+并停止，不自动重试。`status.json`记录源码/配置绑定、PID/starttime与锁生命周期。
+锁文件长期保留，不能通过删除文件解除占用。本选项不保护未接入同一锁目录的外部
+任务，也不用于嵌套rerank入口。现有活跃固定源码不因主仓库更新自动获得此功能。
+
 可在上述命令追加 `--prepared-validation-index "$VERIFIED_VAL_INDEX"`，导入另一已审计运行
 的完整CPU验证索引；同时要求`--optimize-alignment`与`--prepared-data`。预检固定索引和
 相邻JSON的SHA-256，检查数据来源、tokenizer、验证排除项及完整候选统计，执行时逐字节

@@ -42,13 +42,19 @@ from SpecEmbedding.utils.fulltrain import (
     validate_baseline_scope,
     wait_for_gpu,
 )
-from SpecEmbedding.utils.gpu import gpu_inventory, parse_cuda_device
+from SpecEmbedding.utils.gpu import gpu_inventory, gpu_snapshot, parse_cuda_device
 from SpecEmbedding.utils.gpu_pool import (
     add_gpu_arguments,
     pin_pool,
     pool_environment,
     validate_gpu_arguments,
     wait_for_any_gpu,
+)
+from SpecEmbedding.utils.gpu_stage_claim import (
+    popen_with_claim,
+    process_identity,
+    settle_controller_failure,
+    wait_for_stage_gpu_claim,
 )
 from SpecEmbedding.utils.massspecgym_v15 import import_prepared_dataset, prepared_source, verify_dataset, write_json
 from SpecEmbedding.utils.optimization_audit import audit_condition_initialization
@@ -527,6 +533,100 @@ def now():
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _claim_event(progress, state, **details):
+    """Append one auditable lease transition to a GPU stage status record."""
+
+    event = {"state": state, "at": now(), **details}
+    progress.setdefault("gpu_claim_lifecycle", []).append(event)
+    summary = progress.setdefault("gpu_claim", {})
+    summary.update({key: value for key, value in event.items() if key != "at"})
+
+
+def _claim_owner(args, manifest, status, stage):
+    identity = process_identity(os.getpid())
+    source_commit = manifest.get("git_commit")
+    if not isinstance(source_commit, str) or not source_commit:
+        raise ValueError("GPU claim owner requires the pinned source commit")
+    return {
+        "schema_version": 1,
+        "runner": "run_massspecgym_v15",
+        "stage": stage["name"],
+        "controller_pid": identity["pid"],
+        "controller_starttime": identity["starttime"],
+        "source_commit": source_commit,
+        "runtime_config_sha256": status["runtime_config_sha256"],
+        "output_root": str(args.output_root),
+        "status_path": str(args.output_root / "status.json"),
+    }
+
+
+def _run_claimed_gpu_child(stage, claim, child_environment, log_path, owner, progress, status_path, status):
+    """Run one claimed direct child and close the lease on a known outcome.
+
+    A controller exception with an unknown child state detaches its descriptor;
+    the child then remains the only owner of the flock until it exits.  There
+    is no restart path after ``Popen`` succeeds.
+    """
+
+    process = None
+    child_confirmed_exited = False
+    claim_closed = False
+    child_identity = None
+    try:
+        with log_path.open("x") as handle:
+            process = popen_with_claim(
+                stage["command"], claim, cwd=ROOT, env=child_environment,
+                stdout=handle, stderr=subprocess.STDOUT, text=True,
+            )
+            child_identity = process_identity(process.pid)
+            progress["gpu_child"] = child_identity
+            _claim_event(
+                progress, "child_started", gpu_pid=child_identity["pid"],
+                gpu_starttime=child_identity["starttime"],
+            )
+            claim.write({
+                **owner, "state": "running", "gpu_index": progress["gpu_selection"]["index"],
+                "gpu_uuid": progress["gpu_selection"]["uuid"],
+                "child_pid": child_identity["pid"], "child_starttime": child_identity["starttime"],
+            })
+            write_json(status_path, status)
+            try:
+                child_exit = int(process.wait())
+            except BaseException:
+                outcome = settle_controller_failure(claim, process, owner)
+                claim_closed = True
+                _claim_event(progress, outcome["claim_state"], **outcome)
+                write_json(status_path, status)
+                raise
+            child_confirmed_exited = True
+            claim.release({
+                **owner, "state": "released", "gpu_index": progress["gpu_selection"]["index"],
+                "gpu_uuid": progress["gpu_selection"]["uuid"],
+                "child_pid": child_identity["pid"], "child_starttime": child_identity["starttime"],
+                "child_exit_code": child_exit,
+            })
+            claim_closed = True
+            _claim_event(progress, "released", child_exit_code=child_exit, claim_released=True)
+            write_json(status_path, status)
+            if child_exit != 0:
+                raise subprocess.CalledProcessError(child_exit, stage["command"])
+            return child_exit
+    except BaseException:
+        if not claim_closed and process is None:
+            # No child inherited the descriptor (log creation or Popen failed),
+            # so releasing the admission claim is safe and terminal.
+            claim.release({**owner, "state": "released_before_child"})
+            claim_closed = True
+            _claim_event(progress, "released_before_child", claim_released=True)
+            write_json(status_path, status)
+        elif not claim_closed and process is not None and not child_confirmed_exited:
+            outcome = settle_controller_failure(claim, process, owner)
+            claim_closed = True
+            _claim_event(progress, outcome["claim_state"], **outcome)
+            write_json(status_path, status)
+        raise
+
+
 def commands(args, *, baseline_model_type='gine'):
     data = args.output_root / "data" / "MassSpecGym"
     alignment = args.output_root / "alignment42_topk256"
@@ -612,6 +712,17 @@ def commands(args, *, baseline_model_type='gine'):
 
 
 def preflight(args):
+    gpu_claim_root = getattr(args, "gpu_claim_root", None)
+    if gpu_claim_root is not None:
+        if not getattr(args, "optimize_alignment", False):
+            raise ValueError("--gpu-claim-root requires --optimize-alignment; nested rerank GPU children are unsupported")
+        requested_gpus = list(getattr(args, "gpus", None) or [getattr(args, "gpu", None)])
+        if any(index not in (0, 1) for index in requested_gpus):
+            raise ValueError("--gpu-claim-root supports physical GPU 0 and GPU 1 only")
+        gpu_claim_root = Path(gpu_claim_root).expanduser()
+        if not gpu_claim_root.is_absolute():
+            raise ValueError("--gpu-claim-root must be an absolute path")
+        gpu_claim_root = gpu_claim_root.resolve()
     storage = storage_receipt(args.output_root)
     configured_score_pool = validate_score_pool_settings(
         getattr(config.train.align, "score_pool_training", None).to_dict()
@@ -1006,6 +1117,8 @@ def preflight(args):
             raise ValueError('Fingerprint and negative-sampling training inventories differ')
     if getattr(args, "gpus", None) is not None:
         extra["gpu_pool"] = pin_pool(args.gpus)
+    if gpu_claim_root is not None:
+        extra["gpu_claim_root"] = str(gpu_claim_root)
     if getattr(args, "prepared_data", None) is not None:
         extra["prepared_input"] = prepared_source(args.prepared_data, args.source_dir, args.legacy_tsv,
                                                  config.fulltrain.v15, config.fulltrain.expected_counts.to_dict(),
@@ -1153,6 +1266,19 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
 
 
 def execute(args, manifest):
+    gpu_claim_root = getattr(args, "gpu_claim_root", None)
+    if gpu_claim_root is not None:
+        if not getattr(args, "optimize_alignment", False):
+            raise ValueError("--gpu-claim-root requires --optimize-alignment; nested rerank children are unsupported")
+        requested_gpus = list(getattr(args, "gpus", None) or [getattr(args, "gpu", None)])
+        if any(index not in (0, 1) for index in requested_gpus):
+            raise ValueError("--gpu-claim-root supports physical GPU 0 and GPU 1 only")
+        gpu_claim_root = Path(gpu_claim_root).expanduser()
+        if not gpu_claim_root.is_absolute():
+            raise ValueError("--gpu-claim-root must be an absolute path")
+        gpu_claim_root = gpu_claim_root.resolve()
+        if manifest.get("gpu_claim_root") != str(gpu_claim_root):
+            raise ValueError("GPU claim root differs from the pinned preflight")
     for name in ("status.json", "data", "alignment42_topk256", "rerank_topk256", "logs", "validation", "baseline_validation",
                  "candidate_training_input.json", "score_pool_training_input.json", "score_pool_refresh",
                  "spectrum_pretraining"):
@@ -1178,6 +1304,8 @@ def execute(args, manifest):
     logs.mkdir()
     status = {"state": "running", "started_at": now(), "stages": [], "gpu_uuid_order": ordered,
               "runtime_config_sha256": sha256_file(runtime_path)}
+    if gpu_claim_root is not None:
+        status["gpu_claim_root"] = str(gpu_claim_root)
     if "candidate_training_input" in manifest:
         candidate_path = args.output_root / "candidate_training_input.json"
         write_json(candidate_path, manifest["candidate_training_input"])
@@ -1188,6 +1316,10 @@ def execute(args, manifest):
         status["score_pool_training_input_sha256"] = sha256_file(score_pool_path)
     if pool is not None:
         status["gpu_pool"] = manifest["gpu_pool"]
+
+    active_claim = None
+    active_progress = None
+    active_owner = None
 
     def check_preflight():
         if sha256_file(runtime_path) != status["runtime_config_sha256"] or preflight(args) != manifest:
@@ -1207,10 +1339,20 @@ def execute(args, manifest):
                 if receipt != item['audit']:
                     raise ValueError('Audited pretraining changed during a later GPU wait')
 
+    def check_claim_preflight():
+        """Recheck immutable inputs and the complete physical UUID mapping."""
+
+        check_preflight()
+        if gpu_inventory() != inventory:
+            raise ValueError("GPU UUID mapping changed before claimed dispatch")
+
     try:
         for stage in manifest["stages"]:
             progress = {**stage, "state": "waiting_gpu" if stage["gpu"] else "running", "queued_at": now()}
             status["stages"].append(progress)
+            active_progress = progress
+            active_claim = None
+            active_owner = None
             write_json(args.output_root / "status.json", status)
             child_environment = environment.copy()
             if stage['name'] == 'audit_spectrum_pretraining':
@@ -1219,15 +1361,40 @@ def execute(args, manifest):
             if stage["gpu"]:
                 gpu_policy = (ConfigObject({**config.fulltrain.to_dict(), **stage['gpu_policy']})
                               if 'gpu_policy' in stage else config.fulltrain)
-                if pool is None:
-                    wait_for_gpu(args.gpu, gpu_policy)
-                else:
-                    selected = wait_for_any_gpu(pool, gpu_policy, manifest["gpu_pool"], before_select=check_preflight)
-                    child_environment = pool_environment(selected, environment)
+                if gpu_claim_root is not None:
+                    requested_gpus = list(pool) if pool is not None else [args.gpu]
+                    pinned_claims = (manifest.get("gpu_pool") if pool is not None
+                                     else {str(args.gpu): inventory[args.gpu]})
+                    if not isinstance(pinned_claims, dict):
+                        raise ValueError("Claimed GPU stages require a pinned GPU pool")
+                    owner = _claim_owner(args, manifest, status, stage)
+                    active_owner = owner
+                    _claim_event(progress, "waiting_for_claim", claim_root=str(gpu_claim_root),
+                                 gpu_pool=requested_gpus, controller_pid=owner["controller_pid"],
+                                 controller_starttime=owner["controller_starttime"])
+                    write_json(args.output_root / "status.json", status)
+                    active_claim, selected = wait_for_stage_gpu_claim(
+                        requested_gpus, gpu_policy, pinned_claims, gpu_claim_root, owner,
+                        wait_for_any_gpu_fn=wait_for_any_gpu, snapshot_fn=gpu_snapshot,
+                        before_dispatch=check_claim_preflight,
+                    )
                     progress["gpu_selection"] = {**selected, "device": args.device}
-                if pool is None and gpu_inventory() != inventory:
-                    raise ValueError("GPU UUID mapping changed")
-            if pool is None or not stage["gpu"]:
+                    progress["gpu_claim"]["gpu_index"] = selected["index"]
+                    progress["gpu_claim"]["gpu_uuid"] = selected["uuid"]
+                    _claim_event(progress, "claimed", gpu_index=selected["index"],
+                                 gpu_uuid=selected["uuid"], claim_root=str(gpu_claim_root))
+                    if pool is not None:
+                        child_environment = pool_environment(selected, environment)
+                else:
+                    if pool is None:
+                        wait_for_gpu(args.gpu, gpu_policy)
+                    else:
+                        selected = wait_for_any_gpu(pool, gpu_policy, manifest["gpu_pool"], before_select=check_preflight)
+                        child_environment = pool_environment(selected, environment)
+                        progress["gpu_selection"] = {**selected, "device": args.device}
+                    if pool is None and gpu_inventory() != inventory:
+                        raise ValueError("GPU UUID mapping changed")
+            if not stage["gpu"] or (gpu_claim_root is None and pool is None):
                 check_preflight()
             progress.update(state="running", started_at=now())
             write_json(args.output_root / "status.json", status)
@@ -1250,8 +1417,20 @@ def execute(args, manifest):
                 if observed != manifest['spectrum_pretraining']['prepared_bundle']:
                     raise ValueError('Prepared spectrum bundle changed before import')
             else:
-                with (logs / f"{stage['name']}.log").open("x") as handle:
-                    subprocess.run(stage["command"], cwd=ROOT, env=child_environment, stdout=handle, stderr=subprocess.STDOUT, check=True)
+                if stage["gpu"] and gpu_claim_root is not None:
+                    try:
+                        _run_claimed_gpu_child(
+                            stage, active_claim, child_environment,
+                            logs / f"{stage['name']}.log", owner, progress,
+                            args.output_root / "status.json", status,
+                        )
+                    finally:
+                        # The helper either released or detached the claim on
+                        # every child path.  Do not let a later stage reuse it.
+                        active_claim = None
+                else:
+                    with (logs / f"{stage['name']}.log").open("x") as handle:
+                        subprocess.run(stage["command"], cwd=ROOT, env=child_environment, stdout=handle, stderr=subprocess.STDOUT, check=True)
             if stage["name"] in ("prepare_v15", "import_v15"):
                 data_report = verify_dataset(args.output_root / "data" / "MassSpecGym", config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices)
                 progress["audit"] = data_report["target_audit"]
@@ -1326,6 +1505,14 @@ def execute(args, manifest):
                       scope="alignment_validation_only" if getattr(args, "optimize_alignment", False) else "rerank_baseline",
                       sota_goal="not_achieved")
     except BaseException as error:
+        if active_claim is not None and not active_claim.closed:
+            try:
+                active_claim.release({**(active_owner or {}), "state": "released_before_child"})
+                if active_progress is not None:
+                    _claim_event(active_progress, "released_before_child", claim_released=True)
+                    write_json(args.output_root / "status.json", status)
+            except BaseException:
+                logging.exception("Unable to release an unstarted GPU stage claim")
         status.update(state="failed_or_interrupted", error=repr(error), stopped_at=now())
         if status["stages"]:
             status["stages"][-1]["state"] = "failed_or_interrupted"
@@ -1340,6 +1527,8 @@ def main(argv=None):
         parser.add_argument(f"--{name}", required=True, type=Path)
     add_gpu_arguments(parser)
     parser.add_argument("--device", required=True)
+    parser.add_argument("--gpu-claim-root", type=Path,
+                        help="Opt in to shared leases for direct GPU stages on physical GPU 0/1; requires --optimize-alignment (nested rerank children unsupported)")
     parser.add_argument("--prepared-data", type=Path, help="Import a complete, fingerprint-verified CPU dataset into a new run")
     parser.add_argument("--prepared-validation-index", type=Path,
                         help="Reuse verified CPU validation index bytes; all model embeddings are still freshly encoded")
@@ -1395,6 +1584,12 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--write-preflight", action="store_true")
     args = parser.parse_args(argv)
+    if args.gpu_claim_root is not None:
+        if not args.optimize_alignment:
+            parser.error("--gpu-claim-root requires --optimize-alignment; nested rerank children are unsupported")
+        requested_gpus = list(args.gpus or [args.gpu])
+        if any(index not in (0, 1) for index in requested_gpus):
+            parser.error("--gpu-claim-root supports physical GPU 0 and GPU 1 only")
     if args.molecule_input is None:
         args.molecule_input = getattr(config.model, 'type', 'gine')
     fp_paths = (args.fingerprint_training_index, args.training_fingerprint_cache, args.validation_fingerprint_cache)
@@ -1420,6 +1615,10 @@ def main(argv=None):
         parser.error(str(error))
     for name in ("source_dir", "legacy_tsv", "output_root"):
         setattr(args, name, getattr(args, name).expanduser().resolve())
+    if args.gpu_claim_root is not None:
+        if not args.gpu_claim_root.expanduser().is_absolute():
+            parser.error("--gpu-claim-root must be an absolute path")
+        args.gpu_claim_root = args.gpu_claim_root.expanduser().resolve()
     if args.prepared_data is not None:
         args.prepared_data = args.prepared_data.expanduser().resolve()
     if args.prepared_validation_index is not None:
