@@ -288,12 +288,13 @@ DreaMS也提供谱图侧Graphormer-like设计，但其大规模外部预训练�
 | 结构 | 参数数目 | 计数范围与依据 |
 | --- | ---: | --- |
 | A12分子GINE，4层128维 | 304,584 | 当前`GINEEncoder`完整分子编码器，CPU仅构造计数、未forward |
-| A33拟用4层128维、FFN512 | 793,088 | 标准attention/FFN/LayerNorm块构造估算；尚未包括原子/键、度数、路径偏置和读出，并非已实现模型的完整计数 |
+| A33分子Graphormer，4层128维、FFN512 | 864,344 | 当前实现完整分子塔，CPU仅构造计数；其中四层attention/FFN/LayerNorm块793,088 |
 | GLACIER配置的5层256维、FFN1024 | 3,948,800 | 同样仅计标准Transformer块，不含条件输入、结构编码及碎片/强度预测头 |
 
 标准块按每层`4d²+2dF+9d+F`计，保留线性bias及两次仿射LayerNorm。
 A12完整双塔的9,046,985参数另由原`alignment_selection.json`中stage2资源记录核验；
-A33将保留本地类别embedding输入，不能把另一套one-hot输入假设下的估算当成最终数目。
+A33保留本地类别embedding输入，完整双塔CPU构造计数为9,606,745；分子塔参数约为
+原来的2.84倍，双塔总参数增加约6.19%，都不能用于推算训练时间或激活显存。
 原工件位于`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a12_20260911_topk256/`
 下`alignment42_topk256/alignment_selection.json`。
 
@@ -301,6 +302,18 @@ A33将保留本地类别embedding输入，不能把另一套one-hot输入假设�
 128张图；负例分支仍需反向传播。原子对attention及路径偏置随图大小近似二次增长，
 稠密padding还受该批最大图影响。D26的最大72原子仅约束训练目标图，不能代替完整
 负候选的大小预检。A33先采用4层128维、最多10跳路径键，不照搬GLACIER整套规模。
+
+实施前额外读取完整验证候选图缓存的`node_ptr.bin`，重算并核对其manifest中SHA
+`0943835ef19b0f6fe937969ce6b87c0c0bd8d0e24fb6cb2db99a01fc55de2aca`：827,600图，
+平均33.4466原子，p50/90/95/99为31/50/60/68，最大309原子（索引88,261），
+`ΣN²=1,030,050,119`。来源为
+`/data1/zyl/SpecEmbedding/graph_cache/massspecgym_v15_validation_20260909_topk256/`；
+这里只核验输入尺寸，没有执行模型或读取测试成绩。
+若全部保存int16的十跳、三键属性张量，仅paths即57.5585 GiB，distance另1.9186 GiB；
+这是未压缩有效数据量，尚不含其他字段。两份int16的前驱/距离矩阵约3.8372 GiB，
+但从前驱展开路径仍有运行时成本，不能把该估算写成已实现缓存或实测加速。
+小型LRU不能保证按序遍历完整验证库时跨epoch命中；实际成本检查须覆盖canonical验证
+预处理、稀有大图导致的padding及紧凑磁盘表示，不能只测常见小图后直接派发。
 
 按用户提出的增强缓存思路，固定每次增强的完整随机输入可以重现该图；无需因此固定
 每个分子永远使用同一视图。A33照常抽样增强后，以实际图内容及构造版本缓存离散度数、

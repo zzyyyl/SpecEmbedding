@@ -41,6 +41,34 @@ graph_fingerprint_residual:
   hidden_dim: 256
   norm_eps: 0.00001
 
+# Inactive A33 preset. Copy explicitly into model.graphormer and set
+# model.type=graphormer only in an independent, resource-verified run.
+graphormer_encoder:
+  hidden_dim: 128
+  n_layers: 4
+  n_heads: 8
+  ffn_dim: 512
+  dropout_rate: 0.2
+  size_feature_dim: 32
+  norm_type: layernorm
+  norm_eps: 0.00001
+  max_distance: 128
+  max_degree: 128
+  max_hops: 10
+  initialization_seed: 33042
+  initialization_scheme: graphormer_v1
+  graph_policy: rdkit_sanitized
+
+# Inactive CPU relation-cache preset. Formal use requires explicit copies into
+# train.align.graphormer_relations and retrieval_validation.graphormer_relations,
+# binding source_fingerprint to the frozen implementation/RDKit/schema digest.
+# Capacity is per worker, independently for the train and validation datasets.
+graphormer_relation_runtime_preset:
+  backend: numba
+  schema_version: graphormer-relations-v1
+  source_fingerprint: null
+  cache_max_bytes: 268435456
+
 # Inactive downstream feature settings; activation requires an explicit copy into
 # model.spec_encoder.precursor_delta in a new run's pinned configuration.
 precursor_delta_encoder:
