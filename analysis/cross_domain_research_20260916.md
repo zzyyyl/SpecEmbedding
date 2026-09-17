@@ -418,7 +418,24 @@ sampler内部计数从0起，需与dataset从1起的epoch明确绑定。每批�
 CUDA checkpoint重放检查，再交错测A12与新分块A33的完整step，分别记录transfer、
 compute、audit耗时和峰值；任何case失败即停，不缩小输入或自动重试。新schema使用
 `a33-graphormer-chunk-probe-v1`，工件放在独立`rt/a33_graphormer/chunk_probe/`及审计根的
-`chunk_probe/`，继续使用同一项目GPU claim目录；这是待执行的验收方案，不是新模型attempt。
+`chunk_probe/`，继续使用同一项目GPU claim目录；这是资源验收方案，不是新模型attempt。
+
+上述CPU准备已从固定源码`981eb610d573eb831817d7e918b3d5b406cd10b6`执行完成，退出码0。
+完整输入仍为194,119条train和19,423条有效val；继承首批和两个新尾部批次各有128条
+query、128张正图和2,048张自然负图。两个尾部批次分别使用1个正图块和18个负图块，
+这些是执行分块数量，不是缩减后的样本数。
+
+| 尾部批次 | 目标候选原始原子数 | 本次增强后原子数 | 冷/暖重放输入及后续RNG |
+| --- | --- | --- | --- |
+| tail391 | 391 | 361 | 一致 |
+| tail350 | 350 | 350 | 一致 |
+
+输入manifest为`/data1/zyl/SpecEmbedding/rt/a33_graphormer/chunk_probe/run1/probe_manifest.json`，
+SHA-256为`91b6cad4302328c9f0b11c75bf55c9a8ebe55a00f39b1eb29cf9319cbd22c8c7`。
+独立复核重新核对源码、输入/payload指纹、逐query分段与全部分块覆盖/预算，回执为
+`/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/chunk_probe/cpu_prepare1/root_verification.json`；
+同目录保留请求、日志和退出码。未执行模型forward或GPU计算；361原子增强视图不能
+写成已实测391原子图的显存。缓存重放不代表跨epoch命中率，CUDA重放及成本门槛仍待验收。
 
 P1原论文仅增加约29.5k参数，却报告batch100/150峰时显存9.3→17 GB，吞吐7.17→4.95
 step/s，说明pair激活才是主要成本。原任务含9层编码器及肽解码器、使用A100，其数字

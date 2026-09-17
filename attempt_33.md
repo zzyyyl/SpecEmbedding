@@ -154,7 +154,7 @@ dropout的具体轨迹，不宣称两种布局逐位一致。配置与证据边�
 
 ## 工件位置与当前缺项
 
-固定源码commit为`93ce2e101c86b719877d0bfd20331baba989196f`。
+原整批资源预检的固定源码commit为`93ce2e101c86b719877d0bfd20331baba989196f`。
 生产候选损失路径的合成测试已确认冷缓存、命中缓存和零容量
 缓存的图、采样、损失、梯度及随机状态一致，并覆盖序列化后重建；这不证明真实训练
 提速或检索提升。旧分组批次控制器仍绑定其原predictor，不能直接调用它补测A33；
@@ -170,13 +170,17 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 状态/完成回执为`gpu_probe_result/`；测量通过后才评估正式训练派发。
 训练候选尾部CPU诊断为审计根下`train_graph_tail/receipt.json`，包含原始节点计数、
 自然负例可采样性、epoch1–100首次抽样及输入/源码指纹；它不替代CUDA尾部资源测量。
+分块版真实尾部CPU准备已从独立固定源码`981eb610d573eb831817d7e918b3d5b406cd10b6`
+完成并独立复核；输入为runtime下`chunk_probe/run1/probe_manifest.json`及两个尾部payload，
+请求、日志、退出码与复核回执集中于审计根下`chunk_probe/cpu_prepare1/`。实际增强尺寸与
+分块计数见同一研究记录；CUDA测量入口仍在接入，不能将CPU准备完成写成GPU成本通过。
 正式运行根、权重、fresh parent及完成决定尚未生成，正式训练仍须单独完成启动预检。
 本轮验证候选编码batch固定为512（A12原运行是1024），本轮fresh parent也使用512；
 这是已登记的评价资源设置，不改变候选集合、训练batch或选优规则。
 
 | 工件 | 位置与生成状态 |
 | --- | --- |
-| 固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/`，已冻结 |
+| 固定源码 | 原整批预检：`/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/`；分块CPU准备：`/data1/zyl/repos/SpecEmbedding-a33-chunk-prepare-20260918/`；两者均已冻结，正式源码另行绑定 |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20260916_topk256/`，计划位置 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
