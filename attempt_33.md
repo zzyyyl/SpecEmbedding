@@ -142,7 +142,13 @@ CPU仅构造计数确认：现有GINE完整分子编码器304,584参数，A33分
 
 ## 工件位置与当前缺项
 
-以下均为**计划位置，尚未生成**；正式启动前回填固定源码commit和输入/配置SHA。
+核心组件已提交`a6af2ec`；外部审计根下已生成`config/params.yaml`、
+`config/probe_params.yaml`、`config/graphormer.json`及`config/configuration_receipt.json`，
+回执绑定各配置SHA与A12原运行配置。`cpu_relations/`已保存合成图关系预处理测量及
+源码绑定回执，结果与适用边界见研究记录；真实批次资源测量及其余运行工件尚未生成。
+正式启动前回填最终固定源码commit和完整输入预检。
+本轮验证候选编码batch固定为512（A12原运行是1024），本轮fresh parent也使用512；
+这是已登记的评价资源设置，不改变候选集合、训练batch或选优规则。
 
 | 工件 | 计划位置 |
 | --- | --- |
