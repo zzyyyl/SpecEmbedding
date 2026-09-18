@@ -2,7 +2,9 @@
 
 ## 状态与预期决定
 
-状态：**CPU资源输入准备完成，CUDA资源测量后台等待GPU；未派发正式训练，暂无最终结果**。
+状态：**CUDA资源测量及复核完成，计算成本未通过门槛；正式训练暂缓，暂无最终结果**。
+原整批与分块版均已退出，未产生正式模型结果；资源观察和决定集中于
+[研究记录](analysis/cross_domain_research_20260916.md#本机可行性与下一步边界)。
 用户明确希望评估替换分子侧，谱图侧保持A12。A31/A32受控批次已结束；本次为下一批的
 第一项，先完成本项再决定是否需要第二项，不同时扫描GraphGPS、GRIT和多个模型尺寸。
 
@@ -105,7 +107,8 @@ CPU仅构造计数确认：现有GINE完整分子编码器304,584参数，A33分
 完整验证候选的尺寸预检已确认存在309原子大图；资源测量覆盖真实大小分布和大图尾部。
 进一步复用完整训练候选图缓存，确认存在391原子的可采样自然负例；部分超过309原子
 的候选按原seed42采样在epoch1即可出现。现有首训练批次预检不覆盖该训练尾部，
-即使已排队预检通过也不能直接派发正式训练；仍须核验实际增强后尾部批次的资源需求。
+原首批预检不能单独支持正式训练；现已补测两组自然采样尾部的实际增强视图，
+资源输入完整，但计算成本仍未通过。未测到的其他增强视图不继承显存保证。
 尺寸、采样回放和静态显存估算集中于同一研究记录，不把它们写成真实训练结果。
 展开路径张量的全库持久化成本与顺序验证下LRU命中问题见同一研究记录；紧凑磁盘层
 尚未实现，不能将内存缓存存在写成已消除每轮完整验证的CPU成本。
@@ -123,8 +126,9 @@ CPU仅构造计数确认：现有GINE完整分子编码器304,584参数，A33分
 实现验收须区分确定性分块等价与checkpoint重放：关闭dropout时比较整批与分块的输出/
 梯度；非零dropout时比较同一分块有无重算的输出/梯度及后续RNG。分块会改变旧整批
 dropout的具体轨迹，不宣称两种布局逐位一致。配置与证据边界见研究记录；当前方案
-已实现并通过CPU合成损失/梯度、RNG重放及严格重载检查；CUDA重放与资源成本仍待
-验收，不能用于解释任何模型收益，也不修改活跃预检源码或请求。完整图关系输入仍由
+已实现并通过CPU合成损失/梯度、RNG重放及严格重载检查；同分块CUDA重放也已通过，
+三个真实资源批次均无OOM，但计算成本超出门槛，不能用于解释任何模型收益。
+后续实现调整须使用新的固定源码和资源请求。完整图关系输入仍由
 现有trainer搬到设备；分块减少attention的padding及激活保留，不称为全部输入分块搬运。
 若原协议下仍OOM、预处理成为严重瓶颈，或同步训练step超过A12两倍且无明确可修复
 实现瓶颈，先延后并记录成本，不减少训练样本/负例、扩大准入范围或静默变更训练配方。
@@ -167,20 +171,25 @@ A33补测必须另行绑定已支持新模型的固定源码。
 退出回执为审计根下`cpu_probe_prepare/`。固定输入覆盖全部194,119条训练query；
 资源批次按预登记规则取128条，不能当作正式训练。结果及成本边界见研究记录。
 GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志为`probe_monitor.log`，
-状态/完成回执为`gpu_probe_result/`；测量通过后才评估正式训练派发。
+状态、完成回执及独立复核为`gpu_probe_result/`；该测量已结束，成本未通过，不能派发正式训练。
 训练候选尾部CPU诊断为审计根下`train_graph_tail/receipt.json`，包含原始节点计数、
 自然负例可采样性、epoch1–100首次抽样及输入/源码指纹；它不替代CUDA尾部资源测量。
 分块版真实尾部CPU准备已从独立固定源码`981eb610d573eb831817d7e918b3d5b406cd10b6`
 完成并独立复核；输入为runtime下`chunk_probe/run1/probe_manifest.json`及两个尾部payload，
 请求、日志、退出码与复核回执集中于审计根下`chunk_probe/cpu_prepare1/`。实际增强尺寸与
-分块计数见同一研究记录；CUDA测量入口仍在接入，不能将CPU准备完成写成GPU成本通过。
+分块计数见同一研究记录。CUDA测量实现提交`8520783782cd1c61826dd6f6bfee20f947e781f3`
+已冻结到独立worktree，入口为`run_graphormer_chunk_probe.py`与`measure_graphormer_chunks.py`。
+真实输入预检、三批测量及同分块CUDA重放均已完成；资源复核确认计算成本未通过。
+新请求、预检回执、控制器日志及退出码为审计根下`chunk_probe/launch_request1.json`、
+`validate1_*`、`gpu_controller1*`，测量子进程日志为`chunk_probe/gpu_logs1/`，终态及独立复核
+为`chunk_probe/gpu_result1/`；原始资源报告为runtime下`chunk_probe/measure1/resource_report.json`。
 正式运行根、权重、fresh parent及完成决定尚未生成，正式训练仍须单独完成启动预检。
 本轮验证候选编码batch固定为512（A12原运行是1024），本轮fresh parent也使用512；
 这是已登记的评价资源设置，不改变候选集合、训练batch或选优规则。
 
 | 工件 | 位置与生成状态 |
 | --- | --- |
-| 固定源码 | 原整批预检：`/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/`；分块CPU准备：`/data1/zyl/repos/SpecEmbedding-a33-chunk-prepare-20260918/`；两者均已冻结，正式源码另行绑定 |
+| 固定源码 | 原整批预检：`/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/`；分块CPU准备：`/data1/zyl/repos/SpecEmbedding-a33-chunk-prepare-20260918/`；分块测量：`/data1/zyl/repos/SpecEmbedding-a33-chunk-measure-20260918/`；正式源码另行绑定 |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20260916_topk256/`，计划位置 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
@@ -188,9 +197,9 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | 输入/资源预检与完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
 | runtime与新增关系缓存 | `/data1/zyl/SpecEmbedding/rt/a33_graphormer/`；`probe/`已生成资源输入，正式训练runtime另行绑定 |
 
-待完成：CUDA完整训练step与验证候选编码资源测量、训练大图尾部资源核验及必要的
-等价实现优化、成本验收、正式训练启动预检与单次派发。主工作树的正式runner已实现
+待完成：定位分块/重算实现的额外开销；有明确可修复瓶颈时再登记实现优化和资源复测，
+否则延后本项。成本验收前不执行正式训练启动预检与派发。正式runner已实现
 可选共享GPU claim及子进程继承锁，合成子进程测试覆盖异常与互斥；用法见
 [GPU入口说明](docs/gpu_tmux_monitor_zh.md)。正式启动须使用包含此实现的新固定源码并
-显式启用共享锁；正在等待的资源预检仍使用其原固定源码与请求。
-当前无模型指标、完成审计或晋升决定。
+显式启用共享锁；已退出预检的源码、锁、请求和工件保留，不复用原运行目录。
+当前只有资源完成审计，无模型指标、正式训练完成审计或晋升决定。
