@@ -52,6 +52,15 @@ Graphormer关系缓存或某个张量。对A33审计根下JSON/log/txt的限定�
 控制器路径并核验实际限额，失败时拒绝exec；不能仅验证systemd或unified显示的组名。
 管理员支持方式尚未落实，不假定用户具有控制器委派权限。
 
+本机安装的官方手册`/usr/share/man/man5/systemd.resource-control.5.gz`中
+“UNIFIED AND LEGACY CONTROL GROUP HIERARCHIES”节明确：legacy cgroup v1
+无法安全向非特权进程委派控制器，systemd用户实例的资源控制因此禁用。
+这是本机版本的机制依据，与实际memory路径及无限值一致；不能通过调整用户服务
+属性绕过。优先采用管理员创建的系统级受限服务，不建议直接向用户委派v1控制器。
+当前用户祖先组的`memory.memsw.limit_in_bytes=9223372036854771712`，
+也没有独立任务的RAM加swap总预算。后续入口须分别核验v1 memory/memsw或
+v2 memory.max/memory.swap.max，不把0::的存在当作memory控制器采用v2。
+
 ## 恢复条件与下一动作
 
 1. 继续对原进程身份与历史派发证据作限定只读核验，不重新生成大型输入来复现事故。
