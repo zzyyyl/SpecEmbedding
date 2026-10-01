@@ -34,6 +34,24 @@ Graphormer关系缓存或某个张量。对A33审计根下JSON/log/txt的限定�
 后续须核验实际任务cgroup路径与内存/交换空间限制，再考虑启用运行入口。
 `RLIMIT_AS`、单进程RSS轮询和GPU显存准入均不等价于进程树总内存硬上限。
 
+## 极小用户服务核验
+
+只执行一次`systemd-run --user --wait --pipe --collect`临时服务，
+设置`MemoryAccounting=yes`与`MemoryMax=67108864`（64 MiB）。载荷只读取
+`/proc/self/cgroup`及实际memory组的限额，再sleep 1秒，没有大内存分配或模型导入。
+服务名为`specembedding-memory-check-20261001.service`；退出码0、运行约1.009秒。
+
+实际v1 memory路径为`/user.slice/user-1010.slice/user@1010.service`，
+没有独立实验子组，`memory.limit_in_bytes=9223372036854771712`（无限值）。
+只有name=systemd及0::路径显示临时service子目录。因此本机`systemd-run --user`
+设置64 MiB属性**未产生需要的独立memory限制**，服务退出成功不能当作保护通过。
+有限的700 GiB用户祖先上限仍然是共享约束，不满足独立任务预算。
+
+恢复需要管理员提供独立可用的memory cgroup或由系统级服务管理器创建受限任务；
+本次未请求sudo密码、未修改用户共享限额、未重试训练。实现入口将读取真实memory
+控制器路径并核验实际限额，失败时拒绝exec；不能仅验证systemd或unified显示的组名。
+管理员支持方式尚未落实，不假定用户具有控制器委派权限。
+
 ## 恢复条件与下一动作
 
 1. 继续对原进程身份与历史派发证据作限定只读核验，不重新生成大型输入来复现事故。
