@@ -1,0 +1,99 @@
+# A34：谱图峰对质量差注意力偏置
+
+## 状态与决定
+
+**准备中，未启动；暂无最终结果。** 本目标批次最多两个新增正式尝试，先评估A34，
+根据其完成结果再决定第二项；不同时恢复所有延后计划。A33继续按原成本决定暂缓。
+主机保护恢复条件见[OOM排查](analysis/host_oom_recovery_20261001.md)，未满足时不派发。
+
+## 唯一假设、依据与反证
+
+给每层谱图self-attention加入由有符号峰对质量差计算的可学习偏置，可能使有限数据下
+的双塔更容易学习结构相关的峰关系，改善未见结构的完整验证检索。保持单谱输入，
+不提供真值分子式、碎片标签、外部样本或权重，不改变分子塔、损失或候选采样。
+这是显式关系归纳偏置，不是假定原Transformer无法表达质量差。
+
+集中原文与本地依据见[既有P1研究记录](analysis/cross_domain_research_20260916.md#p1的证据与反证)。
+[Pairwise Attention原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC12235698/)
+Methods Eq.(3)–(11)定义质量差Fourier特征、共享MLP和逐层head偏置；Table2隔离Base/PA，
+Table3显示大规模训练后增益缩小；[作者代码](https://github.com/statisticalbiotechnology/pairwise)
+须在实现前核验生效配置与公式。全文XML已归档，来源与SHA见集中记录，不能把代码中
+可选triangle模块当作必要机制。本次重新读取XML中的方法、资源和结果段落。
+
+原论文是肽段de novo sequencing，断裂规律、解码器、训练规模及指标均不同；
+不能把其precision增幅套到MassSpecGym检索，也不将本地变体失败归结为原方法无效。
+本地A12固定权重的训练/验证候选差距支持研究泛化，但没有定位唯一原因，见
+[固定模型诊断](analysis/research_generalization_20260913.md#固定模型训练验证候选差距cpu重建与采样回归已完成)。
+A07只使用母离子—单峰差值残差，不检验峰对偏置；A08是Q/K归一化，也不检验本机制。
+小分子重排、不同电荷/加合物及噪声峰可能使峰对差缺乏区分力，这是主要反证风险。
+没有新增本地证据支持扩峰预算、换负例、扩大分子塔，故均不叠加。
+
+## Parent与参数
+
+绑定已审计并晋升的[A12 epoch22](attempt_12.md)，权重SHA为
+`dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`。
+正式启动前重验原selection、完成审计、晋升决定和本轮输入指纹。
+从随机初始化训练，seed42；parent权重只用于本轮fresh完整验证比较，不作续训。
+新分支在隔离RNG中初始化，保留共享层初始化与外部随机状态；具体分支seed及初始化
+须在实现验收前写入本卡与配置，不以实现默认值隐式决定。
+
+继承A12：谱图4层512维/16头/FFN512、GINE4层128维、共同512维空间；
+batch128、质量block32、最多16个自然二维负身份、候选CE权重2、原双向多正例目标；
+AdamW lr/weight decay=1e-4、clip1、原增强及tau0.07；max100、cosine100、patience5。
+train194,119条、有效val19,423条，六项既定验证排除不变。Mass自然候选、二维身份、
+无forcing、完整选优不变。SpecEmbedding谱图侧预训练共享结构不修改，使用独立下游分支。
+
+偏置形式为`softmax(QK^T/sqrt(d)+g_layer(MLP(Fourier(m_i-m_j))))`；
+共享质量差MLP、逐层head投影及padding掩码是必要配套，不加入条件FiLM或额外辅助loss。
+原文pair Fourier/hidden设置128/64为待核验实现起点，不自动复制其9层/8头主干；
+质量单位、符号、频率范围、dropout路径及尺寸须与原文/实际代码核对后冻结。
+保留原100个token预算。实现不能用构造参数的静默fallback或随意删改机制。
+
+## 资源、缓存与启动门槛
+
+RAM估计与硬上限：**尚未完成，不满足启动条件**。须覆盖准备、全部worker/预取、
+训练、完整验证及保存/重载，并核验本机真实独立memory组与RAM/swap限制。
+GPU估计：**尚未完成**。仅一份`128×100×100×128` float32 pair张量就约625 MiB，
+这不是峰值，未包含中间激活、梯度和四层attention；参数少不代表内存便宜。
+时间估计：**尚未完成**。A12原27轮累计逐轮墙钟5.284小时只是历史参考，
+不包含准备、排队、fresh parent和审计，不能写为本项预计完成时间。
+三项估计、依据与范围及最终并发预算须在安全测量后回填，缺项则不排队。
+
+先用受限synthetic验证公式/掩码/峰排列、关闭分支的A12等价、完整损失与梯度、
+初始化与RNG、配置严格重载，再测实际logical batch128及16负例的完整训练step与验证。
+与同设备、同输入A12交错比较CPU准备、transfer、GPU同步时间及allocated/reserved；
+超过两倍计算成本且没有已测可修复瓶颈则延后，不通过截取正式数据或减负例救场。
+可能的执行分块须另登记等价边界，不将移出计时窗口当提速。
+
+固定分子图缓存在来源和构造指纹一致时只读复用；不跨优化步缓存学习embedding。
+新增峰对关系随实际增强峰内容变化，不按分子ID或全局seed误复用。
+所有新增配置、临时数据和工件均放外部独立runtime；不改活跃固定源码或共享环境。
+
+## 预期现象与验收
+
+预测：完整验证的正确目标相对最高错误候选的分数间隔与Top-1改善，
+并没有超容差的深层排名/MRR损失。间隔统计对完整有效验证query使用相同候选与
+原二维身份，包含目标排名失败，不按结果挑子集；它是结果解释，不另作选优标准。
+若仅训练loss改善、验证无改善，则削弱本配置缓解泛化瓶颈的假设；若前列改善而
+深层退步，则记录取舍，按原规则不晋升，不事后改为只看Top-1。
+
+Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fresh parent
+及相对变化。沿用至少一项Top-k改善超过0.002、五项均不退步超过0.002的晋升规则。
+完成全量计数、输入/权重/轨迹绑定和独立完成审计；单seed不称显著性或SOTA。
+冻结验证选优和决定后才补全17,556条完整test的Mass/Formula及固定测量条件分组，
+失败计入完整分母，不用test选择架构、频率或超参数。详细逐query路径引用原始工件。
+
+## 工件入口
+
+以下为计划路径，均不代表已创建或已派发；正式来源commit、配置SHA与runtime需另行绑定。
+
+| 工件 | 计划路径或来源 |
+| --- | --- |
+| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a34_20261001_topk256/` |
+| 选优与权重 | 运行根下`alignment42_topk256/alignment_selection.json`及`best_model_stage2.pth` |
+| fresh parent | 运行根下`baseline_validation/metrics.json` |
+| 日志和成本 | 运行根下`alignment42_topk256/align_train.log`及`resources/` |
+| 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261001/` |
+| runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_attention/` |
+
+最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。
