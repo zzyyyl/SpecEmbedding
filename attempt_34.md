@@ -61,7 +61,12 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 组件、严格工厂重建及训练守卫分别已提交于`17f5d13`、`2d1c826`、`5e0ee61`。
 小型对照已核验官方浮点运算顺序、零head初始学习及随后MLP梯度、padding、
 公开特征入口尺寸拒绝和配置重载；定向回归通过。实现验证不等于资源验收或模型收益。
-独立正式配置尚未生成，默认`params.yaml`不会启用本分支。
+配置生成器已接入`pairwise_attention_successor_configuration`，默认`params.yaml`仅含
+不生效的显式preset。对实际A12 runtime/selection的小型只读核验已确认生成配方通过
+训练守卫；没有写入正式运行配置或派发。A12固定源码`e4b6ca5`对有向边独立采样，
+因此生成器显式物化其未序列化的`edge_mask_mode=independent_rows`，不改变增强。
+每卡显存门槛允许根据资源测量提高，GPU准入不替代主机内存保护；独立存储模板
+由正式调用者绑定，不能复用A12可写runtime。运行配置与来源尚未冻结。
 
 ## 资源、缓存与启动门槛
 

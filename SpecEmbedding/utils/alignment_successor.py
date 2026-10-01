@@ -101,6 +101,126 @@ def qk_successor_configuration(parent_runtime, selection, qk_settings, gpu_setti
                                             gpu_settings, storage_template=storage_template)
 
 
+_A34_PAIRWISE_SETTINGS = {
+    'fourier_dim': 128,
+    'hidden_dim': 64,
+    'min_wavelength': 0.001,
+    'max_wavelength': 10000.0,
+    'init_seed': 34042,
+    'initialization': 'zero_head_projection',
+    'max_tokens': 100,
+    'max_batch_size': 128,
+}
+
+_A34_PARENT_SPEC_SETTINGS = {
+    'embedding_dim': 512,
+    'n_head': 16,
+    'n_layer': 4,
+    'dim_feedward': 512,
+    'dim_target': 512,
+    'feedward_activation': 'selu',
+}
+
+_A34_PARENT_MOL_SETTINGS = {
+    'emb_dim': 128,
+    'n_layers': 4,
+    'dropout_rate': 0.2,
+    'size_feature_dim': 32,
+    'norm_type': 'layernorm',
+    'norm_eps': 1e-5,
+    'graph_policy': 'rdkit_sanitized',
+}
+
+_A34_PARENT_ALIGN_MODEL_SETTINGS = {'final_dim': 512, 'dropout_rate': 0.2, 'tau': 0.07}
+
+_A34_PARENT_TRAIN_SETTINGS = {
+    'metric_for_best': 'validation_top1_then_mrr',
+    'batching': 'mass_blocks',
+    'mass_block_size': 32,
+    'batch_size': 128,
+    'epochs_stage1': 50,
+    'epochs_stage2': 100,
+    'graph_cache_size': 10000,
+    'lr': 1e-4,
+    'weight_decay': 1e-4,
+    'patience': 5,
+    'num_workers': 4,
+    'candidate_supervision': {
+        'enabled': True,
+        'negative_count': 16,
+        'loss_weight': 2.0,
+        'pool_cache_size': 128,
+        'graph_cache_size': 10000,
+    },
+}
+
+_A34_PARENT_AUGMENTATION = {
+    'prob': 0.5,
+    'removal_max': 0.2,
+    'removal_intensity': 0.3,
+    'rate_intensity': 0.15,
+    'node_drop_rate': 0.1,
+    'edge_mask_rate': 0.1,
+}
+
+
+def pairwise_attention_successor_configuration(
+    parent_runtime, selection, pairwise_settings, gpu_settings, *, storage_template
+):
+    """Add the registered A34 feature to a fresh plain-GINE A12 configuration."""
+    from SpecEmbedding.models_precursor_delta import validate_spectrum_config
+    from SpecEmbedding.utils.formal_alignment import formal_model_type
+    from SpecEmbedding.utils.graph_augmentation import DEFAULT_EDGE_MASK_MODE
+
+    model = parent_runtime['model']
+    if formal_model_type(model) != 'gine' or set(model) not in (
+        {'spec_encoder', 'mol_encoder', 'align'},
+        {'type', 'spec_encoder', 'mol_encoder', 'align'},
+    ) or model.get('type', 'gine') != 'gine':
+        raise ValueError('Pairwise attention successor requires a plain GINE parent')
+    if (model['spec_encoder'] != _A34_PARENT_SPEC_SETTINGS
+            or model['mol_encoder'] != _A34_PARENT_MOL_SETTINGS
+            or model['align'] != _A34_PARENT_ALIGN_MODEL_SETTINGS):
+        raise ValueError('Pairwise attention successor requires the audited A12 model configuration')
+    if not isinstance(pairwise_settings, dict) or pairwise_settings != _A34_PAIRWISE_SETTINGS:
+        raise ValueError('Pairwise attention successor requires the complete registered A34 settings')
+
+    align_settings = parent_runtime['train']['align']
+    if align_settings != _A34_PARENT_TRAIN_SETTINGS:
+        raise ValueError('Pairwise attention successor requires the unmodified A12 training recipe')
+    from SpecEmbedding.utils.candidate_training import validate_candidate_settings
+
+    validate_candidate_settings(align_settings['candidate_supervision'])
+    augmentation = parent_runtime['augmentation']
+    if augmentation not in (
+        _A34_PARENT_AUGMENTATION,
+        {**_A34_PARENT_AUGMENTATION, 'edge_mask_mode': DEFAULT_EDGE_MASK_MODE},
+    ):
+        raise ValueError('Pairwise attention successor requires the A12 graph-augmentation behavior')
+    if (parent_runtime['general']['seed'] != 42
+            or parent_runtime['data']['dataset_type'] != 'massspecgym'
+            or parent_runtime['data']['tokenizer']['max_len'] != 100
+            or parent_runtime['retrieval_validation']['spec_batch_size'] != 128
+            or parent_runtime['fulltrain']['v15']['alignment_seed'] != 42):
+        raise ValueError('Pairwise attention successor requires the A12 data and seed configuration')
+    if (not isinstance(gpu_settings, dict)
+            or set(gpu_settings) != {'min_free_mib', 'max_utilization', 'poll_seconds', 'hold_seconds'}
+            or type(gpu_settings['min_free_mib']) is not int or gpu_settings['min_free_mib'] < 10000
+            or type(gpu_settings['max_utilization']) is not int or gpu_settings['max_utilization'] != 100
+            or type(gpu_settings['poll_seconds']) is not int or gpu_settings['poll_seconds'] != 30
+            or type(gpu_settings['hold_seconds']) is not int or gpu_settings['hold_seconds'] != 120):
+        raise ValueError('Pairwise attention successor requires the A12 GPU policy and at least 10000 MiB per GPU')
+
+    result = _spectral_successor_configuration(
+        parent_runtime, selection, 'pairwise_attention', pairwise_settings, gpu_settings,
+        storage_template=storage_template,
+    )
+    result['augmentation']['edge_mask_mode'] = DEFAULT_EDGE_MASK_MODE
+    formal_model_type(result['model'])
+    validate_spectrum_config(result['model']['spec_encoder'])
+    return result
+
+
 def attention_pool_successor_configuration(parent_runtime, selection, pool_settings, gpu_settings, *, storage_template):
     from SpecEmbedding.utils.formal_alignment import formal_model_type
 

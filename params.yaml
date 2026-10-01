@@ -102,6 +102,18 @@ qk_norm_encoder:
 attention_pool_encoder:
   norm_eps: 0.00001
 
+# Inactive A34 preset. Copy all fields explicitly into
+# model.spec_encoder.pairwise_attention only for an A12-derived fresh-GINE run.
+pairwise_attention_encoder:
+  fourier_dim: 128
+  hidden_dim: 64
+  min_wavelength: 0.001
+  max_wavelength: 10000.0
+  init_seed: 34042
+  initialization: zero_head_projection
+  max_tokens: 100
+  max_batch_size: 128
+
 # Inactive A13 component preset. Formal use requires audited query metadata and runner integration.
 adduct_conditioning_encoder:
   adducts: ["[M+H]+", "[M+Na]+"]
