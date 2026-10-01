@@ -34,6 +34,16 @@ def formal_model_type(model_config):
     if not isinstance(model_config, dict):
         raise ValueError('Incomplete formal model configuration')
     kind = model_config.get('type', 'gine')
+    pairwise_spectrum = (
+        isinstance(model_config.get('spec_encoder'), dict)
+        and 'pairwise_attention' in model_config['spec_encoder']
+    )
+    if pairwise_spectrum:
+        plain_fields = {'spec_encoder', 'mol_encoder', 'align'}
+        if 'type' in model_config:
+            plain_fields.add('type')
+        if kind != 'gine' or set(model_config) != plain_fields:
+            raise ValueError('Pairwise attention formal alignment requires the plain GINE model configuration')
     if kind not in ('gine', 'fingerprint', 'gine_fingerprint', 'graphormer'):
         raise ValueError('Unknown formal alignment model type')
     fields = {'spec_encoder', 'mol_encoder', 'align'}

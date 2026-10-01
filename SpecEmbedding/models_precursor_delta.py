@@ -16,8 +16,17 @@ DELTA_FIELDS = {'fourier_dim', 'hidden_dim', 'min_wavelength', 'max_wavelength'}
 
 def validate_spectrum_config(config):
     if (not isinstance(config, dict) or not SPEC_FIELDS <= set(config)
-            or set(config) - SPEC_FIELDS - {'precursor_delta', 'qk_norm', 'attention_pool', 'adduct_conditioning'}):
+            or set(config) - SPEC_FIELDS - {
+                'precursor_delta', 'qk_norm', 'attention_pool', 'adduct_conditioning', 'pairwise_attention'
+            }):
         raise ValueError('Incomplete spectral configuration')
+    if 'pairwise_attention' in config:
+        incompatible = {'qk_norm', 'precursor_delta', 'attention_pool', 'adduct_conditioning'} & set(config)
+        if incompatible:
+            raise ValueError('Pairwise attention cannot be combined with other spectrum branches')
+        from SpecEmbedding.models_pairwise import validate_pair_config
+
+        validate_pair_config(config['pairwise_attention'])
     if 'adduct_conditioning' in config:
         validate_adduct_settings(config['adduct_conditioning'])
         if 'precursor_delta' in config:
@@ -100,6 +109,10 @@ class PrecursorDeltaEncoder(SiameseModel):
 def build_spectrum_encoder(config):
     validate_spectrum_config(config)
     base = {key: config[key] for key in SPEC_FIELDS}
+    if 'pairwise_attention' in config:
+        from SpecEmbedding.models_pairwise import build_pairwise_spectrum_encoder
+
+        return build_pairwise_spectrum_encoder(base, config['pairwise_attention'])
     if 'precursor_delta' not in config:
         encoder = SiameseModel(**base)
     else:
