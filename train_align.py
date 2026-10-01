@@ -125,6 +125,7 @@ def seed_worker(worker_id):
 _GRAPHORMER_RELATION_RUNTIME_FIELDS = {
     "backend", "source_fingerprint", "schema_version", "cache_max_bytes",
 }
+_A34_EXCLUDE_VAL_QUERY_INDICES = (7686, 7687, 7688, 8464, 8465, 8466)
 
 
 def _graphormer_relation_runtime_from_configured(configured, model_settings, location):
@@ -216,6 +217,170 @@ def _validate_graphormer_recipe(*, batch_size, align_settings, candidate_setting
         )
 
 
+def _has_pairwise_attention(model_settings):
+    spectrum_settings = model_settings.get("spec_encoder") if isinstance(model_settings, dict) else None
+    return isinstance(spectrum_settings, dict) and "pairwise_attention" in spectrum_settings
+
+
+def _section_enabled(settings):
+    return isinstance(settings, dict) and settings.get("enabled") is True
+
+
+def _setting_value(settings, name):
+    if isinstance(settings, dict):
+        return settings.get(name)
+    return getattr(settings, name, None)
+
+
+def _validate_pairwise_attention_recipe(
+    *,
+    model_settings,
+    align_settings,
+    batch_size,
+    lr,
+    seed,
+    expected_seed,
+    retrieval_spec_batch_size,
+    tokenizer_max_len,
+    augmentation_settings,
+    formal_fulltrain,
+    retrieval_bound,
+    fresh_spectrum,
+    fresh_alignment,
+    candidate_input_bound,
+    additional_mechanism=False,
+    selection_metadata=None,
+    require_selection_metadata=True,
+):
+    """Pin A34 to the fresh, full A12 natural-candidate training protocol."""
+
+    if not _has_pairwise_attention(model_settings):
+        return False
+
+    model_kind = formal_model_type(model_settings)
+    spectrum_settings = model_settings["spec_encoder"]
+    pair_settings = spectrum_settings["pairwise_attention"]
+    expected_spectrum_settings = {
+        "embedding_dim": 512,
+        "n_head": 16,
+        "n_layer": 4,
+        "dim_feedward": 512,
+        "dim_target": 512,
+        "feedward_activation": "selu",
+    }
+    expected_molecule_settings = {
+        "emb_dim": 128,
+        "n_layers": 4,
+        "dropout_rate": 0.2,
+        "size_feature_dim": 32,
+        "norm_type": "layernorm",
+        "norm_eps": 1e-5,
+        "graph_policy": "rdkit_sanitized",
+    }
+    expected_alignment_model_settings = {"final_dim": 512, "dropout_rate": 0.2, "tau": 0.07}
+    expected_augmentation = {
+        "prob": 0.5,
+        "removal_max": 0.2,
+        "removal_intensity": 0.3,
+        "rate_intensity": 0.15,
+        "node_drop_rate": 0.1,
+        "edge_mask_rate": 0.1,
+        "edge_mask_mode": "independent_rows",
+    }
+    candidate_settings = align_settings.get("candidate_supervision", {})
+    selection_audit = (
+        selection_metadata.get("fulltrain_audit", {})
+        if isinstance(selection_metadata, dict)
+        else {}
+    )
+    if not isinstance(selection_audit, dict):
+        selection_audit = {}
+    audit_exclusion_report = selection_audit.get("validation_exclusion_report", {})
+    if not isinstance(audit_exclusion_report, dict):
+        audit_exclusion_report = {}
+    manifest_sha256 = selection_audit.get("dataset_manifest_sha256")
+    selection_is_full = (
+        isinstance(selection_metadata, dict)
+        and selection_metadata.get("dataset_type") == "massspecgym"
+        and selection_metadata.get("exclude_val_query_indices") == list(_A34_EXCLUDE_VAL_QUERY_INDICES)
+        and selection_audit.get("formal_fulltrain") is True
+        and selection_audit.get("formal_profile") is not True
+        and selection_audit.get("simulation_subset") is None
+        and selection_audit.get("dataset_version") == "1.5"
+        and selection_audit.get("expected_epoch_counts") == {"train": 194119, "val": 19423}
+        and selection_audit.get("label_identity") == "2D InChIKey connectivity"
+        and isinstance(manifest_sha256, str)
+        and len(manifest_sha256) == 64
+        and all(char in "0123456789abcdef" for char in manifest_sha256)
+        and audit_exclusion_report.get("query_indices") == list(_A34_EXCLUDE_VAL_QUERY_INDICES)
+    )
+    direct_selection_is_full = selection_is_full or (
+        not require_selection_metadata and selection_metadata is None
+    )
+    inbatch_loss, _ = resolve_inbatch_loss_binding(model_settings, align_settings)
+    forbidden_config = any(
+        _section_enabled(align_settings.get(section))
+        for section in (
+            "weight_averaging",
+            "candidate_distillation",
+            "score_pool_training",
+            "parent_initialization",
+        )
+    ) or bool(align_settings.get("spectrum_initialization"))
+
+    if (
+        model_kind != "gine"
+        or not formal_fulltrain
+        or not retrieval_bound
+        or not direct_selection_is_full
+        or not fresh_spectrum
+        or not fresh_alignment
+        or not candidate_input_bound
+        or additional_mechanism
+        or forbidden_config
+        or inbatch_loss != LEGACY_INBATCH_LOSS
+        or seed != 42
+        or expected_seed != 42
+        or type(retrieval_spec_batch_size) is not int
+        or not 0 < retrieval_spec_batch_size <= pair_settings["max_batch_size"]
+        or tokenizer_max_len != 100
+        or {key: spectrum_settings.get(key) for key in expected_spectrum_settings}
+        != expected_spectrum_settings
+        or model_settings.get("mol_encoder") != expected_molecule_settings
+        or model_settings.get("align") != expected_alignment_model_settings
+        or augmentation_settings != expected_augmentation
+        or pair_settings.get("init_seed") != 34042
+        or pair_settings.get("initialization") != "zero_head_projection"
+        or batch_size != 128
+        or batch_size > pair_settings["max_batch_size"]
+        or pair_settings["max_batch_size"] != 128
+        or pair_settings["max_tokens"] != 100
+        or lr != 1e-4
+        or align_settings.get("lr") != 1e-4
+        or align_settings.get("weight_decay") != 1e-4
+        or align_settings.get("batch_size") != 128
+        or align_settings.get("batching") != "mass_blocks"
+        or align_settings.get("mass_block_size") != 32
+        or align_settings.get("epochs_stage1") != 50
+        or align_settings.get("epochs_stage2") != 100
+        or align_settings.get("patience") != 5
+        or align_settings.get("metric_for_best") != "validation_top1_then_mrr"
+        or not isinstance(candidate_settings, dict)
+        or candidate_settings.get("enabled") is not True
+        or candidate_settings.get("negative_count") != 16
+        or candidate_settings.get("loss_weight") != 2
+        or "sampling" in candidate_settings
+        or "partition_correction" in candidate_settings
+    ):
+        raise ValueError(
+            "pairwise_attention requires fresh formal plain-GINE training with full retrieval selection, "
+            "batch128 mass_blocks/32, natural 16-candidate supervision at weight 2, "
+            "the A12 tower, augmentation, tau=0.07, weight_decay=1e-4, retrieval spec_batch_size<=128, "
+            "lr=1e-4, seed=42, cosine T_max=100, patience=5, and no continuation or stacked mechanisms"
+        )
+    return True
+
+
 def _score_pool_settings():
     configured = getattr(config.train.align, "score_pool_training", None)
     if configured is None:
@@ -296,6 +461,50 @@ def train_align(
 ):
     if seed < 0:
         raise ValueError("seed must be a non-negative integer")
+    model_settings = config.model.to_dict()
+    align_settings = config.train.align.to_dict()
+    if _has_pairwise_attention(model_settings):
+        simulation_settings = getattr(config, "simulation_subset", None)
+        simulation_subset_enabled = bool(
+            simulation_settings and simulation_settings.to_dict().get("enabled", False)
+        )
+        additional_mechanism = simulation_subset_enabled or any(
+            value is not None
+            for value in (
+                score_pool_inputs,
+                score_pool_input_fingerprint,
+                score_pool_refresher,
+                score_pool_refresh_root,
+                fingerprint_inputs,
+                fingerprint_smiles,
+                spectrum_metadata,
+                spectrum_condition_metadata,
+                spectrum_targets,
+                candidate_distillation,
+                graphormer_runtime,
+            )
+        )
+        parent_configured = _section_enabled(align_settings.get("parent_initialization"))
+        validator_settings = getattr(retrieval_validator, "settings", None)
+        _validate_pairwise_attention_recipe(
+            model_settings=model_settings,
+            align_settings=align_settings,
+            batch_size=batch_size,
+            lr=lr,
+            seed=seed,
+            expected_seed=config.fulltrain.v15.alignment_seed,
+            retrieval_spec_batch_size=_setting_value(validator_settings, "spec_batch_size"),
+            tokenizer_max_len=config.data.tokenizer.max_len,
+            augmentation_settings=config.augmentation.to_dict(),
+            formal_fulltrain=formal_fulltrain,
+            retrieval_bound=isinstance(retrieval_validator, AlignmentRetrievalValidator),
+            fresh_spectrum=spec_encoder is None and spectrum_initialization is None,
+            fresh_alignment=not parent_configured and alignment_initialization is None,
+            candidate_input_bound=(training_candidates is not None and candidate_input_receipt is not None),
+            additional_mechanism=additional_mechanism,
+            selection_metadata=selection_metadata,
+        )
+
     configured_weight_averaging = getattr(config.train.align, "weight_averaging", None)
     weight_averaging = validate_weight_averaging_settings(
         configured_weight_averaging.to_dict() if configured_weight_averaging is not None else None
@@ -1307,6 +1516,70 @@ def main():
     )
 
     args = parser.parse_args()
+    model_settings = config.model.to_dict()
+    align_settings = config.train.align.to_dict()
+    if _has_pairwise_attention(model_settings):
+        parent_cli_values = (
+            args.alignment_parent_checkpoint,
+            args.alignment_parent_checkpoint_sha256,
+            args.alignment_parent_selection,
+            args.alignment_parent_selection_sha256,
+        )
+        simulation_settings = config.to_dict().get("simulation_subset", {})
+        retrieval_settings = config.to_dict().get("retrieval_validation", {})
+        additional_mechanism = bool(simulation_settings.get("enabled")) or any(
+            value is not None
+            for value in (
+                args.simulation_profile,
+                args.candidate_distillation_manifest,
+                args.score_pool_training_input,
+                args.score_pool_refresh_root,
+                args.fingerprint_training_index,
+                args.training_fingerprint_cache,
+                args.validation_fingerprint_cache,
+                args.spectrum_metadata_cache,
+                args.spectrum_condition_cache,
+                args.spectrum_target_cache,
+            )
+        )
+        try:
+            _validate_pairwise_attention_recipe(
+                model_settings=model_settings,
+                align_settings=align_settings,
+                batch_size=args.batch_size,
+                lr=args.lr,
+                seed=args.seed,
+                expected_seed=config.fulltrain.v15.alignment_seed,
+                retrieval_spec_batch_size=_setting_value(retrieval_settings, "spec_batch_size"),
+                tokenizer_max_len=config.data.tokenizer.max_len,
+                augmentation_settings=config.augmentation.to_dict(),
+                formal_fulltrain=(
+                    args.formal_fulltrain
+                    and args.dataset_type == "massspecgym"
+                    and sorted(set(args.exclude_val_query_indices)) == list(_A34_EXCLUDE_VAL_QUERY_INDICES)
+                    and len(args.exclude_val_query_indices) == len(set(args.exclude_val_query_indices))
+                ),
+                retrieval_bound=(
+                    args.validation_index is not None
+                    and align_settings.get("metric_for_best") == "validation_top1_then_mrr"
+                ),
+                fresh_spectrum=(
+                    not args.pretrained_spec
+                    and not args.tokenset_cache
+                    and args.spectrum_initialization is None
+                    and not align_settings.get("spectrum_initialization")
+                ),
+                fresh_alignment=(
+                    not any(value is not None for value in parent_cli_values)
+                    and not _section_enabled(align_settings.get("parent_initialization"))
+                ),
+                candidate_input_bound=args.candidate_training_input is not None,
+                additional_mechanism=additional_mechanism,
+                require_selection_metadata=False,
+            )
+        except ValueError as error:
+            parser.error(str(error))
+
     parent_cli_values = (
         args.alignment_parent_checkpoint,
         args.alignment_parent_checkpoint_sha256,
