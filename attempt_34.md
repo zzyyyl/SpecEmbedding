@@ -17,7 +17,7 @@
 [Pairwise Attention原文](https://pmc.ncbi.nlm.nih.gov/articles/PMC12235698/)
 Methods Eq.(3)–(11)定义质量差Fourier特征、共享MLP和逐层head偏置；Table2隔离Base/PA，
 Table3显示大规模训练后增益缩小；[作者代码](https://github.com/statisticalbiotechnology/pairwise)
-须在实现前核验生效配置与公式。全文XML已归档，来源与SHA见集中记录，不能把代码中
+固定blob及公式已核验，版本、具体位置与差异见集中记录。全文XML已归档，来源与SHA见集中记录，不能把代码中
 可选triangle模块当作必要机制。本次重新读取XML中的方法、资源和结果段落。
 
 原论文是肽段de novo sequencing，断裂规律、解码器、训练规模及指标均不同；
@@ -34,8 +34,11 @@ A07只使用母离子—单峰差值残差，不检验峰对偏置；A08是Q/K�
 `dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`。
 正式启动前重验原selection、完成审计、晋升决定和本轮输入指纹。
 从随机初始化训练，seed42；parent权重只用于本轮fresh完整验证比较，不作续训。
-新分支在隔离RNG中初始化，保留共享层初始化与外部随机状态；具体分支seed及初始化
-须在实现验收前写入本卡与配置，不以实现默认值隐式决定。
+新分支在隔离CPU RNG中使用seed34042构造，逐层head投影权重与bias均零初始化，
+保留共享层初始化与外部随机状态，不修改CUDA随机状态。官方初始化函数也将Wpw置零，
+但保留A12共享初始化及隔离CPU RNG是本地适配，
+使初始偏置为零，不称为原论文完整复现；初步梯度须核验head投影可以开始学习，
+后续非零head权重下共享pair MLP也有有效梯度。具体设置进入严格配置与checkpoint。
 
 继承A12：谱图4层512维/16头/FFN512、GINE4层128维、共同512维空间；
 batch128、质量block32、最多16个自然二维负身份、候选CE权重2、原双向多正例目标；
@@ -45,9 +48,15 @@ train194,119条、有效val19,423条，六项既定验证排除不变。Mass自�
 
 偏置形式为`softmax(QK^T/sqrt(d)+g_layer(MLP(Fourier(m_i-m_j))))`；
 共享质量差MLP、逐层head投影及padding掩码是必要配套，不加入条件FiLM或额外辅助loss。
+原文Eq.(10)明确两次线性变换之间只有一次SiLU；按参数定义采用
+`fourier_dim→2×hidden_dim→hidden_dim`，不在输出再加激活。
 原文pair Fourier/hidden设置128/64为待核验实现起点，不自动复制其9层/8头主干；
 质量单位、符号、频率范围、dropout路径及尺寸须与原文/实际代码核对后冻结。
-保留原100个token预算。实现不能用构造参数的静默fallback或随意删改机制。
+保留原100个token预算。显式`max_tokens=100`与`max_batch_size=128`须在任何peak/pair
+张量展开前检查；超限报错，不截取输入。实现不能用构造参数的静默fallback或随意删改机制。
+配置字段包括fourier_dim、hidden_dim、min_wavelength、max_wavelength、init_seed、
+initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML排版疑点：
+使用等比波长及先全部sin后全部cos；实现须通过小型数值对照后冻结。
 
 ## 资源、缓存与启动门槛
 

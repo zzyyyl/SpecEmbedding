@@ -263,6 +263,21 @@ MLP含SiLU并跨层共享，投影到head偏置的线性层逐层独立；论文
 的encoder/model_parts路径须与生效配置一起绑定，不能把仓库里的可选triangle模块
 当作本论文必用机制。尚未执行外部代码或引入其权重。
 
+2026-10-02通过作者GitHub API取得并按Git blob SHA-1核验固定源码：
+[`model_parts.py`](https://github.com/statisticalbiotechnology/pairwise/blob/main/src/models/model_parts.py)
+blob `2455792b84fcbdff31ecc91d9cd748f000d59f2b`，
+[`encoder.py`](https://github.com/statisticalbiotechnology/pairwise/blob/main/src/models/encoder.py)
+blob `410e750b418965f9adead0035aeacf9dc333b1f0`。
+上述网页是可变main导航；实际核验版本以blob为准，不能将tree SHA称为commit。
+`FourierFeatures`第406–412行使用等比波长、相位`2πΔm/λ`及先全部sin后全部cos，
+解决XML中cos公式渲染疑点；`delta_tensor`第429–430行保留有符号差值。
+encoder第148–155行是共享两层线性MLP，中间仅SiLU；第259–265行区分
+subdivide和直接差值编码，后者波长为0.001至10000。
+第29–31行初始化函数对逐head的`Wpw`权重和bias置零；本地零偏置起点有代码依据，
+但保留A12共享层初始化、隔离新分支CPU RNG仍是本地适配。
+当前作者主分支包含不同规模及subdivide变体，不能据这些源码推断论文表格使用的
+完整运行配置；A34绑定原文公式与直接差值路径，不称为完整原模型复现。
+
 Table2的Base/PA均值在nine-species V1为0.464/0.523、V2为0.471/0.538；这是肽段
 de novo sequencing的全覆盖precision，**不是本地Mass候选检索**。Table3的更大规模训练
 改善较小，且PA仍低于reported Casanovo。肽残基质量和断裂系列较规则，小分子可能
