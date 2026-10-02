@@ -1,0 +1,31 @@
+# STATIC REVIEW ONLY: this unit is not installed or started.
+# systemd 245 with cgroup v1: MemoryLimit maps to memory.limit_in_bytes.
+# Equal memory.memsw.limit_in_bytes is a 64 MiB RAM+swap total envelope, not
+# an independent swap cap or a system-wide swap disable; MemorySwapMax is not used.
+# The privileged pre-start command writes only this service cgroup's fixed
+# memory.memsw.limit_in_bytes file and does not modify ancestors or globals.
+
+[Unit]
+Description=SpecEmbedding 64 MiB cgroup memory probe (check-only)
+
+[Service]
+Type=oneshot
+User=zyl
+Group=zyl
+WorkingDirectory=/home/zyl/MYPROS/SpecEmbedding
+Slice=system.slice
+MemoryAccounting=yes
+MemoryLimit=67108864
+ExecStartPre=+/bin/sh -ec 'test "$(cat /sys/fs/cgroup/memory/system.slice/specembedding-memory-probe-20261002.service/memory.limit_in_bytes)" = 67108864; test -f /sys/fs/cgroup/memory/system.slice/specembedding-memory-probe-20261002.service/memory.memsw.limit_in_bytes; printf 67108864 > /sys/fs/cgroup/memory/system.slice/specembedding-memory-probe-20261002.service/memory.memsw.limit_in_bytes; test "$(cat /sys/fs/cgroup/memory/system.slice/specembedding-memory-probe-20261002.service/memory.memsw.limit_in_bytes)" = 67108864'
+ExecStart=/usr/bin/python3 /home/zyl/MYPROS/SpecEmbedding/run_with_memory_limit.py --ram-bytes 67108864 --swap-bytes 0 --expected-cgroup /system.slice/specembedding-memory-probe-20261002.service --check-only
+KillMode=control-group
+OOMPolicy=stop
+Restart=no
+TimeoutStartSec=30
+TimeoutStopSec=10
+RemainAfterExit=yes
+NoNewPrivileges=yes
+Delegate=no
+Environment=PYTHONDONTWRITEBYTECODE=1
+StandardOutput=journal
+StandardError=journal

@@ -80,6 +80,7 @@ coarse top-40 上做关系精排；`pointwise` 为容量匹配对照。分阶段
 | [编码器结构](../model_architecture.md) | Tokenizer、谱图塔、GINE 与对齐损失 |
 | [reranker 实现](reranker_solution_zh.md) | 第二阶段模型、cache、训练与评价接口 |
 | [GPU/tmux 监测器](gpu_tmux_monitor_zh.md) | 空闲门禁、单次派发、CUDA 映射、锁与安全边界 |
+| [管理员内存保护计划](admin_memory_protection_zh.md) | 系统级独立任务限额、64 MiB核验、子进程覆盖及分阶段权限申请 |
 | [候选指纹输入](fingerprint_cache_zh.md) | 完整Morgan特征的CPU构建、逐位审计和按需读取；A06独立指纹塔已完成评价 |
 | [图与指纹残差](graph_fingerprint_encoder_zh.md) | A09双塔融合、组合输入、正式接入与条件预检 |
 | [分析索引](../analysis/README.md) | 实验系列、协议、报告和 manifest |
