@@ -52,6 +52,10 @@ Graphormer关系缓存或某个张量。对A33审计根下JSON/log/txt的限定�
 控制器路径并核验实际限额，失败时拒绝exec；不能仅验证systemd或unified显示的组名。
 管理员支持方式尚未落实，不假定用户具有控制器委派权限。
 
+2026-10-02主机环境执行只读`sudo -n -l`返回1及`sudo: a password is required`。
+这表示当前不能通过非交互sudo核验/使用现有管理员授权，不证明账号完全没有sudo权限；
+本次没有执行管理员写操作，也不请求用户提供密码。系统级受限服务仍需管理员落实。
+
 本机安装的官方手册`/usr/share/man/man5/systemd.resource-control.5.gz`中
 “UNIFIED AND LEGACY CONTROL GROUP HIERARCHIES”节明确：legacy cgroup v1
 无法安全向非特权进程委派控制器，systemd用户实例的资源控制因此禁用。
