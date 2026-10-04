@@ -11,6 +11,7 @@ from SpecEmbedding.utils.task_memory_guard import (
     GuardError,
     _shared_path_reason,
     parse_proc_cgroup,
+    read_process_identity,
     verify_memory_guard,
 )
 
@@ -22,6 +23,11 @@ def _stat_line() -> str:
     fields = ["S"] + ["0"] * 19
     fields[19] = str(STARTTIME)
     return f"{PID} (synthetic worker) " + " ".join(fields) + "\n"
+
+
+def _stat_line_for(pid: int, comm: str, starttime: int) -> str:
+    fields = ["S"] + ["0"] * 18 + [str(starttime)]
+    return f"{pid} ({comm}) " + " ".join(fields) + "\n"
 
 
 def _write(root: Path, relative: str, content: str) -> None:
@@ -250,3 +256,26 @@ def test_check_only_does_not_exec(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert result == 0
     assert called is False
     assert json.loads(capsys.readouterr().out)["ok"] is True
+
+
+def test_process_identity_reads_requested_pid_and_handles_parentheses_in_comm(tmp_path: Path) -> None:
+    proc_root = tmp_path / "proc"
+    target_pid = os.getpid() + 10000
+    _write(proc_root, "self/stat", _stat_line_for(os.getpid(), "self ) worker", 111111))
+    _write(proc_root, f"{target_pid}/stat", _stat_line_for(target_pid, "child ) with spaces", 222222))
+
+    self_identity = read_process_identity(proc_root)
+    target_identity = read_process_identity(proc_root, pid=target_pid)
+
+    assert self_identity.starttime == 111111
+    assert target_identity.pid == target_pid
+    assert target_identity.starttime == 222222
+
+
+def test_process_identity_rejects_stat_for_a_different_pid(tmp_path: Path) -> None:
+    proc_root = tmp_path / "proc"
+    target_pid = os.getpid() + 10001
+    _write(proc_root, f"{target_pid}/stat", _stat_line_for(target_pid + 1, "wrong process", 333333))
+
+    with pytest.raises(GuardError, match="PID does not match"):
+        read_process_identity(proc_root, pid=target_pid)

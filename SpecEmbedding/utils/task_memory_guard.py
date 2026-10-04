@@ -165,13 +165,24 @@ def read_process_identity(proc_root: os.PathLike[str] | str = "/proc", *, pid: i
     """Read PID and Linux ``/proc/<pid>/stat`` starttime before exec."""
 
     actual_pid = os.getpid() if pid is None else pid
-    if actual_pid <= 0:
+    if isinstance(actual_pid, bool) or not isinstance(actual_pid, int) or actual_pid <= 0:
         raise _error(f"invalid PID: {actual_pid}")
-    stat_path = _proc_self_dir(Path(proc_root), actual_pid) / "stat"
+    root = Path(proc_root)
+    if actual_pid == os.getpid():
+        # Keep the fixture-compatible self path for callers that model /proc
+        # with a `self` directory, while using a numeric path if it is absent.
+        stat_path = _proc_self_dir(root, actual_pid) / "stat"
+    else:
+        # Never let /proc/self stand in for an explicitly requested process.
+        stat_path = root / str(actual_pid) / "stat"
     text = _read(stat_path, label="process stat").strip()
+    opening_paren = text.find("(")
     closing_paren = text.rfind(")")
-    if closing_paren < 0:
-        raise _error("malformed process stat: missing comm terminator")
+    if opening_paren <= 0 or closing_paren <= opening_paren:
+        raise _error("malformed process stat: missing comm delimiters")
+    pid_text = text[:opening_paren].strip()
+    if not pid_text.isdigit() or int(pid_text, 10) != actual_pid:
+        raise _error("process stat PID does not match requested PID")
     fields_after_comm = text[closing_paren + 1 :].split()
     # The first field after comm is field 3; starttime is field 22.
     if len(fields_after_comm) <= 19:

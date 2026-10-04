@@ -1,0 +1,30 @@
+# STATIC REVIEW ONLY: Phase B is not approved, installed or started.
+# The single child adds at most 96 MiB even if the checked boundary fails later.
+# It may cause a LOCAL service OOM only after separate administrator approval.
+# A signal/failcnt alone is not proof of local OOM or task-wide cleanup.
+# The root pre-start shell writes only this literal dedicated cgroup path.
+
+[Unit]
+Description=SpecEmbedding bounded local memory overlimit probe
+
+[Service]
+Type=oneshot
+User=zyl
+Group=zyl
+WorkingDirectory=/home/zyl/MYPROS/SpecEmbedding
+Slice=system.slice
+MemoryAccounting=yes
+MemoryLimit=67108864
+ExecStartPre=+/bin/sh -ec 'test "$(cat /sys/fs/cgroup/memory/system.slice/specembedding-memory-overlimit-20261004.service/memory.limit_in_bytes)" = 67108864; test -f /sys/fs/cgroup/memory/system.slice/specembedding-memory-overlimit-20261004.service/memory.memsw.limit_in_bytes; printf 67108864 > /sys/fs/cgroup/memory/system.slice/specembedding-memory-overlimit-20261004.service/memory.memsw.limit_in_bytes; test "$(cat /sys/fs/cgroup/memory/system.slice/specembedding-memory-overlimit-20261004.service/memory.memsw.limit_in_bytes)" = 67108864'
+ExecStart=/usr/bin/python3 /home/zyl/MYPROS/SpecEmbedding/probe_task_memory.py --mode overlimit
+KillMode=control-group
+OOMPolicy=stop
+Restart=no
+TimeoutStartSec=30
+TimeoutStopSec=10
+RemainAfterExit=yes
+NoNewPrivileges=yes
+Delegate=no
+Environment=PYTHONDONTWRITEBYTECODE=1
+StandardOutput=journal
+StandardError=journal
