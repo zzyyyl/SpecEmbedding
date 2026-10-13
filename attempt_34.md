@@ -89,14 +89,20 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 低频PSS峰值2.91 GiB（9次有效样本），总耗时93.314秒；RSS求和重复计入共享页，
 不是独占RAM或完整训练峰值。CUDA兼容仍等待准入，不作模型收益结论。
 
-最大分子图风险仍待核验：首批最多32节点，完整候选字符串最长1,314字符，二者不能等同。
-下一项CPU诊断仅扫描候选metadata，按二维负身份去重后计算节点保守上界，
-并仅构造一个真实mass-block压力batch的未增强图，不生成全库图或改变正式采样。
-RAM暂估2–6 GiB，依据为已测完整上下文及小型长度/上界数组，尚无此诊断实测；
+CPU形状诊断已覆盖194,119个query及25,046个target row：任意B128的字符串节点保守上界
+为509,200，单次epoch1顺序中最高上界批为281,200；二者均不是实际节点峰值。
+该批按负身份选最长字符串代表，未增强的2,176张压力图共有114,437节点、237,562有向边，
+单图最大210节点。它是资源压力样本，不能称为正式随机采样内容或全库实际最大图。
+不生成全库图或改变正式采样。实测整项RSS峰值3.345 GiB、低频PSS3.319 GiB（6次采样），
+guard耗时54.173秒，守卫及清理通过；这不代替GPU峰值测量。
 main AS16 GiB/DATA8 GiB、RSS停止阈值8 GiB、worker0、无预取，逐pool临时对象至多256项。
-预留16 GiB加并行极小CUDA阶段8 GiB及系统128 GiB，派发时重新核验MemAvailable。
-预计冷启动约原上下文50秒加扫描/压力图至多10分钟，内部截止900秒；无GPU分配。
-回执写新独立目录，超限不扩大预算或自动重试；该诊断用于校准显存预算，不是模型结果。
+该阶段预算预留16 GiB加并行极小CUDA阶段8 GiB及系统128 GiB，内部截止900秒；无GPU分配。
+
+后续分组评价已补齐显式worker0设置和受保护的完整test图缓存准备入口，分别通过22项、
+13项synthetic检查；尚未执行本项测试推理。先行CPU准备沿用既定query manifest和分组，
+只重建当前来源指纹要求的输入/静态图，不读取模型分数；预算见
+[分组准备预算](docs/unprivileged_memory_protection_zh.md#完整分组测试的cpu准备预算)。
+正式分组预测仍须在验证选优与决定冻结之后执行。
 
 重新读取A12运行根的`alignment42_topk256/resources/stage2_epoch001.json`至
 `stage2_epoch027.json`，同为batch128、自然16负例、完整train/val：
@@ -149,6 +155,8 @@ CPU准备使用修复后的`b1f9416`，固定源码为
 | 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/` |
 | 资源预检配置与输入绑定 | 资源审计根下`runtime_probe.yaml`及`configuration_binding.json`；这是资源检查模板，不是正式启动验收 |
 | CPU准备与保护回执 | 资源审计根下`prepared_inputs_02/prepare_manifest.json`、`cpu_prepare_dispatch_02.json`及`cpu_prepare_guard_02/receipt.json`；`cpu_prepare_guard_01/`保留入口配置校验失败证据 |
+| CPU形状诊断 | 资源审计根下`candidate_shapes_01/result.json`、`candidate_shapes_01/status.json`、`candidate_shapes_dispatch_01.json`及`candidate_shapes_guard_01/receipt.json`；固定源码`8cadeb1`、`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r3/` |
+| 分组评价输入准备（计划） | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/{mass,formula}/`及`graph_cache/{mass,formula}/`；不包含模型预测或成绩 |
 | CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`、`cuda_compat_guard_01/receipt.json`及`cuda_compat_01/compatibility.json`；后两项待生成 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 
