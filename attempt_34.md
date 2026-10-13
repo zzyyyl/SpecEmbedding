@@ -70,7 +70,9 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 
 ## 资源、缓存与启动门槛
 
-RAM估计与运行保护验收：**尚未完成，不满足启动条件**。须覆盖准备、全部worker/预取、
+RAM分阶段估计与完整资源验收：**尚未完成，不满足正式启动条件**。基础用户态保护及
+生产CLI真实RSS止损、小型fork检查已通过，集中回执与限制见
+[保护验收](docs/unprivileged_memory_protection_zh.md#已完成的基础验收)。须继续覆盖准备、全部worker/预取、
 训练、完整验证及保存/重载，核验用户已接受的
 [用户态组合保护](docs/unprivileged_memory_protection_zh.md)；它不等价于独立cgroup总量硬限。
 先完成单卡验收；worker绑定前继承主进程限额的启动瞬态另计，不按稳态预算直接派发。
@@ -79,6 +81,9 @@ GPU估计：**尚未完成**。仅一份`128×100×100×128` float32 pair张量�
 时间估计：**尚未完成**。A12原27轮累计逐轮墙钟5.284小时只是历史参考，
 不包含准备、排队、fresh parent和审计，不能写为本项预计完成时间。
 三项估计、依据与范围及最终并发预算须在安全测量后回填，缺项则不排队。
+CPU准备及极小CUDA兼容的先行预算集中于上述保护文档；它们不代替正式训练预算。
+资源入口`288cc8e`已具备完整输入绑定、相同batch的A12/A34完整step、严格保存/重载及
+完整验证资源测量；25项专项检查通过，真实数据与CUDA阶段尚未执行，不作模型收益结论。
 
 重新读取A12运行根的`alignment42_topk256/resources/stage2_epoch001.json`至
 `stage2_epoch027.json`，同为batch128、自然16负例、完整train/val：
@@ -119,11 +124,11 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 
 | 工件 | 计划路径或来源 |
 | --- | --- |
-| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a34_20261001_topk256/` |
+| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a34_20261014_topk256/` |
 | 选优与权重 | 运行根下`alignment42_topk256/alignment_selection.json`及`best_model_stage2.pth` |
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
 | 日志和成本 | 运行根下`alignment42_topk256/align_train.log`及`resources/` |
-| 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261001/` |
-| runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_attention/` |
+| 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/` |
+| runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 
 最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。

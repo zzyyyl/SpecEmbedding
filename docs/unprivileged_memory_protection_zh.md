@@ -1,6 +1,6 @@
 # 无管理员权限的实验内存保护方案
 
-状态：**已获保护等级调整授权，实施中；尚未验收，未恢复高资源任务。**
+状态：**基础CPU保护与生产入口验收通过；CUDA及完整阶段资源验收待完成，正式训练未恢复。**
 2026-10-13用户要求重新制定无管理员权限方案。本方案取代“等待管理员安装服务”作为
 后续实现方向；原[管理员方案](admin_memory_protection_zh.md)与未部署unit保留追溯。
 不改变完整数据、候选、种子、损失、模型选优或晋升规则，不新增模型attempt。
@@ -40,7 +40,7 @@ systemd245.4；memory仍为v1，控制文件不可写，unified的`cgroup.contro
 
 ## 执行架构
 
-正在实现薄入口`run_with_memory_budget.py`和公共supervisor模块，尚未验收；
+薄入口`run_with_memory_budget.py`和公共supervisor模块已实现并完成下述基础验收；
 不替换现有严格cgroup入口的含义。固定源码/配置/输出/runtime仍隔离。
 
 ```text
@@ -136,6 +136,42 @@ token化和原4-worker布局，尚无新实测；文件大小不作为RAM峰值�
 CPU准备和CUDA资源测量使用各自新子目录，不复用已产生终态回执的输出。
 CUDA兼容性、完整训练step、完整验证及保存/重载预算须另行冻结并核验，
 不能由本节CPU或synthetic估计推断通过。
+
+极小CUDA兼容阶段的预备预算：显式`cuda:1`与物理GPU1 UUID绑定，tensor载荷及
+PyTorch allocated增量上限32 MiB；CUDA上下文/库另计，设备实际占用暂估小于1 GiB、
+主机RSS暂估1–4 GiB，均待实际核验。main AS有限值64 TiB（虚拟地址空间，不是RAM预算）、
+DATA8 GiB、整项RSS停止阈值8 GiB，不允许worker；预留主机8 GiB加控制进程及系统128 GiB。
+内部120秒截止在torch导入前设置，繁忙设备的排队时间另列未知。准入暂取空闲20,000 MiB、
+利用率只记录、30秒轮询/连续120秒/派发前复查；此阶段不加载数据或完整模型。
+兼容失败不删除限制、不回退CPU；完整batch测量仍使用另行登记的较高主进程/worker预算。
+
+### 已完成的基础验收
+
+2026-10-14按实际`specembedding` Python3.12核验；实现提交`53f1b3d`，
+受保护资源入口为`288cc8e`。28项core/worker专项检查、Ruff和compileall通过，
+覆盖分配限制、启动拒绝、身份限定清理、worker注册及supervisor退出/挂起的失联止损。
+其中专项RSS触发使用注入读数，以下生产CLI检查另用真实`/proc`读数，不能混称。
+
+生产正/负向回执集中于
+`/data1/zyl/SpecEmbedding/audits/unprivileged_memory_acceptance_20261014/cli_host_03/host_acceptance.json`：
+正向载荷AS128 MiB/DATA80 MiB读回一致并正常退出；尝试提高hard DATA被Python
+resource接口拒绝，不据此声称观察到了内核EPERM。负向只分配48 MiB，真实聚合RSS
+约104.9 MiB超过86 MiB阈值，守卫按预期失败退出，原payload与哨兵清理均核验完成。
+两侧计数均包含supervisor、哨兵和main；这不是大内存压力测试或总RAM硬限证明。
+`cli_host_01/02`保留验收测试自身的异常类型/快照筛选问题及原始回执，未删除或覆盖；
+修正测试后在新目录显式重验，未提高预算或重试训练。
+
+既有小型验证器的真实fork路径在主机保护下通过，回执为
+`/data1/zyl/SpecEmbedding/audits/unprivileged_memory_acceptance_20261014/fork_validation_host_01/receipt.json`，
+payload退出0、guards与cleanup通过，累计8个worker注册；它仅是小型CPU输入测试，
+不是19,423条完整验证、真实训练峰值或GPU兼容性结果。
+此前sandbox回归在DataLoader路径挂起，15项通过后被有界停止，不能写成全套通过；
+已确认所属的测试及残留worker按PID/starttime清理，原回执为同根下
+`stalled_synthetic_cleanup_01.json`。后续真实fork验收在主机环境执行，不以沙箱PID不可见
+或工具会话中断认定任务已经退出。
+
+下一步只允许按已登记预算执行受保护CUDA兼容和CPU准备/资源测量；完整训练step、
+完整验证、保存重载、实际RAM/VRAM/耗时和固定输入仍须逐项核验后才正式派发。
 
 ## 实现与验收顺序
 
