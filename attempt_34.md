@@ -84,8 +84,10 @@ GPU估计：**尚未完成**。仅一份`128×100×100×128` float32 pair张量�
 三项估计、依据与范围及最终并发预算须在安全测量后回填，缺项则不排队。
 CPU准备及极小CUDA兼容的先行预算集中于上述保护文档；它们不代替正式训练预算。
 资源入口`288cc8e`已具备完整输入绑定、相同batch的A12/A34完整step、严格保存/重载及
-完整验证资源测量；25项专项检查通过。CPU准备在完整输入加载前因配置层级错误退出，
-正在修复入口；保护及清理通过，原回执保留。CUDA兼容仍等待准入，不作模型收益结论。
+完整验证资源测量；25项专项检查及配置层级修复的4项回归通过。CPU准备已完成完整输入核验：
+train194,119、有效val19,423，4个worker注册及退出通过。整项采样RSS峰值13.12 GiB，
+低频PSS峰值2.91 GiB（9次有效样本），总耗时93.314秒；RSS求和重复计入共享页，
+不是独占RAM或完整训练峰值。CUDA兼容仍等待准入，不作模型收益结论。
 
 重新读取A12运行根的`alignment42_topk256/resources/stage2_epoch001.json`至
 `stage2_epoch027.json`，同为batch128、自然16负例、完整train/val：
@@ -124,9 +126,10 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 
 正式运行根、模型工件及formal runtime仍为计划，尚未创建或派发训练。
 资源审计根已创建；极小CUDA兼容检查已有唯一显存等待队列，准备记录不代表模型启动。
-CPU入口修复后须使用新的固定源码和准备回执，不编辑或复用失败工件。
-当前资源预检固定源码为`9051708`，位于
-`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`；正式来源、配置SHA与预算仍待验收冻结。
+CPU准备使用修复后的`b1f9416`，固定源码为
+`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r2/`；原失败工件保留。
+既有CUDA兼容队列继续使用`9051708`及`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`，
+不修改它的源码或重复派发。正式来源、配置SHA与预算仍待验收冻结。
 
 | 工件 | 计划路径或来源 |
 | --- | --- |
@@ -136,7 +139,7 @@ CPU入口修复后须使用新的固定源码和准备回执，不编辑或复�
 | 日志和成本 | 运行根下`alignment42_topk256/align_train.log`及`resources/` |
 | 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/` |
 | 资源预检配置与输入绑定 | 资源审计根下`runtime_probe.yaml`及`configuration_binding.json`；这是资源检查模板，不是正式启动验收 |
-| CPU准备原回执 | 资源审计根下`cpu_prepare_dispatch_01.json`及`cpu_prepare_guard_01/receipt.json`；入口配置校验失败，未生成准备manifest |
+| CPU准备与保护回执 | 资源审计根下`prepared_inputs_02/prepare_manifest.json`、`cpu_prepare_dispatch_02.json`及`cpu_prepare_guard_02/receipt.json`；`cpu_prepare_guard_01/`保留入口配置校验失败证据 |
 | CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`、`cuda_compat_guard_01/receipt.json`及`cuda_compat_01/compatibility.json`；后两项待生成 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 

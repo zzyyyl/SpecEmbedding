@@ -125,11 +125,17 @@ DATA合计仍不是RSS总硬限，实际峰值及共享页口径须另测。当�
 A34的CPU准备会启动4个worker，**不适用上表单进程CPU阶段的8 GiB总RSS草案**。
 预备预算为main AS16 GiB/DATA8 GiB、每worker DATA8 GiB、整项RSS停止阈值48 GiB，
 预留64 GiB并另留系统128 GiB；启动DATA名义合计40 GiB，控制进程另计。
-RAM暂估12–40 GiB（含共享页重复计入的RSS和全部worker），依据为完整输入反序列化、
-token化和原4-worker布局，尚无新实测；文件大小不作为RAM峰值。
+启动前RAM估计12–40 GiB（含共享页重复计入的RSS和全部worker），依据为完整输入反序列化、
+token化和原4-worker布局；文件大小不作为RAM峰值。
 只加载已有完整metadata并构造声明的资源测量batch，不重建数百万候选图。
 冷启动时间暂估5–30分钟、内部墙钟上限60分钟，受I/O、全索引核验及共享负载影响；
-没有GPU分配。首次完成后用原回执替换此估计，超限保留工件并诊断，不自动重试。
+没有GPU分配。首次成功准备的实际耗时93.314秒，整项采样RSS峰值13.12 GiB、
+低频PSS峰值2.91 GiB（9次有效样本）；RSS求和会重复计共享页，PSS采样稀疏。
+完整train/val计数、4个worker限额及退出、guards/cleanup均通过，回执为
+`/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/cpu_prepare_guard_02/receipt.json`，
+完整输入manifest位于相邻`prepared_inputs_02/prepare_manifest.json`。这只覆盖全输入准备与
+声明的B128资源批，不覆盖整轮缓存增长、GPU训练、完整验证或保存重载。
+超限仍保留工件并诊断，不自动重试。
 
 验收回执拟存于新独立目录
 `/data1/zyl/SpecEmbedding/audits/unprivileged_memory_acceptance_20261014/`；
