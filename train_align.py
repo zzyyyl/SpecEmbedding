@@ -117,6 +117,9 @@ from train import add_base_argument, get_classified_data
 
 
 def seed_worker(worker_id):
+    from SpecEmbedding.utils.task_memory_budget import protect_current_worker
+
+    protect_current_worker()
     worker_seed = torch.initial_seed() % 2**32
     np.random.seed(worker_seed)
     random.seed(worker_seed)

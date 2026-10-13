@@ -261,6 +261,13 @@ def retrieval_metrics(scores, positive, valid, top_k=(1, 5, 10, 20)):
     return values, ranks
 
 
+def _protect_retrieval_validation_worker(worker_id):
+    """Apply the active task memory budget to a molecule validation worker."""
+    from SpecEmbedding.utils.task_memory_budget import protect_current_worker
+
+    protect_current_worker()
+
+
 class AlignmentRetrievalValidator:
     def __init__(self, index, settings, output_dir=None, *, spectrum_control=None, control_settings=None, graph_cache=None,
                  spectrum_metadata=None, spectrum_condition_metadata=None, index_binding=None,
@@ -325,7 +332,7 @@ class AlignmentRetrievalValidator:
     def molecule_loader(self, generator):
         return DataLoader(self.molecules, batch_size=self.settings.mol_batch_size,
                           num_workers=self.settings.num_workers, shuffle=False, collate_fn=mol_collate_fn,
-                          generator=generator)
+                          generator=generator, worker_init_fn=_protect_retrieval_validation_worker)
 
     def snapshot_metadata(self):
         extra = {"spectrum_control": self.control_metadata} if self.control_metadata is not None else {}

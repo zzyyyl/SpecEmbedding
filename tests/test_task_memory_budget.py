@@ -1,0 +1,833 @@
+"""Synthetic, bounded tests for the unprivileged task memory supervisor."""
+
+from __future__ import annotations
+
+import json
+import os
+import resource
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+from typing import Optional
+
+import pytest
+
+import SpecEmbedding.utils.task_memory_budget as memory_budget
+from SpecEmbedding.utils.task_memory_budget import (
+    MIB,
+    LinuxProcReader,
+    MemoryBudgetError,
+    OwnedProcess,
+    ProcessGone,
+    ProcessIdentity,
+    _parse_positive_finite_limit,
+    _pidfd_open,
+    _send_pidfd_signal,
+    _signal_owned,
+    protect_current_worker,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _harness_source(
+    output_dir: Path,
+    command: list,
+    *,
+    main_as_mib: int = 64,
+    main_data_mib: int = 16,
+    task_rss_mib: int = 128,
+    min_available_mib: int = 1,
+    max_children: int = 0,
+    worker_data_mib: Optional[int] = None,
+    host_values: Optional[list] = None,
+) -> str:
+    budget_literal = "MemoryBudget(%d*MIB,%d*MIB,%d*MIB,%d*MIB,%d,%s)" % (
+        main_as_mib,
+        main_data_mib,
+        task_rss_mib,
+        min_available_mib,
+        max_children,
+        "%d*MIB" % worker_data_mib if worker_data_mib is not None else "None",
+    )
+    host_literal = repr(host_values) if host_values is not None else "None"
+    return textwrap.dedent(
+        """
+        import itertools, json
+        from pathlib import Path
+        from SpecEmbedding.utils.task_memory_budget import MemoryBudget, MIB, run_supervised
+        command = json.loads(%r)
+        host_values = %s
+        if host_values is None:
+            host_reader = None
+        else:
+            values = iter(host_values)
+            last = host_values[-1]
+            host_reader = lambda: next(values, last)
+        receipt = run_supervised(command, %s, Path(%r), host_memavailable_reader=host_reader)
+        print(json.dumps(receipt, sort_keys=True))
+        raise SystemExit(0 if receipt["terminal_state"] == "completed" else 1)
+        """
+        % (json.dumps(command), host_literal, budget_literal, str(output_dir))
+    )
+
+
+def _run_harness(
+    output_dir: Path,
+    payload: str,
+    **kwargs,
+) -> subprocess.CompletedProcess:
+    source = _harness_source(
+        output_dir,
+        [sys.executable, "-c", payload],
+        **kwargs,
+    )
+    return subprocess.run(
+        [sys.executable, "-c", source],
+        cwd=str(REPO_ROOT),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=20,
+        check=False,
+    )
+
+
+def _fake_proc_stat(pid: int, ppid: int, sid: int, starttime: int, state: str = "S") -> str:
+    fields = [state, str(ppid), str(pid), str(sid)] + ["0"] * 16
+    fields[19] = str(starttime)
+    return "%d (synthetic worker) %s\n" % (pid, " ".join(fields))
+
+
+def _fake_proc_tree(root: Path) -> None:
+    (root / "meminfo").write_text("MemAvailable: 123456 kB\n", encoding="ascii")
+    pid_dir = root / "4242"
+    pid_dir.mkdir()
+    (pid_dir / "stat").write_text(_fake_proc_stat(4242, 1, 4242, 777), encoding="ascii")
+    (pid_dir / "status").write_text(
+        "Name:\tsynthetic\nVmRSS:\t2048 kB\nVmData:\t4096 kB\nVmSize:\t8192 kB\n",
+        encoding="ascii",
+    )
+    (pid_dir / "limits").write_text(
+        "Limit                     Soft Limit           Hard Limit           Units\n"
+        "Max data size             16777216             16777216             bytes\n"
+        "Max address space         67108864             67108864             bytes\n",
+        encoding="ascii",
+    )
+    (pid_dir / "smaps_rollup").write_text("Rss: 2048 kB\nPss: 1024 kB\n", encoding="ascii")
+
+
+def test_linux_proc_reader_captures_identity_limits_and_pss(tmp_path):
+    _fake_proc_tree(tmp_path)
+    reader = LinuxProcReader(str(tmp_path))
+
+    process = reader.read_process(4242, include_pss=True)
+
+    assert process.identity == ProcessIdentity(4242, 1, 4242, 777, "S")
+    assert process.vmrss_bytes == 2 * 1024 * 1024
+    assert process.vmdata_bytes == 4 * 1024 * 1024
+    assert process.vmsize_bytes == 8 * 1024 * 1024
+    assert process.rlimit_data_soft == process.rlimit_data_hard == 16 * MIB
+    assert process.rlimit_as_soft == process.rlimit_as_hard == 64 * MIB
+    assert process.pss_bytes == 1 * 1024 * 1024
+
+
+def test_positive_finite_rlimit_accepts_linux_finite_values_and_rejects_overflow():
+    _parse_positive_finite_limit(64 * MIB, "synthetic")
+    with pytest.raises(MemoryBudgetError, match="positive finite"):
+        _parse_positive_finite_limit(0, "synthetic")
+    with pytest.raises(MemoryBudgetError):
+        _parse_positive_finite_limit(resource.RLIM_INFINITY, "synthetic")
+    with pytest.raises(MemoryBudgetError, match="rlim_t range"):
+        _parse_positive_finite_limit(1 << 128, "synthetic")
+
+
+def test_cleanup_refuses_pid_reuse_without_signalling(monkeypatch):
+    expected = ProcessIdentity(4242, 10, 4242, 777, "S")
+    reused = ProcessIdentity(4242, 10, 4242, 778, "S")
+
+    class ReusedPidProc:
+        def read_identity(self, _pid):
+            return reused
+
+    called = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: called.append((pid, sig)))
+    result = _signal_owned(
+        OwnedProcess(expected, "dataloader_worker"),
+        signal.SIGTERM,
+        ReusedPidProc(),
+        known_owned={expected.key()},
+    )
+
+    assert result == "pid-reused-or-identity-changed"
+    assert called == []
+
+
+def test_partial_pidfd_api_refuses_nonatomic_pid_signal(monkeypatch):
+    expected = ProcessIdentity(4242, 10, 4242, 777, "S")
+
+    class StablePidProc:
+        def read_identity(self, _pid):
+            return expected
+
+    monkeypatch.setattr(os, "pidfd_open", lambda _pid, _flags: 99, raising=False)
+    monkeypatch.delattr(signal, "pidfd_send_signal", raising=False)
+    monkeypatch.setattr(memory_budget, "_pidfd_send_signal_syscall_number", lambda: None)
+    called = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: called.append((pid, sig)))
+
+    result = _signal_owned(
+        OwnedProcess(expected, "dataloader_worker"),
+        signal.SIGTERM,
+        StablePidProc(),
+        known_owned={expected.key()},
+    )
+
+    assert result == "refused-incomplete-pidfd-support"
+    assert called == []
+
+
+def test_pidfd_send_only_capability_refuses_pid_signal(monkeypatch):
+    expected = ProcessIdentity(4242, 10, 4242, 777, "S")
+
+    class StablePidProc:
+        def read_identity(self, _pid):
+            return expected
+
+    monkeypatch.delattr(os, "pidfd_open", raising=False)
+    monkeypatch.delattr(signal, "pidfd_send_signal", raising=False)
+    monkeypatch.setattr(memory_budget, "_pidfd_open_syscall_number", lambda: None)
+    monkeypatch.setattr(memory_budget, "_pidfd_send_signal_syscall_number", lambda: 424)
+    called = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: called.append((pid, sig)))
+
+    result = _signal_owned(
+        OwnedProcess(expected, "dataloader_worker"),
+        signal.SIGTERM,
+        StablePidProc(),
+        known_owned={expected.key()},
+    )
+
+    assert result == "refused-incomplete-pidfd-support"
+    assert called == []
+
+
+def test_unknown_linux_arch_without_both_python_wrappers_fails_closed(monkeypatch):
+    monkeypatch.delattr(os, "pidfd_open", raising=False)
+    monkeypatch.delattr(signal, "pidfd_send_signal", raising=False)
+    monkeypatch.setattr(memory_budget, "_pidfd_open_syscall_number", lambda: None)
+    monkeypatch.setattr(memory_budget, "_pidfd_send_signal_syscall_number", lambda: None)
+    monkeypatch.setattr(memory_budget.sys, "platform", "linux")
+
+    with pytest.raises(MemoryBudgetError, match="cannot verify atomic PIDFD support"):
+        memory_budget._pidfd_atomic_support()
+
+
+def test_pidfd_requirement_probes_atomic_signal_zero(monkeypatch):
+    identity = ProcessIdentity(4242, 10, 4242, 777, "S")
+    owned = OwnedProcess(identity, "main", pidfd=99)
+    calls = []
+    monkeypatch.setattr(memory_budget, "_pidfd_atomic_support", lambda: True)
+    monkeypatch.setattr(
+        memory_budget,
+        "_send_pidfd_signal",
+        lambda pidfd, sig: calls.append((pidfd, sig)),
+    )
+
+    memory_budget._require_pidfd_for_atomic_signal(owned, "main")
+
+    assert calls == [(99, 0)]
+
+
+def test_pidfd_requirement_fails_closed_when_signal_zero_probe_fails(monkeypatch):
+    identity = ProcessIdentity(4242, 10, 4242, 777, "S")
+    owned = OwnedProcess(identity, "main", pidfd=99)
+    monkeypatch.setattr(memory_budget, "_pidfd_atomic_support", lambda: True)
+    monkeypatch.setattr(
+        memory_budget,
+        "_send_pidfd_signal",
+        lambda _pidfd, _sig: (_ for _ in ()).throw(OSError("ENOSYS")),
+    )
+
+    with pytest.raises(MemoryBudgetError, match="signal-0 probe failed"):
+        memory_budget._require_pidfd_for_atomic_signal(owned, "main")
+
+
+def test_pidfd_open_works_even_when_python_os_wrapper_is_missing(monkeypatch):
+    monkeypatch.delattr(os, "pidfd_open", raising=False)
+    reader = LinuxProcReader()
+    identity = reader.read_identity(os.getpid())
+
+    pidfd = _pidfd_open(identity, reader)
+
+    if pidfd is None:
+        pytest.skip("kernel does not provide pidfd_open")
+    try:
+        assert pidfd >= 0
+    finally:
+        os.close(pidfd)
+
+
+def test_pidfd_send_signal_zero_works_without_python_pidfd_wrappers(monkeypatch):
+    monkeypatch.delattr(os, "pidfd_open", raising=False)
+    monkeypatch.delattr(signal, "pidfd_send_signal", raising=False)
+    reader = LinuxProcReader()
+    identity = reader.read_identity(os.getpid())
+    pidfd = _pidfd_open(identity, reader)
+    if pidfd is None:
+        pytest.skip("kernel does not provide pidfd_open")
+    try:
+        _send_pidfd_signal(pidfd, 0)
+    finally:
+        os.close(pidfd)
+
+
+def test_protect_current_worker_is_a_noop_without_launch_environment(monkeypatch):
+    for key in (
+        "SPECEMBED_MEMORY_BUDGET_PROTOCOL",
+        "SPECEMBED_MEMORY_BUDGET_REGISTER_FD",
+        "SPECEMBED_MEMORY_BUDGET_MAIN_PID",
+        "SPECEMBED_MEMORY_BUDGET_MAIN_STARTTIME",
+        "SPECEMBED_MEMORY_BUDGET_MAIN_SID",
+        "SPECEMBED_MEMORY_BUDGET_MAIN_AS_LIMIT_BYTES",
+        "SPECEMBED_MEMORY_BUDGET_MAIN_DATA_LIMIT_BYTES",
+        "SPECEMBED_MEMORY_BUDGET_WORKER_DATA_LIMIT_BYTES",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    protect_current_worker()
+
+
+def test_supervised_payload_inherits_finite_limits_and_gets_enomem(tmp_path):
+    payload = textwrap.dedent(
+        """
+        import json, resource, sys
+        as_limit = resource.getrlimit(resource.RLIMIT_AS)
+        data_limit = resource.getrlimit(resource.RLIMIT_DATA)
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+            raise SystemExit(31)
+        except (ValueError, OSError):
+            pass
+        try:
+            bytearray(12 * 1024 * 1024)
+            allocated = True
+        except MemoryError:
+            allocated = False
+        print(json.dumps({"as": as_limit, "data": data_limit, "allocation_succeeded": allocated}))
+        raise SystemExit(0 if not allocated else 32)
+        """
+    )
+
+    result = _run_harness(tmp_path / "limited", payload)
+
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads((tmp_path / "limited" / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["terminal_state"] == "completed"
+    assert receipt["cleanup_verified"] is True
+    assert receipt["training_completion_claim"] is False
+    assert receipt["payload_exit_code"] == 0
+    payload_result = json.loads((tmp_path / "limited" / "stdout.log").read_text(encoding="utf-8"))
+    assert payload_result["as"] == [64 * MIB, 64 * MIB]
+    assert payload_result["data"] == [16 * MIB, 16 * MIB]
+    assert payload_result["allocation_succeeded"] is False
+
+
+def test_registered_worker_lowers_data_and_is_counted(tmp_path):
+    payload = textwrap.dedent(
+        """
+        import multiprocessing, time
+        from SpecEmbedding.utils.task_memory_budget import protect_current_worker
+        def worker():
+            protect_current_worker()
+            time.sleep(1.4)
+        context = multiprocessing.get_context("fork")
+        child = context.Process(target=worker)
+        child.start()
+        child.join(5)
+        if child.is_alive():
+            child.terminate()
+            child.join(1)
+            raise SystemExit(41)
+        raise SystemExit(child.exitcode or 0)
+        """
+    )
+
+    result = _run_harness(
+        tmp_path / "worker",
+        payload,
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+    )
+
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads((tmp_path / "worker" / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["terminal_state"] == "completed"
+    assert receipt["worker_registration_count"] == 1
+    snapshots = [
+        json.loads(line)
+        for line in (tmp_path / "worker" / "snapshots.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    process_records = [record for snapshot in snapshots for record in snapshot.get("processes", [])]
+    worker_records = [record for record in process_records if record.get("role") == "dataloader_worker"]
+    assert worker_records
+    assert all(record["rlimit_data_soft"] == 40 * MIB for record in worker_records)
+
+
+def test_task_rss_threshold_stops_payload_and_preserves_trigger_snapshot(tmp_path):
+    output_dir = tmp_path / "rss-stop"
+    marker = tmp_path / "rss-allocation-started"
+    payload = textwrap.dedent(
+        """
+        import os, time
+        from pathlib import Path
+        Path(%r).write_text(str(os.getpid()))
+        allocation = bytearray(4 * 1024 * 1024)
+        time.sleep(60)
+        """
+        % str(marker)
+    )
+    command = [sys.executable, "-c", payload]
+    source = textwrap.dedent(
+        """
+        import json
+        import os
+        from dataclasses import replace
+        from pathlib import Path
+        from SpecEmbedding.utils.task_memory_budget import LinuxProcReader, MemoryBudget, MIB, run_supervised
+        marker = Path(%r)
+        main_command = json.loads(%r)
+        class SyntheticRssReader(LinuxProcReader):
+            def read_process(self, pid, include_pss=False):
+                snapshot = super().read_process(pid, include_pss=include_pss)
+                if snapshot.identity.pid == os.getpid() or (
+                    snapshot.identity.ppid == os.getpid()
+                    and snapshot.identity.sid != snapshot.identity.pid
+                ):
+                    return replace(snapshot, vmrss_bytes=8*MIB)
+                if snapshot.identity.sid == snapshot.identity.pid and not marker.exists():
+                    return replace(snapshot, vmrss_bytes=8*MIB)
+                if marker.exists() and snapshot.identity.pid == int(marker.read_text()):
+                    return replace(snapshot, vmrss_bytes=41*MIB)
+                return snapshot
+        receipt = run_supervised(
+            main_command,
+            MemoryBudget(64*MIB, 48*MIB, 40*MIB, 1*MIB, 0, None),
+            Path(%r),
+            proc_reader=SyntheticRssReader(),
+        )
+        print(json.dumps(receipt, sort_keys=True))
+        raise SystemExit(0 if receipt["terminal_state"] == "completed" else 1)
+        """
+        % (str(marker), json.dumps(command), str(output_dir))
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", source],
+        cwd=str(REPO_ROOT),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=20,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    receipt = json.loads((output_dir / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["terminal_state"] == "failed"
+    assert "task RSS sum" in receipt["failure_reason"]
+    assert receipt["cleanup_verified"] is True
+    snapshots = [
+        json.loads(line)
+        for line in (output_dir / "snapshots.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert any("guard_failure" in item for item in snapshots)
+    trigger = next(item for item in snapshots if item.get("task_rss_bytes", 0) > 40 * MIB)
+    assert trigger["task_rss_bytes"] > trigger["budget"]["task_rss_stop_bytes"]
+    assert "supervisor" in trigger["rss_accounting_roles"]
+    assert "heartbeat_sentinel" in trigger["rss_accounting_roles"]
+    assert trigger["processes"]
+
+
+def test_unknown_child_is_rejected_and_cleaned_when_children_are_not_allowed(tmp_path):
+    payload = textwrap.dedent(
+        """
+        import multiprocessing, time
+        child = multiprocessing.get_context("fork").Process(target=time.sleep, args=(60,))
+        child.start()
+        time.sleep(60)
+        """
+    )
+
+    result = _run_harness(
+        tmp_path / "unknown-child",
+        payload,
+        max_children=0,
+    )
+
+    assert result.returncode != 0
+    receipt = json.loads((tmp_path / "unknown-child" / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["terminal_state"] == "failed"
+    assert "owned child count" in receipt["failure_reason"]
+    assert receipt["cleanup_verified"] is True
+
+
+def test_observed_child_reparenting_fails_and_cleans_exact_identity(tmp_path):
+    marker = tmp_path / "orphan-identity.json"
+    payload = textwrap.dedent(
+        """
+        import json, os, time
+        from pathlib import Path
+        from SpecEmbedding.utils.task_memory_budget import LinuxProcReader
+        child = os.fork()
+        if child == 0:
+            time.sleep(60)
+            os._exit(0)
+        identity = LinuxProcReader().read_identity(child)
+        Path(%r).write_text(json.dumps({"pid": child, "starttime": identity.starttime}))
+        time.sleep(3.5)
+        """
+        % str(marker)
+    )
+
+    result = _run_harness(
+        tmp_path / "orphaned-child",
+        payload,
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+    )
+
+    assert result.returncode != 0
+    receipt = json.loads(
+        (tmp_path / "orphaned-child" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "failed"
+    assert "detached from the payload tree" in receipt["failure_reason"]
+    assert receipt["cleanup_verified"] is True
+    child_info = json.loads(marker.read_text(encoding="utf-8"))
+    reader = LinuxProcReader()
+    try:
+        child_identity = reader.read_identity(child_info["pid"])
+        assert (
+            child_identity.starttime != child_info["starttime"]
+            or child_identity.state == "Z"
+        )
+    except ProcessGone:
+        child_identity = None
+    finally:
+        if (
+            child_identity is not None
+            and child_identity.starttime == child_info["starttime"]
+            and child_identity.state != "Z"
+        ):
+            _signal_owned(
+                OwnedProcess(child_identity, "synthetic-test-child"),
+                signal.SIGKILL,
+                reader,
+                known_owned={child_identity.key()},
+            )
+
+
+def test_worker_registration_failure_stops_payload(tmp_path):
+    payload = textwrap.dedent(
+        """
+        import multiprocessing, os
+        from SpecEmbedding.utils.task_memory_budget import WORKER_DATA_ENV, protect_current_worker
+        os.environ.pop(WORKER_DATA_ENV)
+        def worker():
+            protect_current_worker()
+        child = multiprocessing.get_context("fork").Process(target=worker)
+        child.start()
+        child.join(5)
+        if child.is_alive():
+            child.kill()
+            child.join(1)
+        """
+    )
+
+    result = _run_harness(
+        tmp_path / "registration-failure",
+        payload,
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+    )
+
+    assert result.returncode != 0
+    receipt = json.loads(
+        (tmp_path / "registration-failure" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "failed"
+    assert "reported protection failure" in receipt["failure_reason"]
+    assert receipt["cleanup_verified"] is True
+
+
+def test_host_headroom_failure_after_handshake_never_execs_payload(tmp_path):
+    marker = tmp_path / "payload-ran"
+    payload = "from pathlib import Path; Path(%r).write_text('ran')" % str(marker)
+    result = _run_harness(
+        tmp_path / "startup-failure",
+        payload,
+        host_values=[10**12, 0],
+    )
+
+    assert result.returncode != 0
+    assert not marker.exists()
+    receipt = json.loads(
+        (tmp_path / "startup-failure" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "failed"
+    assert receipt["exec_permitted"] is False
+    assert receipt["cleanup_verified"] is True
+    assert receipt["payload_exit_code"] not in (0, None)
+
+
+def test_supervisor_signal_cleans_only_its_payload_and_writes_receipt(tmp_path):
+    output_dir = tmp_path / "signal"
+    marker = tmp_path / "payload.pid"
+    payload = textwrap.dedent(
+        """
+        import os, time
+        from pathlib import Path
+        Path(%r).write_text(str(os.getpid()))
+        time.sleep(60)
+        """
+        % str(marker)
+    )
+    harness = _harness_source(output_dir, [sys.executable, "-c", payload])
+    supervisor = subprocess.Popen(
+        [sys.executable, "-c", harness],
+        cwd=str(REPO_ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        heartbeat = output_dir / "watchdog.heartbeat.json"
+        while time.monotonic() < deadline and (
+            not marker.exists() or not heartbeat.exists()
+        ) and supervisor.poll() is None:
+            time.sleep(0.05)
+        assert marker.exists(), "bounded payload did not reach its startup marker"
+        assert heartbeat.exists(), "watchdog did not write a heartbeat before signal cleanup"
+        payload_pid = int(marker.read_text(encoding="ascii"))
+        os.kill(supervisor.pid, signal.SIGTERM)
+        assert supervisor.wait(timeout=10) != 0
+        receipt = json.loads((output_dir / "receipt.json").read_text(encoding="utf-8"))
+        assert receipt["terminal_state"] == "failed"
+        assert receipt["cleanup_verified"] is True
+        assert receipt["failure_reason"] == "supervisor received SIGTERM"
+        with pytest.raises(ProcessLookupError):
+            os.kill(payload_pid, 0)
+    finally:
+        if supervisor.poll() is None:
+            supervisor.kill()
+            supervisor.wait(timeout=5)
+
+
+def test_watchdog_death_pdeathsig_stops_main_and_registered_worker(tmp_path):
+    output_dir = tmp_path / "watchdog-death"
+    main_marker = tmp_path / "main.pid"
+    worker_marker = tmp_path / "worker.pid"
+    payload = textwrap.dedent(
+        """
+        import multiprocessing, os, time
+        from pathlib import Path
+        from SpecEmbedding.utils.task_memory_budget import protect_current_worker
+        def worker():
+            protect_current_worker()
+            Path(%r).write_text(str(os.getpid()))
+            time.sleep(60)
+        child = multiprocessing.get_context("fork").Process(target=worker)
+        child.start()
+        Path(%r).write_text(str(os.getpid()))
+        time.sleep(60)
+        """
+        % (str(worker_marker), str(main_marker))
+    )
+    harness = _harness_source(
+        output_dir,
+        [sys.executable, "-c", payload],
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+    )
+    supervisor = subprocess.Popen(
+        [sys.executable, "-c", harness],
+        cwd=str(REPO_ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    reader = LinuxProcReader()
+    identities = []
+    try:
+        heartbeat = output_dir / "watchdog.heartbeat.json"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and (
+            not main_marker.exists() or not worker_marker.exists() or not heartbeat.exists()
+        ) and supervisor.poll() is None:
+            time.sleep(0.05)
+        assert main_marker.exists(), "main payload did not start"
+        assert worker_marker.exists(), "worker did not register and start"
+        assert heartbeat.exists(), "watchdog did not write a heartbeat"
+        for marker in (main_marker, worker_marker):
+            pid = int(marker.read_text(encoding="ascii"))
+            identities.append(reader.read_identity(pid))
+        supervisor_identity = reader.read_identity(supervisor.pid)
+        main_pid = int(main_marker.read_text(encoding="ascii"))
+        sentinel_candidates = [
+            identity
+            for identity in reader.scan_identities().values()
+            if identity.ppid == supervisor_identity.pid and identity.pid != main_pid
+        ]
+        assert len(sentinel_candidates) == 1, "could not identify the dedicated heartbeat sentinel"
+        identities.append(sentinel_candidates[0])
+        supervisor.kill()
+        supervisor.wait(timeout=5)
+        deadline = time.monotonic() + 10
+        remaining = set(identity.key() for identity in identities)
+        while remaining and time.monotonic() < deadline:
+            for identity in identities:
+                if identity.key() not in remaining:
+                    continue
+                try:
+                    current = reader.read_identity(identity.pid)
+                except ProcessGone:
+                    remaining.discard(identity.key())
+                    continue
+                if current.starttime != identity.starttime or current.state == "Z":
+                    remaining.discard(identity.key())
+            time.sleep(0.05)
+        assert not remaining, "PDEATHSIG left a main or worker process alive"
+    finally:
+        if supervisor.poll() is None:
+            supervisor.kill()
+            supervisor.wait(timeout=5)
+
+
+def test_sigstop_watchdog_stale_heartbeat_kills_main_and_registered_worker(tmp_path):
+    output_dir = tmp_path / "watchdog-stop"
+    main_marker = tmp_path / "stopped-main.pid"
+    worker_marker = tmp_path / "stopped-worker.pid"
+    payload = textwrap.dedent(
+        """
+        import multiprocessing, os, time
+        from pathlib import Path
+        from SpecEmbedding.utils.task_memory_budget import protect_current_worker
+        def worker():
+            protect_current_worker()
+            Path(%r).write_text(str(os.getpid()))
+            time.sleep(60)
+        child = multiprocessing.get_context("fork").Process(target=worker)
+        child.start()
+        Path(%r).write_text(str(os.getpid()))
+        time.sleep(60)
+        """
+        % (str(worker_marker), str(main_marker))
+    )
+    harness = _harness_source(
+        output_dir,
+        [sys.executable, "-c", payload],
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+    )
+    supervisor = subprocess.Popen(
+        [sys.executable, "-c", harness],
+        cwd=str(REPO_ROOT),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    reader = LinuxProcReader()
+    supervisor_identity: Optional[ProcessIdentity] = None
+    identities = []
+    try:
+        heartbeat = output_dir / "watchdog.heartbeat.json"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and (
+            not main_marker.exists() or not worker_marker.exists() or not heartbeat.exists()
+        ) and supervisor.poll() is None:
+            time.sleep(0.05)
+        assert main_marker.exists(), "main payload did not start"
+        assert worker_marker.exists(), "worker did not register and start"
+        supervisor_identity = reader.read_identity(supervisor.pid)
+        for marker in (main_marker, worker_marker):
+            identities.append(reader.read_identity(int(marker.read_text(encoding="ascii"))))
+        main_pid = identities[0].pid
+        sentinel_candidates = [
+            identity
+            for identity in reader.scan_identities().values()
+            if identity.ppid == supervisor_identity.pid and identity.pid != main_pid
+        ]
+        assert len(sentinel_candidates) == 1, "could not identify the dedicated heartbeat sentinel"
+        sentinel_identity = sentinel_candidates[0]
+
+        stopped_at = time.monotonic()
+        os.kill(supervisor_identity.pid, signal.SIGSTOP)
+        remaining = {identity.key() for identity in identities}
+        deadline = stopped_at + 9.0
+        while remaining and time.monotonic() < deadline:
+            for identity in identities:
+                if identity.key() not in remaining:
+                    continue
+                try:
+                    current = reader.read_identity(identity.pid)
+                except ProcessGone:
+                    remaining.discard(identity.key())
+                    continue
+                if current.starttime != identity.starttime or current.state == "Z":
+                    remaining.discard(identity.key())
+            time.sleep(0.05)
+        assert not remaining, "stale-heartbeat sentinel did not stop the payload tree in time"
+        assert time.monotonic() - stopped_at < 9.0
+        current_supervisor = reader.read_identity(supervisor_identity.pid)
+        assert current_supervisor.starttime == supervisor_identity.starttime
+        assert current_supervisor.state in ("T", "t"), "test supervisor was not still stopped"
+        current_sentinel = reader.read_identity(sentinel_identity.pid)
+        assert current_sentinel.starttime == sentinel_identity.starttime
+
+        # Resume only the process whose PID/starttime was captured above.
+        os.kill(supervisor_identity.pid, signal.SIGCONT)
+        assert supervisor.wait(timeout=10) != 0
+        receipt = json.loads((output_dir / "receipt.json").read_text(encoding="utf-8"))
+        assert receipt["terminal_state"] == "failed"
+        assert receipt["cleanup_verified"] is True
+        assert receipt["sentinel_cleanup_verified"] is True
+        assert receipt["sentinel_status"]["state"] == "fail_closed"
+        assert receipt["sentinel_status"]["reason"] == "heartbeat_stale"
+        assert receipt["sentinel_status"]["signal_result"] == "signalled"
+    finally:
+        if supervisor.poll() is None:
+            if supervisor_identity is not None:
+                try:
+                    current_supervisor = reader.read_identity(supervisor_identity.pid)
+                except ProcessGone:
+                    current_supervisor = None
+                if (
+                    current_supervisor is not None
+                    and current_supervisor.starttime == supervisor_identity.starttime
+                ):
+                    if current_supervisor.state in ("T", "t"):
+                        os.kill(supervisor_identity.pid, signal.SIGCONT)
+                    os.kill(supervisor_identity.pid, signal.SIGTERM)
+            else:
+                supervisor.terminate()
+            try:
+                supervisor.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                supervisor.kill()
+                supervisor.wait(timeout=5)
+
+
+def test_production_cli_rejects_output_outside_data1(tmp_path):
+    from run_with_memory_budget import _production_output_path
+
+    with pytest.raises(MemoryBudgetError, match="below /data1"):
+        _production_output_path(tmp_path / "not-production")
