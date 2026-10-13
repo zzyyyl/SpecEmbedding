@@ -170,6 +170,12 @@ payload退出0、guards与cleanup通过，累计8个worker注册；它仅是小�
 `stalled_synthetic_cleanup_01.json`。后续真实fork验收在主机环境执行，不以沙箱PID不可见
 或工具会话中断认定任务已经退出。
 
+后续主机六文件回归暴露了一处worker正常退出与`/proc/status`读取的竞态：
+原`regression_host_01/receipt.json`记录缺失Vm字段后主动停止、cleanup通过，不能写成回归成功。
+现改为最多重新核验一次原PID/starttime；仅已消失或同身份Z状态按终态处理，
+仍存活但字段缺失、身份不可读或被替换时继续拒绝。31项定向检查通过；
+旧固定源码与失败工件保留，新版本须使用新固定worktree和新回执目录重验。
+
 下一步只允许按已登记预算执行受保护CUDA兼容和CPU准备/资源测量；完整训练step、
 完整验证、保存重载、实际RAM/VRAM/耗时和固定输入仍须逐项核验后才正式派发。
 

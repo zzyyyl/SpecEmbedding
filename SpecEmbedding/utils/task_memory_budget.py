@@ -246,6 +246,26 @@ class LinuxProcReader:
             return identity
         return identity
 
+    def _details_failure_is_terminal(
+        self, pid: int, expected: ProcessIdentity, read_error: BaseException
+    ) -> bool:
+        """Recheck identity once before classifying an incomplete /proc read."""
+
+        try:
+            current = self.read_identity(pid)
+        except ProcessGone:
+            return True
+        except MemoryBudgetError as identity_error:
+            raise MemoryBudgetError(
+                "cannot verify PID %d identity after incomplete /proc details read: %s"
+                % (pid, identity_error)
+            ) from read_error
+        if current.key() != expected.key():
+            raise MemoryBudgetError(
+                "PID %d identity changed during incomplete /proc details read" % pid
+            ) from read_error
+        return current.state == "Z"
+
     def read_process(self, pid: int, include_pss: bool = False) -> ProcessSnapshot:
         identity_before = self.read_identity(pid)
         if identity_before.state == "Z":
@@ -254,12 +274,14 @@ class LinuxProcReader:
         try:
             status = (base / "status").read_text(encoding="ascii")
             limits = (base / "limits").read_text(encoding="ascii")
-        except FileNotFoundError as error:
-            raise ProcessGone() from error
-        except OSError as error:
+            vmrss, vmdata, vmsize = _parse_kb_status(status, pid)
+            as_soft, as_hard, data_soft, data_hard = _parse_proc_limits(limits, pid)
+        except (OSError, UnicodeError, MemoryBudgetError) as error:
+            if self._details_failure_is_terminal(pid, identity_before, error):
+                raise ProcessGone() from error
+            if isinstance(error, MemoryBudgetError):
+                raise
             raise MemoryBudgetError("cannot read live process %d details: %s" % (pid, error)) from error
-        vmrss, vmdata, vmsize = _parse_kb_status(status, pid)
-        as_soft, as_hard, data_soft, data_hard = _parse_proc_limits(limits, pid)
         pss_bytes = None
         pss_error = None
         if include_pss:

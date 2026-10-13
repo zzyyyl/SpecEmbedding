@@ -135,6 +135,61 @@ def test_linux_proc_reader_captures_identity_limits_and_pss(tmp_path):
     assert process.pss_bytes == 1 * 1024 * 1024
 
 
+def test_linux_proc_reader_classifies_status_race_to_zombie_as_gone(tmp_path, monkeypatch):
+    _fake_proc_tree(tmp_path)
+    (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\nVmRSS:\t2048 kB\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    zombie = ProcessIdentity(4242, 1, 4242, 777, "Z")
+    identities = iter((live, zombie))
+    calls = []
+
+    def read_identity(pid):
+        calls.append(pid)
+        return next(identities)
+
+    monkeypatch.setattr(reader, "read_identity", read_identity)
+
+    with pytest.raises(ProcessGone):
+        reader.read_process(4242)
+
+    assert calls == [4242, 4242]
+
+
+def test_linux_proc_reader_keeps_missing_status_fields_as_live_failure(tmp_path, monkeypatch):
+    _fake_proc_tree(tmp_path)
+    (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\nVmRSS:\t2048 kB\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    identities = iter((live, live))
+    calls = []
+
+    def read_identity(pid):
+        calls.append(pid)
+        return next(identities)
+
+    monkeypatch.setattr(reader, "read_identity", read_identity)
+
+    with pytest.raises(MemoryBudgetError, match="missing VmData, VmSize"):
+        reader.read_process(4242)
+
+    assert calls == [4242, 4242]
+
+
+def test_linux_proc_reader_fails_closed_if_identity_changes_during_bad_status(tmp_path, monkeypatch):
+    _fake_proc_tree(tmp_path)
+    (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\nVmRSS:\t2048 kB\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    replacement = ProcessIdentity(4242, 1, 4242, 778, "S")
+    identities = iter((live, replacement))
+
+    monkeypatch.setattr(reader, "read_identity", lambda _pid: next(identities))
+
+    with pytest.raises(MemoryBudgetError, match="identity changed"):
+        reader.read_process(4242)
+
+
 def test_positive_finite_rlimit_accepts_linux_finite_values_and_rejects_overflow():
     _parse_positive_finite_limit(64 * MIB, "synthetic")
     with pytest.raises(MemoryBudgetError, match="positive finite"):
