@@ -470,40 +470,98 @@ def validate_guard_limits(*, protocol: str, current_pid: int, current_sid: int, 
     }
 
 
+def canonical_physical_gpu_uuid(value: Any, *, label: str = "GPU UUID") -> str:
+    """Return the lower-case canonical UUID body for one physical GPU.
+
+    Accept CUDA's full UUID with or without its ``GPU-`` display prefix. MIG
+    identifiers, abbreviated IDs, and malformed strings are never physical
+    GPU identities for this probe.
+    """
+
+    _require(isinstance(value, str), f"{label} must be a full physical GPU UUID string")
+    raw = value.strip()
+    _require(not raw.casefold().startswith("mig-"), f"{label} cannot be a MIG UUID")
+    match = re.fullmatch(
+        r"(?:GPU-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    _require(match is not None, f"{label} must be a full physical GPU UUID, not a short ID")
+    return match.group(1).casefold()
+
+
 def validate_cuda_uuid_mapping(*, device_name: str, expected_gpu_uuid: str, observed_gpu_uuid: str,
                                visible_devices: str | None, visible_device_count: int) -> dict[str, Any]:
     """Bind an explicit CUDA logical index to its expected physical GPU UUID."""
     device_name, device_index = parse_explicit_cuda(device_name)
-    _require(isinstance(expected_gpu_uuid, str) and expected_gpu_uuid.strip(),
-             "Expected physical GPU UUID must be explicit")
-    expected = expected_gpu_uuid.strip().casefold()
-    observed = str(observed_gpu_uuid).strip().casefold()
-    _require(observed not in {"", "none", "unavailable"},
-             "CUDA runtime did not expose the selected device UUID")
-    _require(type(visible_device_count) is int and device_index < visible_device_count,
+    expected_canonical = canonical_physical_gpu_uuid(
+        expected_gpu_uuid, label="Expected physical GPU UUID"
+    )
+    observed_canonical = canonical_physical_gpu_uuid(
+        observed_gpu_uuid, label="CUDA runtime physical GPU UUID"
+    )
+    _require(type(visible_device_count) is int and visible_device_count > 0
+             and device_index < visible_device_count,
              f"Requested {device_name} is outside the CUDA-visible device count")
-    _require(observed == expected,
+    _require(observed_canonical == expected_canonical,
              f"CUDA {device_name} resolved to UUID {observed_gpu_uuid}, expected {expected_gpu_uuid}")
 
     visible_token = None
+    visible_token_canonical = None
     if visible_devices is not None:
         tokens = [token.strip() for token in visible_devices.split(",")]
         _require(all(tokens) and len(tokens) == visible_device_count,
                  "CUDA_VISIBLE_DEVICES entries do not match the runtime-visible device count")
         visible_token = tokens[device_index]
-        if visible_token.casefold().startswith(("gpu-", "mig-")):
-            _require(visible_token.casefold() == expected,
-                     "CUDA_VISIBLE_DEVICES UUID token does not match the expected physical UUID")
+        if visible_token.isdigit():
+            pass
         else:
-            _require(visible_token.isdigit(), "CUDA_VISIBLE_DEVICES contains an unsupported device token")
+            try:
+                visible_token_canonical = canonical_physical_gpu_uuid(
+                    visible_token, label="CUDA_VISIBLE_DEVICES physical UUID token"
+                )
+            except ValueError as error:
+                raise ValueError(
+                    f"CUDA_VISIBLE_DEVICES contains an invalid physical GPU UUID token: {error}"
+                ) from error
+            _require(visible_token_canonical == expected_canonical,
+                     "CUDA_VISIBLE_DEVICES UUID token does not match the expected physical UUID")
     return {
         "requested_device": device_name,
         "logical_index": device_index,
         "visible_device_count": visible_device_count,
         "cuda_visible_devices": visible_devices,
         "visible_token": visible_token,
+        "visible_token_canonical": visible_token_canonical,
         "expected_gpu_uuid": expected_gpu_uuid,
-        "observed_gpu_uuid": str(observed_gpu_uuid),
+        "observed_gpu_uuid": observed_gpu_uuid,
+        "expected_gpu_uuid_canonical": expected_canonical,
+        "observed_gpu_uuid_canonical": observed_canonical,
+        "canonical_gpu_uuid": expected_canonical,
+        "verified": True,
+    }
+
+
+def validate_full_validation_variant_uuid(
+    *, variant_uuid: Any, current_uuid: Any, recorded_canonical_uuid: Any = None
+) -> dict[str, Any]:
+    """Match a measured variant and current validation device across UUID spellings."""
+
+    variant_canonical = canonical_physical_gpu_uuid(
+        variant_uuid, label="Measured resource-smoke GPU UUID"
+    )
+    current_canonical = canonical_physical_gpu_uuid(
+        current_uuid, label="Full-validation CUDA GPU UUID"
+    )
+    _require(recorded_canonical_uuid is None or recorded_canonical_uuid == variant_canonical,
+             "Measured resource-smoke raw/canonical GPU UUID fields disagree")
+    _require(variant_canonical == current_canonical,
+             "Full-validation CUDA UUID differs from the measured resource-smoke UUID")
+    return {
+        "measured_gpu_uuid": variant_uuid,
+        "measured_gpu_uuid_canonical": variant_canonical,
+        "current_gpu_uuid": current_uuid,
+        "current_gpu_uuid_canonical": current_canonical,
         "verified": True,
     }
 
@@ -1154,19 +1212,28 @@ def _gpu_device_identity(device: Any) -> dict[str, Any]:
     import torch
 
     properties = torch.cuda.get_device_properties(device)
+    raw_uuid = str(getattr(properties, "uuid", "unavailable"))
     identity = {
         "requested_device": str(device),
         "visible_device_index": int(device.index),
         "name": properties.name,
         "total_memory_bytes": int(properties.total_memory),
         "compute_capability": [int(properties.major), int(properties.minor)],
-        "uuid": str(getattr(properties, "uuid", "unavailable")),
+        "uuid": raw_uuid,
+        "uuid_canonical": canonical_physical_gpu_uuid(
+            raw_uuid, label="CUDA device properties UUID"
+        ),
     }
     return identity
 
 
 def _nvidia_smi_process_usage(device_uuid: str) -> dict[str, Any]:
     """Best-effort identity-scoped physical GPU process query; never waits for free capacity."""
+    requested_uuid = device_uuid
+    requested_canonical = (
+        canonical_physical_gpu_uuid(device_uuid, label="nvidia-smi target GPU UUID")
+        if device_uuid.strip() else None
+    )
     try:
         result = subprocess.run(
             ["nvidia-smi", "--query-compute-apps=pid,used_memory,gpu_uuid", "--format=csv,noheader,nounits"],
@@ -1186,9 +1253,22 @@ def _nvidia_smi_process_usage(device_uuid: str) -> dict[str, Any]:
             pid, memory = int(parts[0]), int(parts[1])
         except ValueError:
             continue
-        if not device_uuid or parts[2] == device_uuid:
-            rows.append({"pid": pid, "used_memory_mib": memory, "gpu_uuid": parts[2]})
+        try:
+            row_canonical = canonical_physical_gpu_uuid(
+                parts[2], label="nvidia-smi process-row GPU UUID"
+            )
+        except ValueError:
+            continue
+        if requested_canonical is None or row_canonical == requested_canonical:
+            rows.append({
+                "pid": pid,
+                "used_memory_mib": memory,
+                "gpu_uuid": parts[2],
+                "gpu_uuid_canonical": row_canonical,
+            })
     return {"available": True, "current_pid": os.getpid(),
+            "requested_gpu_uuid": requested_uuid,
+            "requested_gpu_uuid_canonical": requested_canonical,
             "current_process_rows": [row for row in rows if row["pid"] == os.getpid()],
             "all_process_rows_on_device": rows}
 
@@ -1269,7 +1349,7 @@ def _measure_variant(*, name: str, model_config: dict[str, Any], batch: Any, dat
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=1e-4)
     torch.cuda.reset_peak_memory_stats(device)
     identity = _gpu_device_identity(device)
-    nvidia_before = _nvidia_smi_process_usage(identity["uuid"] if identity["uuid"] != "unavailable" else "")
+    nvidia_before = _nvidia_smi_process_usage(identity["uuid"])
     steps = []
     transfers = []
     for phase in ("cold", "warm"):
@@ -1295,7 +1375,7 @@ def _measure_variant(*, name: str, model_config: dict[str, Any], batch: Any, dat
         gc.collect()
         _sync(device)
     checkpoint = _save_reload_check(model, model_config, output_dir / f"{name}_resource_smoke.pth")
-    nvidia_after = _nvidia_smi_process_usage(identity["uuid"] if identity["uuid"] != "unavailable" else "")
+    nvidia_after = _nvidia_smi_process_usage(identity["uuid"])
     result = {
         "variant": name,
         "device": identity,
@@ -1765,9 +1845,17 @@ def _full_validation_probe_impl(*, runtime_root: str | Path, device_name: str,
         observed_gpu_uuid=identity["uuid"], visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
         visible_device_count=torch.cuda.device_count(),
     )
-    for variant in preflight["measurement"]["variants"].values():
-        _require(variant["device"]["uuid"].casefold() == identity["uuid"].casefold(),
-                 "Full-validation CUDA UUID differs from the measured resource-smoke UUID")
+    variant_uuid_bindings = []
+    for variant_name, variant in preflight["measurement"]["variants"].items():
+        variant_device = variant.get("device")
+        _require(isinstance(variant_device, dict),
+                 "Measured resource-smoke variant has no bound physical GPU identity")
+        variant_uuid_binding = validate_full_validation_variant_uuid(
+            variant_uuid=variant_device.get("uuid"),
+            current_uuid=identity["uuid"],
+            recorded_canonical_uuid=variant_device.get("uuid_canonical"),
+        )
+        variant_uuid_bindings.append({"variant": variant_name, **variant_uuid_binding})
 
     # Claim the output before expensive full-index/cache loading. A failed phase
     # leaves an empty new directory as evidence and is never silently retried.
@@ -1886,6 +1974,7 @@ def _full_validation_probe_impl(*, runtime_root: str | Path, device_name: str,
         "used_for_checkpoint_selection": False,
         "test_evaluated": False,
         "device": {**uuid_binding, **identity},
+        "measured_variant_uuid_bindings": variant_uuid_bindings,
         "runtime_root": str(preflight["runtime_root"]),
         "output_root": str(preflight["output_root"]),
         "prepare_manifest": preflight["manifest_receipt"],

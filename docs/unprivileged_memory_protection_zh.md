@@ -143,7 +143,7 @@ CPU准备和CUDA资源测量使用各自新子目录，不复用已产生终态�
 CUDA兼容性、完整训练step、完整验证及保存/重载预算须另行冻结并核验，
 不能由本节CPU或synthetic估计推断通过。
 
-极小CUDA兼容阶段的预备预算：显式`cuda:1`与物理GPU1 UUID绑定，tensor载荷及
+极小CUDA兼容阶段的预备预算：每阶段固定物理GPU0或1、其UUID及显式`cuda:N`，tensor载荷及
 PyTorch allocated增量上限32 MiB；CUDA上下文/库另计，设备实际占用暂估小于1 GiB、
 主机RSS暂估1–4 GiB，均待实际核验。main AS有限值64 TiB（虚拟地址空间，不是RAM预算）、
 DATA8 GiB、整项RSS停止阈值8 GiB，不允许worker；预留主机8 GiB加控制进程及系统128 GiB。
@@ -216,6 +216,13 @@ RAM启动前估计4–12 GiB：参考已测完整5.71M训练候选metadata及形
 图准备同时有内部截止；GPU排队另计。超限保留工件和回执、不自动扩大预算或重跑。
 完成后更新该预算的实际峰值与耗时。显式worker0的GPU分组推理还需独立资源验收，
 这些CPU工件不代表测试成绩或完成审计。
+
+Mass完整输入首测已完成：17,556条query、782,687个分子，RSS采样峰值2.125 GiB，
+低频PSS峰值1.923 GiB（55次有效样本），guard耗时573.996秒；守卫及清理通过。
+输入索引与固定manifest的SHA核验通过，无模型或分数工件。回执见
+`/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/grouped_mass_inputs_guard_01/receipt.json`，
+索引见`/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/mass/`。
+这不替代Formula准备、图缓存构建/完整审计或GPU分组推理的资源测量。
 
 ## 实现与验收顺序
 

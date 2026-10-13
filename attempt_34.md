@@ -87,7 +87,8 @@ CPU准备及极小CUDA兼容的先行预算集中于上述保护文档；它们�
 完整验证资源测量；25项专项检查及配置层级修复的4项回归通过。CPU准备已完成完整输入核验：
 train194,119、有效val19,423，4个worker注册及退出通过。整项采样RSS峰值13.12 GiB，
 低频PSS峰值2.91 GiB（9次有效样本），总耗时93.314秒；RSS求和重复计入共享页，
-不是独占RAM或完整训练峰值。CUDA兼容仍等待准入，不作模型收益结论。
+不是独占RAM或完整训练峰值。极小CUDA兼容因UUID前缀表示差异未通过，
+已保留失败与清理回执，修复后另行准入；不作模型收益结论。
 
 CPU形状诊断已覆盖194,119个query及25,046个target row：任意B128的字符串节点保守上界
 为509,200，单次epoch1顺序中最高上界批为281,200；二者均不是实际节点峰值。
@@ -140,11 +141,12 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 ## 工件入口
 
 正式运行根、模型工件及formal runtime仍为计划，尚未创建或派发训练。
-资源审计根已创建；极小CUDA兼容检查已有唯一显存等待队列，准备记录不代表模型启动。
+资源审计根已创建；原极小CUDA兼容派发已终止，准备记录不代表模型启动。
 CPU准备使用修复后的`b1f9416`，固定源码为
 `/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r2/`；原失败工件保留。
-既有CUDA兼容队列继续使用`9051708`及`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`，
-不修改它的源码或重复派发。正式来源、配置SHA与预算仍待验收冻结。
+原CUDA兼容使用`9051708`及`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`，
+原源码、pane与派发锁保留；修复须采用新来源、新阶段回执，不能复用已消费的派发。
+正式来源、配置SHA与预算仍待验收冻结。
 
 | 工件 | 计划路径或来源 |
 | --- | --- |
@@ -156,8 +158,8 @@ CPU准备使用修复后的`b1f9416`，固定源码为
 | 资源预检配置与输入绑定 | 资源审计根下`runtime_probe.yaml`及`configuration_binding.json`；这是资源检查模板，不是正式启动验收 |
 | CPU准备与保护回执 | 资源审计根下`prepared_inputs_02/prepare_manifest.json`、`cpu_prepare_dispatch_02.json`及`cpu_prepare_guard_02/receipt.json`；`cpu_prepare_guard_01/`保留入口配置校验失败证据 |
 | CPU形状诊断 | 资源审计根下`candidate_shapes_01/result.json`、`candidate_shapes_01/status.json`、`candidate_shapes_dispatch_01.json`及`candidate_shapes_guard_01/receipt.json`；固定源码`8cadeb1`、`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r3/` |
-| 分组评价输入准备（计划） | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/{mass,formula}/`及`graph_cache/{mass,formula}/`；不包含模型预测或成绩 |
-| CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`、`cuda_compat_guard_01/receipt.json`及`cuda_compat_01/compatibility.json`；后两项待生成 |
+| 分组评价输入准备 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/{mass,formula}/`；Mass完整索引已完成，Formula准备中，`graph_cache/{mass,formula}/`待准备；无模型预测或成绩。保护回执为资源审计根下`grouped_mass_inputs_guard_01/receipt.json`及待生成的`grouped_formula_inputs_guard_01/receipt.json` |
+| 原CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`及`cuda_compat_guard_01/receipt.json`；UUID表示校验失败，cleanup通过，未生成`cuda_compat_01/compatibility.json` |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 
 最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。

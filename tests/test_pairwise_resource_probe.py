@@ -1,3 +1,4 @@
+import os
 import random
 import resource
 import signal
@@ -21,6 +22,7 @@ from SpecEmbedding.utils.pairwise_resource_probe import (
     _validate_parent_recipe,
     build_parser,
     candidate_smiles_length_census,
+    canonical_physical_gpu_uuid,
     full_validation_inputs,
     full_validation_settings,
     measured_optimizer_step,
@@ -28,6 +30,7 @@ from SpecEmbedding.utils.pairwise_resource_probe import (
     require_new_directory,
     validate_cuda_uuid_mapping,
     validate_full_validation_cost_gate,
+    validate_full_validation_variant_uuid,
     validate_guard_limits,
     validate_probe_dimensions,
     validate_shared_initialization,
@@ -40,6 +43,9 @@ from SpecEmbedding.utils.task_memory_budget import (
     MAIN_SID_ENV,
     PROTOCOL_ENV,
 )
+
+GPU_UUID_A = "a52199f5-d656-ff80-6b9c-489eecd7869f"
+GPU_UUID_B = "2d79e3ad-6c31-4da8-a762-bcc0fd20b45f"
 
 
 def test_probe_refuses_reduced_batch_token_or_negative_budget():
@@ -184,24 +190,138 @@ def test_protected_launch_reads_back_registered_limits(monkeypatch):
 
 
 def test_cuda_compat_binds_logical_device_to_expected_physical_uuid():
+    assert canonical_physical_gpu_uuid(f"GPU-{GPU_UUID_A.upper()}") == GPU_UUID_A
+    assert canonical_physical_gpu_uuid(GPU_UUID_A.upper()) == GPU_UUID_A
     report = validate_cuda_uuid_mapping(
-        device_name="cuda:1", expected_gpu_uuid="GPU-bbb", observed_gpu_uuid="GPU-BBB",
-        visible_devices="GPU-aaa,GPU-bbb", visible_device_count=2,
+        device_name="cuda:1", expected_gpu_uuid=f"GPU-{GPU_UUID_A.upper()}",
+        observed_gpu_uuid=GPU_UUID_A.upper(),
+        visible_devices=f"GPU-{GPU_UUID_B.upper()},GPU-{GPU_UUID_A.upper()}", visible_device_count=2,
     )
     assert report["logical_index"] == 1
-    assert report["visible_token"] == "GPU-bbb"
+    assert report["visible_token"] == f"GPU-{GPU_UUID_A.upper()}"
+    assert report["expected_gpu_uuid"] == f"GPU-{GPU_UUID_A.upper()}"
+    assert report["observed_gpu_uuid"] == GPU_UUID_A.upper()
+    assert report["expected_gpu_uuid_canonical"] == GPU_UUID_A
+    assert report["observed_gpu_uuid_canonical"] == GPU_UUID_A
+    assert report["visible_token_canonical"] == GPU_UUID_A
     assert report["verified"] is True
 
     with pytest.raises(ValueError, match="CUDA_VISIBLE_DEVICES UUID token"):
         validate_cuda_uuid_mapping(
-            device_name="cuda:1", expected_gpu_uuid="GPU-bbb", observed_gpu_uuid="GPU-bbb",
-            visible_devices="GPU-aaa,GPU-ccc", visible_device_count=2,
+            device_name="cuda:1", expected_gpu_uuid=GPU_UUID_A, observed_gpu_uuid=GPU_UUID_A,
+            visible_devices=f"GPU-{GPU_UUID_A},GPU-{GPU_UUID_B}", visible_device_count=2,
         )
     with pytest.raises(ValueError, match="resolved to UUID"):
         validate_cuda_uuid_mapping(
-            device_name="cuda:1", expected_gpu_uuid="GPU-aaa", observed_gpu_uuid="GPU-bbb",
-            visible_devices="GPU-aaa,GPU-bbb", visible_device_count=2,
+            device_name="cuda:1", expected_gpu_uuid=GPU_UUID_A, observed_gpu_uuid=GPU_UUID_B,
+            visible_devices=f"GPU-{GPU_UUID_B},GPU-{GPU_UUID_A}", visible_device_count=2,
         )
+
+
+@pytest.mark.parametrize(
+    "bad_uuid",
+    [None, "", "unavailable", "GPU-short", "not-a-canonical-uuid", f"MIG-GPU-{GPU_UUID_A}/1/0"],
+)
+def test_cuda_uuid_mapping_rejects_missing_malformed_short_and_mig_ids(bad_uuid):
+    with pytest.raises(ValueError):
+        validate_cuda_uuid_mapping(
+            device_name="cuda:0", expected_gpu_uuid=bad_uuid, observed_gpu_uuid=GPU_UUID_A,
+            visible_devices=f"GPU-{GPU_UUID_A}", visible_device_count=1,
+        )
+    with pytest.raises(ValueError):
+        validate_cuda_uuid_mapping(
+            device_name="cuda:0", expected_gpu_uuid=GPU_UUID_A, observed_gpu_uuid=bad_uuid,
+            visible_devices=f"GPU-{GPU_UUID_A}", visible_device_count=1,
+        )
+
+
+def test_cuda_visible_device_mig_token_cannot_impersonate_physical_gpu():
+    with pytest.raises(ValueError, match="MIG UUID"):
+        validate_cuda_uuid_mapping(
+            device_name="cuda:0", expected_gpu_uuid=GPU_UUID_A, observed_gpu_uuid=GPU_UUID_A,
+            visible_devices=f"MIG-GPU-{GPU_UUID_A}/1/0", visible_device_count=1,
+        )
+
+
+@pytest.mark.parametrize("visible_token", ["GPU-short", "12345678-1234-1234-1234-123456789ab"])
+def test_cuda_visible_device_rejects_short_physical_uuid_tokens(visible_token):
+    with pytest.raises(ValueError, match="invalid physical GPU UUID token"):
+        validate_cuda_uuid_mapping(
+            device_name="cuda:0", expected_gpu_uuid=GPU_UUID_A, observed_gpu_uuid=GPU_UUID_A,
+            visible_devices=visible_token, visible_device_count=1,
+        )
+
+
+def test_cuda_visible_numeric_index_uses_observed_logical_device_identity():
+    report = validate_cuda_uuid_mapping(
+        device_name="cuda:0", expected_gpu_uuid=GPU_UUID_A, observed_gpu_uuid=f"GPU-{GPU_UUID_A}",
+        visible_devices="0", visible_device_count=1,
+    )
+    assert report["visible_token"] == "0"
+    assert report["visible_token_canonical"] is None
+    assert report["observed_gpu_uuid_canonical"] == GPU_UUID_A
+
+
+def test_full_validation_uuid_binding_accepts_prefix_variants_and_rejects_other_device():
+    binding = validate_full_validation_variant_uuid(
+        variant_uuid=f"GPU-{GPU_UUID_A.upper()}",
+        current_uuid=GPU_UUID_A,
+        recorded_canonical_uuid=GPU_UUID_A,
+    )
+    assert binding["measured_gpu_uuid"] == f"GPU-{GPU_UUID_A.upper()}"
+    assert binding["current_gpu_uuid"] == GPU_UUID_A
+    assert binding["measured_gpu_uuid_canonical"] == GPU_UUID_A
+    assert binding["current_gpu_uuid_canonical"] == GPU_UUID_A
+
+    with pytest.raises(ValueError, match="differs from the measured"):
+        validate_full_validation_variant_uuid(
+            variant_uuid=GPU_UUID_A, current_uuid=GPU_UUID_B,
+            recorded_canonical_uuid=GPU_UUID_A,
+        )
+    with pytest.raises(ValueError, match="raw/canonical GPU UUID fields disagree"):
+        validate_full_validation_variant_uuid(
+            variant_uuid=f"GPU-{GPU_UUID_A}", current_uuid=GPU_UUID_A,
+            recorded_canonical_uuid=GPU_UUID_B,
+        )
+
+
+def test_gpu_device_identity_preserves_torch_raw_uuid_and_canonicalizes_without_gpu(monkeypatch):
+    properties = SimpleNamespace(
+        name="Synthetic CUDA device", total_memory=8 * 1024**3, major=8, minor=0, uuid=GPU_UUID_A,
+    )
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _device: properties)
+
+    identity = pairwise_probe._gpu_device_identity(torch.device("cuda:3"))
+
+    assert identity["visible_device_index"] == 3
+    assert identity["uuid"] == GPU_UUID_A
+    assert identity["uuid_canonical"] == GPU_UUID_A
+
+
+def test_nvidia_smi_usage_matches_bare_torch_uuid_to_prefixed_physical_uuid(monkeypatch):
+    current_pid = os.getpid()
+    output = (
+        f"{current_pid}, 128, GPU-{GPU_UUID_A}\n"
+        f"{current_pid + 1}, 64, GPU-{GPU_UUID_B.upper()}\n"
+        f"{current_pid + 2}, 32, MIG-GPU-{GPU_UUID_A}/1/0\n"
+    )
+    monkeypatch.setattr(
+        pairwise_probe.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout=output, stderr=""),
+    )
+
+    usage = pairwise_probe._nvidia_smi_process_usage(GPU_UUID_A)
+
+    assert usage["requested_gpu_uuid"] == GPU_UUID_A
+    assert usage["requested_gpu_uuid_canonical"] == GPU_UUID_A
+    assert usage["current_process_rows"] == [{
+        "pid": current_pid,
+        "used_memory_mib": 128,
+        "gpu_uuid": f"GPU-{GPU_UUID_A}",
+        "gpu_uuid_canonical": GPU_UUID_A,
+    }]
+    assert usage["all_process_rows_on_device"] == usage["current_process_rows"]
 
 
 def test_cuda_compat_cli_requires_device_uuid_and_external_output_path():
