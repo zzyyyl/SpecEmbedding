@@ -1,6 +1,8 @@
 # 管理员提供任务级内存保护的实施计划
 
-状态：**阶段A已获用户批准；安装因当前会话缺少非交互sudo权限未执行，等待管理员实际执行。未安装、未启用，尚无正向核验回执。**
+状态：**已转备用；2026-10-13用户要求制定无管理员方案，当前主线见[用户态保护计划](unprivileged_memory_protection_zh.md)。**
+原阶段A已获批准但安装因非交互sudo要求密码未执行；此前未安装/启用，尚无正向回执。
+本页与unit保留历史追溯，不再以等待管理员安装作为唯一下一动作，不自行执行旧安装流程。
 本计划解决[主机OOM事故](../analysis/host_oom_recovery_20261001.md)的运行保护缺口，
 不改变训练数据、候选协议、模型选优或晋升规则，不代表A34已启动。
 
@@ -14,7 +16,7 @@
 | 阶段 | 管理员操作 | 验收 | 授权范围 |
 | --- | --- | --- | --- |
 | A：实际边界 | 安装固定核验unit，创建专属memory组及有限RAM/memsw值，运行check-only | 真实组路径匹配，任务自身限额通过，记录退出码与journal | 已批准，待管理员执行 |
-| B：继承与超限 | 在新独立unit中执行有总分配上界的标准库子进程核验 | 子进程继承同组；仅本服务超限退出且无遗留子进程；回执完整 | A通过后另提交具体载荷与预算 |
+| B：继承与超限 | 在新独立unit中执行有总分配上界的标准库子进程核验 | 子进程继承同组；仅本服务超限退出且无遗留子进程；回执完整 | 载荷与模板已准备；未批准执行，A通过后审核 |
 | C：资源测量 | 按实验卡审批准备、完整step、完整验证和重载的任务预算 | RAM/VRAM/时间实测、并发余量及超限处理通过 | 当前未申请执行 |
 | D：正式实验 | 固定源码、配置、输出及每卡单任务，从保护入口运行 | 完整计数、选优、fresh parent及完成审计 | 保留已有实验授权，须先满足启动条件 |
 
@@ -32,8 +34,10 @@
 `Result=success`、`ExecMainStatus=0`不是服务已运行或保护通过的证据。
 此障碍来自主机sudo权限，不是自动审批拒绝；不重复请求阶段A授权，不索取sudo密码。
 
-管理员待执行文件来自提交`aa89dfe`，SHA-256为
+管理员待执行unit文件来自提交`aa89dfe`，SHA-256为
 `704bbef221f3150b9553e5d97434cc3d445124d27e3306f8f4b655826dfb5a17`。
+入口与guard使用`17af4fa`源码：该提交修正非自身PID的身份读取及PID字段一致检查，
+不改变A的固定命令、预算或cgroup规则；管理员执行前仍须核对实际源码。
 按下方A节在管理员终端核对版本、确认同名unit不存在后执行；回传入口JSON及journal、
 service结果与实际限额供审核。当前未收到管理员执行回执，不能写成已安排完成或已安装。
 
@@ -116,8 +120,23 @@ journalctl -u specembedding-memory-probe-20261002.service --no-pager
 
 ## B：子进程继承、局部超限与退出处理
 
-A只证明小载荷实际边界，不能证明子进程覆盖或超限清理。B需要先给管理员提供
-固定版本的标准库载荷与新unit，逐项审查，再运行一次。
+A只证明小载荷实际边界，不能证明子进程覆盖或超限清理。
+B载荷与unit模板已准备于`17af4fa`；**未批准执行，未安装、未启动**。
+A通过后再审核下列固定载荷和预算，不能因模板或测试已完成就自动运行。
+
+| 核验 | 固定unit与CLI模式 | 子进程新增分配上限 | unit SHA-256 |
+| --- | --- | --- | --- |
+| 正常继承 | [inheritance unit](../ops/systemd/specembedding-memory-inheritance-20261004.service)，`--mode inheritance` | 1 MiB | `246646e2442bd01a954a7760717bca0ca6cb677657dc71fc0cccddc10a17396f` |
+| 有界局部超限 | [overlimit unit](../ops/systemd/specembedding-memory-overlimit-20261004.service)，`--mode overlimit` | 96 MiB | `79309a8156ae19cafd43015f26f38116b79cdaf7cffb4517a4b57280b4ad51fc` |
+
+入口为[probe_task_memory.py](../probe_task_memory.py)，公共逻辑为
+[task_memory_probe.py](../SpecEmbedding/utils/task_memory_probe.py)。CLI只有上述两个模式，
+不允许更换路径、控制器、预算或分配量。每项只创建一个子进程、两条小管道，
+只使用标准库，不加载模型、数据、worker或pinned memory，GPU占用为零。
+父进程先核验真实专属memory组及64 MiB RAM/memsw限额，并flush实际当前/祖先限制；
+再fork，子进程报告身份，父进程独立读取并比对PID/starttime及memory路径后才允许分配。
+报告单条上限8 KiB，分配块1 MiB且保留至退出；不能从CLI绕过预检直接运行分配子载荷。
+
 正常载荷记录父/子PID及starttime、各自`/proc/PID/cgroup`和实际限额，子进程使用
 小型受控分配并正常退出。预启动核验时只有入口自身；子进程在核验后创建，
 不从已分配大量内存的旧训练进程迁移，以免原页计量仍留在旧组。
@@ -126,13 +145,35 @@ A只证明小载荷实际边界，不能证明子进程覆盖或超限清理。B
 逐页触达，并有墙钟超时；即使边界意外失效也不能继续无限增长。
 只有A通过及当时主机余量足够才执行，不使用torch/RDKit或真实数据。
 服务RAM/memsw仍限制64 MiB，预计超限是验收的一部分，不是失败模型attempt。
-不得把`memory.failcnt`增量单独当作OOM证明；需结合OOM记录、退出状态及所有子进程终态。
+载荷内部20秒deadline含3秒清理和2秒最终记录预留，unit另设启动30秒、停止10秒上限；
+这是超时配置，不保证共享负载下恰好在该秒退出。准备/正常模式暂估30–64 MiB，
+未做真实峰值测量；超限模式预期触发64 MiB硬限。若内核边界意外失效，
+应用新增分配仍止于96 MiB，解释器/管道/日志另计，按192 MiB暂估总预算复查余量，
+该估计不是硬限制。管理员执行前须记录MemAvailable和并发余量，至少留1 GiB供
+此极小核验及系统余量复核；不能把该门槛用于C/D，也不能据此保证没有其他来源OOM。
+两项串行运行，正常继承通过后才运行超限项；发生非预期失败不自动重试。
+
+不得把`memory.failcnt`增量单独当作OOM证明。v1的`oom_kill`也统计组成员被任何OOM
+杀死的情况，须结合匹配本unit/原进程的内核记录与服务退出回执区分局部/全局OOM，
+参见[内核原文的OOM Control节](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v1/memory.html#oom-control)。
+父进程也可能被内核杀死，没有final JSON不证明成功；此时以预先flush的身份、
+journal、服务退出状态及所有子进程终态补齐证据。程序在超限模式不会自行宣布
+`kernel_limit_verified=true`：SIGKILL、MemoryError、超时、协议失败和完整分配后存活
+都明确分开，需管理员独立审阅。程序清理只允许向仍匹配原身份及同组的自身子进程
+发信号；拒绝核验不明的PID，缺失清理证据则不通过。
 
 配置采用`KillMode=control-group`、`OOMPolicy=stop`、`Restart=no`，
 参照systemd v245的[服务原文](https://github.com/systemd/systemd/blob/v245/man/systemd.service.xml)。
 v1没有v2的`memory.oom.group`保证，仍须实际核验被杀的是谁、服务是否停止、
 其余子进程是否清理；不能仅写上这些属性就宣称整个任务原子退出。
 超限后只处理本专属service内的已确认进程，不向其他任务发信号。
+
+2026-10-05独立复核30项纯synthetic定向测试及Ruff通过；系统Python3.8.10的
+继承入口负向核验返回78，`forked=false`、`allocation_started=false`，拒绝当前session组。
+unit离线verify返回0并含沙箱manager/varlink权限诊断，无本unit语法错误。
+未运行真实fork/96 MiB分配，未安装或启动A/B服务；这些检查不证明内核限额生效。
+继承模式须核验同组身份、1 MiB实际触达、退出0与重载后仍有限；超限模式须核验
+匹配的局部OOM证据、真实限制/峰值、全部子进程终态及清理，无完整证据不恢复模型任务。
 
 ## C/D：将保护用于真实实验
 
