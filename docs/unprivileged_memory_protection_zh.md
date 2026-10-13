@@ -174,7 +174,17 @@ payload退出0、guards与cleanup通过，累计8个worker注册；它仅是小�
 原`regression_host_01/receipt.json`记录缺失Vm字段后主动停止、cleanup通过，不能写成回归成功。
 现改为最多重新核验一次原PID/starttime；仅已消失或同身份Z状态按终态处理，
 仍存活但字段缺失、身份不可读或被替换时继续拒绝。31项定向检查通过；
-旧固定源码与失败工件保留，新版本须使用新固定worktree和新回执目录重验。
+旧固定源码与失败工件保留。修复`9051708`使用新固定worktree与
+`regression_host_02/`重验，守卫与清理通过，130项回归通过；唯一剩余检查是
+storage入口切换cwd导致相对`params.yaml`找不到，并非断言失败。
+仅修正该检查的启动cwd后，`preset_cwd_host_01/`单独通过；没有把这两次拼称一次全套通过。
+以上均为受保护小型CPU回归，不是完整数据或GPU资源验收。
+
+配置生成的payload退出0、终态回执及清理通过，但执行工具曾返回不一致的退出码1；
+原`configuration_host_02/`工件保留，不把外层状态写成通过。随后仅用标准库极小载荷核验
+相同CLI退出路径，`boundary_exit_host_01/receipt.json`、相邻`.outer_exit.json`及工具均为0，
+外层stderr为空；未重跑生成器，原单次矛盾原因仍未确定。配置内容与输入指纹另行核验，
+该边界检查不代替完整准备、CUDA或模型资源验收。
 
 下一步只允许按已登记预算执行受保护CUDA兼容和CPU准备/资源测量；完整训练step、
 完整验证、保存重载、实际RAM/VRAM/耗时和固定输入仍须逐项核验后才正式派发。

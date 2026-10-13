@@ -66,7 +66,8 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 训练守卫；没有写入正式运行配置或派发。A12固定源码`e4b6ca5`对有向边独立采样，
 因此生成器显式物化其未序列化的`edge_mask_mode=independent_rows`，不改变增强。
 每卡显存门槛允许根据资源测量提高，GPU准入不替代主机内存保护；独立存储模板
-由正式调用者绑定，不能复用A12可写runtime。运行配置与来源尚未冻结。
+由正式调用者绑定，不能复用A12可写runtime。资源预检模板已生成，绑定见下方
+`configuration_binding.json`；正式运行配置与来源仍须资源验收后冻结。
 
 ## 资源、缓存与启动门槛
 
@@ -83,7 +84,8 @@ GPU估计：**尚未完成**。仅一份`128×100×100×128` float32 pair张量�
 三项估计、依据与范围及最终并发预算须在安全测量后回填，缺项则不排队。
 CPU准备及极小CUDA兼容的先行预算集中于上述保护文档；它们不代替正式训练预算。
 资源入口`288cc8e`已具备完整输入绑定、相同batch的A12/A34完整step、严格保存/重载及
-完整验证资源测量；25项专项检查通过，真实数据与CUDA阶段尚未执行，不作模型收益结论。
+完整验证资源测量；25项专项检查通过。CPU准备在完整输入加载前因配置层级错误退出，
+正在修复入口；保护及清理通过，原回执保留。CUDA兼容仍等待准入，不作模型收益结论。
 
 重新读取A12运行根的`alignment42_topk256/resources/stage2_epoch001.json`至
 `stage2_epoch027.json`，同为batch128、自然16负例、完整train/val：
@@ -120,7 +122,11 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 
 ## 工件入口
 
-以下为计划路径，均不代表已创建或已派发；正式来源commit、配置SHA与runtime需另行绑定。
+正式运行根、模型工件及formal runtime仍为计划，尚未创建或派发训练。
+资源审计根已创建；极小CUDA兼容检查已有唯一显存等待队列，准备记录不代表模型启动。
+CPU入口修复后须使用新的固定源码和准备回执，不编辑或复用失败工件。
+当前资源预检固定源码为`9051708`，位于
+`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`；正式来源、配置SHA与预算仍待验收冻结。
 
 | 工件 | 计划路径或来源 |
 | --- | --- |
@@ -129,6 +135,9 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
 | 日志和成本 | 运行根下`alignment42_topk256/align_train.log`及`resources/` |
 | 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/` |
+| 资源预检配置与输入绑定 | 资源审计根下`runtime_probe.yaml`及`configuration_binding.json`；这是资源检查模板，不是正式启动验收 |
+| CPU准备原回执 | 资源审计根下`cpu_prepare_dispatch_01.json`及`cpu_prepare_guard_01/receipt.json`；入口配置校验失败，未生成准备manifest |
+| CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`、`cuda_compat_guard_01/receipt.json`及`cuda_compat_01/compatibility.json`；后两项待生成 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 
 最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。
