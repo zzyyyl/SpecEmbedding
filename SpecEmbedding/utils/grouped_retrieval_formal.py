@@ -249,8 +249,11 @@ def load_retrieval_settings(params_path):
     required = {'mol_batch_size', 'spec_batch_size', 'num_workers', 'top_k'}
     if not isinstance(settings, dict) or not required <= set(settings):
         raise ValueError('Pinned params.yaml lacks complete retrieval_validation settings')
-    if any(type(settings[key]) is not int or settings[key] <= 0 for key in ('mol_batch_size', 'spec_batch_size', 'num_workers')):
-        raise ValueError('Pinned retrieval_validation batch/worker settings must be positive integers')
+    if any(type(settings[key]) is not int or settings[key] <= 0
+           for key in ('mol_batch_size', 'spec_batch_size')):
+        raise ValueError('Pinned retrieval_validation batch sizes must be positive integers')
+    if type(settings['num_workers']) is not int or settings['num_workers'] < 0:
+        raise ValueError('Pinned retrieval_validation num_workers must be a non-negative integer')
     if settings['top_k'] != [1, 5, 10, 20]:
         raise ValueError('Pinned retrieval_validation top_k differs from the grouped evaluator')
     return copy.deepcopy(settings), {'path': str(params_path), 'sha256': source_sha,

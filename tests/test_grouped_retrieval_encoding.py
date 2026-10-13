@@ -1,26 +1,32 @@
+import os
+
 import numpy as np
 import pytest
 import torch
 from torch.utils.data import Dataset
 
+import SpecEmbedding.utils.grouped_retrieval_encoding as grouped_encoding
 from SpecEmbedding.utils.grouped_retrieval import grouped_metrics
 from SpecEmbedding.utils.grouped_retrieval_encoding import encode_test_scores
 from SpecEmbedding.utils.grouped_retrieval_inputs import candidate_query_metadata
 from SpecEmbedding.utils.grouped_retrieval_prediction import prediction_conditions, records_from_scores
-from SpecEmbedding.utils.retrieval_validation import PROTOCOL, build_validation_index
+from SpecEmbedding.utils.retrieval_validation import PROTOCOL, build_validation_index, retrieval_metrics
 from tests.test_grouped_retrieval import manifest as grouped_manifest
 from tests.test_grouped_retrieval_inputs import pools, raw_queries
 
 
 class Molecules(Dataset):
-    def __init__(self, order):
+    def __init__(self, order, access_log=None):
         self.order = order
+        self.access_log = access_log
 
     def __len__(self):
         return len(self.order)
 
     def __getitem__(self, index):
         value = self.order[index]
+        if self.access_log is not None:
+            self.access_log.append((os.getpid(), index))
         return {'mol_graph': torch.tensor([float(value + 1), 0.]), 'indices': value}
 
 
@@ -67,6 +73,49 @@ def index_and_manifest():
 
 def settings():
     return {'mol_batch_size': 2, 'spec_batch_size': 1, 'num_workers': 0}
+
+
+def test_zero_worker_grouped_encoding_matches_serial_scores_and_ranks_without_worker_loader(monkeypatch):
+    index, manifest = index_and_manifest()
+    access_log = []
+    original_loader = grouped_encoding.DataLoader
+    loader_calls = []
+
+    def serial_loader(*args, **kwargs):
+        assert kwargs.get('num_workers') == 0
+        assert 'multiprocessing_context' not in kwargs
+        loader_calls.append(kwargs)
+        return original_loader(*args, **kwargs)
+
+    monkeypatch.setattr(grouped_encoding, 'DataLoader', serial_loader)
+    result = encode_test_scores(
+        DummyModel(), torch.device('cpu'), index, settings(),
+        molecules=Molecules([0, 1, 2], access_log=access_log),
+        model_kind='fingerprint', final_dim=3, manifest=manifest)
+
+    assert result['execution_error'] is None
+    assert result['molecule_visited'].tolist() == [True, True, True]
+    assert [index for pid, index in access_log] == [0, 1, 2]
+    assert {pid for pid, _ in access_log} == {os.getpid()}
+    assert len(loader_calls) == 2
+
+    # Independent serial reference for the same synthetic embeddings and fixed candidate rows.
+    reference_molecules = torch.tensor([[1., 0., 0.], [2., 0., 0.], [3., 0., 0.]])
+    reference_spectra = torch.ones((2, 3))
+    candidate_ids = index['candidate_indices']
+    reference_scores = torch.einsum(
+        'bd,bkd->bk', reference_spectra,
+        reference_molecules[candidate_ids.clamp_min(0)])
+    valid = candidate_ids >= 0
+    reference_scores = reference_scores.masked_fill(~valid, float('nan'))
+    torch.testing.assert_close(result['scores'], reference_scores, equal_nan=True)
+    assert torch.equal(result['candidate_predicted'], valid)
+
+    positives = torch.tensor([[True, False, False], [True, False, False]])
+    actual_metrics, actual_ranks = retrieval_metrics(result['scores'], positives, valid)
+    reference_metrics, reference_ranks = retrieval_metrics(reference_scores, positives, valid)
+    assert actual_ranks.tolist() == reference_ranks.tolist() == [2, 1]
+    assert actual_metrics == reference_metrics
 
 
 def test_molecule_loader_rejects_batch_duplicate_and_preserves_full_query_failure_rows():
