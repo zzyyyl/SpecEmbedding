@@ -18,6 +18,7 @@ from SpecEmbedding.utils.pairwise_resource_probe import (
     _load_production_context,
     _run_bounded_phase,
     _seed_as_loader_worker_zero,
+    _validate_parent_recipe,
     build_parser,
     candidate_smiles_length_census,
     full_validation_inputs,
@@ -60,6 +61,70 @@ def test_probe_refuses_reduced_batch_token_or_negative_budget():
     ):
         with pytest.raises(ValueError):
             validate_probe_dimensions(**kwargs)
+
+
+def _a12_parent_runtime_recipe():
+    """Mirror A12's canonical runtime layout: counts/exclusions are fulltrain-root fields."""
+    return {
+        "fulltrain": {
+            "expected_counts": {"train": 194_119, "val": 19_429, "test": 17_556},
+            "exclude_val_query_indices": [7686, 7687, 7688, 8464, 8465, 8466],
+            "v15": {
+                "alignment_seed": 42,
+                "graph_policy": "rdkit_sanitized",
+                "sources": {"dataset": "MassSpecGym v1.5"},
+            },
+        },
+        "train": {
+            "align": {
+                "batching": "mass_blocks",
+                "mass_block_size": 32,
+                "batch_size": 128,
+                "num_workers": 4,
+                "candidate_supervision": {
+                    "enabled": True,
+                    "negative_count": 16,
+                    "loss_weight": 2.0,
+                },
+            },
+        },
+        "data": {"tokenizer": {"max_len": 100}},
+    }
+
+
+def test_parent_recipe_uses_a12_canonical_fulltrain_fields():
+    runtime = _a12_parent_runtime_recipe()
+
+    counts, exclusions = _validate_parent_recipe(runtime)
+
+    assert counts == runtime["fulltrain"]["expected_counts"]
+    assert exclusions == runtime["fulltrain"]["exclude_val_query_indices"]
+
+
+def test_parent_recipe_does_not_fallback_to_misplaced_v15_fields():
+    runtime = _a12_parent_runtime_recipe()
+    runtime["fulltrain"]["v15"]["expected_counts"] = runtime["fulltrain"].pop("expected_counts")
+    runtime["fulltrain"]["v15"]["exclude_val_query_indices"] = runtime["fulltrain"].pop(
+        "exclude_val_query_indices"
+    )
+
+    with pytest.raises(KeyError, match="expected_counts"):
+        _validate_parent_recipe(runtime)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("expected_counts", {"train": 194_118, "val": 19_429, "test": 17_556}, "full split counts"),
+        ("exclude_val_query_indices", [7686, 7687, 7688, 8464, 8465], "validation exclusions"),
+    ],
+)
+def test_parent_recipe_rejects_changed_fulltrain_counts_or_exclusions(field, value, message):
+    runtime = _a12_parent_runtime_recipe()
+    runtime["fulltrain"][field] = value
+
+    with pytest.raises(ValueError, match=message):
+        _validate_parent_recipe(runtime)
 
 
 @pytest.mark.parametrize("value", ["cpu", "cuda", "cuda:-1", "cuda:0,1", "", None])

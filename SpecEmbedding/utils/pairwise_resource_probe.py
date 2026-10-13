@@ -939,9 +939,9 @@ def _graph_shape_report(batch: Any) -> dict[str, Any]:
 
 
 def _validate_parent_recipe(parent_runtime: dict[str, Any]) -> tuple[dict[str, int], list[int]]:
-    v15 = parent_runtime["fulltrain"]["v15"]
-    counts = v15["expected_counts"]
-    exclusions = v15["exclude_val_query_indices"]
+    fulltrain = parent_runtime["fulltrain"]
+    counts = fulltrain["expected_counts"]
+    exclusions = fulltrain["exclude_val_query_indices"]
     _require(counts == {"train": FULL_TRAIN_QUERIES, "val": RAW_VALIDATION_QUERIES,
                         "test": 17_556}, "A12 full split counts differ from the frozen A34 recipe")
     _require(exclusions == list(VALIDATION_EXCLUSIONS), "A12 validation exclusions differ from the frozen recipe")
