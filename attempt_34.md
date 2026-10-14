@@ -90,7 +90,9 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 不是独占RAM或完整训练峰值。UUID表示修复后极小CUDA兼容已通过，且新来源完整准备03
 保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的下一阶段预算见
 [预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)，尚待实测。
-完整step资源测量已单次排队，使用独立显存准入和守卫；排队不表示正式训练已启动。
+完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.6699，
+尚未通过完整验证、压力形状及全程缓存预算验收，未正式训练。下一阶段预算见
+[完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
 
 CPU形状诊断已覆盖194,119个query及25,046个target row：任意B128的字符串节点保守上界
 为509,200，单次epoch1顺序中最高上界批为281,200；二者均不是实际节点峰值。
@@ -160,10 +162,11 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 资源预检配置与输入绑定 | 资源审计根下`runtime_probe.yaml`及`configuration_binding.json`；这是资源检查模板，不是正式启动验收 |
 | 当前CPU准备与保护回执 | 资源审计根下`prepared_inputs_03/prepare_manifest.json`、`cpu_prepare_dispatch_03.json`及`cpu_prepare_guard_03/receipt.json`；原`prepared_inputs_02/`及01失败回执保留 |
 | CPU形状诊断 | 资源审计根下`candidate_shapes_01/result.json`、`candidate_shapes_01/status.json`、`candidate_shapes_dispatch_01.json`及`candidate_shapes_guard_01/receipt.json`；固定源码`8cadeb1`、`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r3/` |
-| 分组评价输入准备 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/{mass,formula}/`；两类完整索引已完成，`graph_cache/{mass,formula}/`待准备；无模型预测或成绩。保护回执为资源审计根下`grouped_mass_inputs_guard_01/receipt.json`及`grouped_formula_inputs_guard_01/receipt.json` |
+| 分组评价输入与静态图 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/{mass,formula}/`；两类完整索引已完成，`graph_cache/mass/`完成全量审计，Formula图准备已派发，暂无完成回执；无模型预测或成绩。保护回执为资源审计根下`grouped_{mass,formula}_inputs_guard_01/receipt.json`及`grouped_mass_graphs_guard_01/receipt.json`，Mass图完成回执为缓存下`preparation.json`和`audit.json`；Formula派发为`grouped_formula_graphs_dispatch_01.json` |
 | 原CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`及`cuda_compat_guard_01/receipt.json`；UUID表示校验失败，cleanup通过，未生成`cuda_compat_01/compatibility.json` |
 | 当前CUDA兼容验收 | 资源审计根下`cuda_compat_dispatch_02.json`、`cuda_compat_launch_02.json`、`cuda_compat_guard_02/receipt.json`及`cuda_compat_02/compatibility.json`；显式cuda:0/物理UUID核验、守卫和清理通过 |
-| 完整step资源测量 | 资源审计根下`gpu_step_dispatch_01.json`、`gpu_step_launch_01.json`、`gpu_step_monitor_01.log`及待生成的`gpu_step_guard_01/receipt.json`、`prepared_inputs_03/measurement/measurement.json`；旧tmux参数适配说明见`gpu_step_launch_adapter_01.json` |
+| 完整step资源测量 | 资源审计根下`gpu_step_dispatch_01.json`、`gpu_step_launch_01.json`、`gpu_step_monitor_01.log`、`gpu_step_guard_01/receipt.json`及`prepared_inputs_03/measurement/measurement.json`；旧tmux参数适配说明见`gpu_step_launch_adapter_01.json` |
+| 完整验证资源测量 | 资源审计根下`full_validation_dispatch_01.json`、`full_validation_launch_01.json`及`full_validation_monitor_01.log`；已单次排队，终态保护回执计划为`full_validation_guard_01/receipt.json`，成本报告计划位于`full_validation_01/`，CPU阶段汇总为`full_validation_cpu_time_01.txt` |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 
 最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。

@@ -222,10 +222,38 @@ storage入口切换cwd导致相对`params.yaml`找不到，并非断言失败。
 依次测冷/热步，GPU同步计时，记录allocated/reserved和设备进程占用；单批比值只是成本筛选，
 不是完整epoch或部署延迟。超过两倍且没有实测可修复瓶颈时延后，不削减正式数据或负例。
 
-本阶段已单次排队，派发与监测入口见A34资源审计根的`gpu_step_dispatch_01.json`、
+本阶段已完成，守卫退出0、4个worker均登记退出、清理通过；固定batch的A34/A12热步
+耗时比1.6699，未触发两倍成本拒绝。A34 allocated/reserved峰值4.646/6.686 GiB，
+nvidia-smi结束时进程占用7,312 MiB（不是全程采样峰值）；保存/严格重载通过。
+整项采样RSS峰值13.131 GiB、低频PSS峰值3.455 GiB（9次有效样本），guard耗时88.910秒。
+来源为`prepared_inputs_03/measurement/measurement.json`与`gpu_step_guard_01/receipt.json`。
+派发与监测入口见A34资源审计根的`gpu_step_dispatch_01.json`、
 `gpu_step_launch_01.json`和`gpu_step_monitor_01.log`。本机旧tmux不支持`new-session -e`，
 创建session前即拒绝；确认未创建任务后以`env`传递同一隔离环境，回执为
 `gpu_step_launch_adapter_01.json`。等待显存、SENT及资源测量完成均不代表正式训练完成。
+
+## 完整验证资源测量预算
+
+本GPU阶段已单次排队，使用同一固定源码`8c891b4`及上述已完成measurement绑定，串行重载两份
+不可晋升的两步资源权重，分别fresh编码827,600个分子和19,423条验证query；检索分数及
+排名不保存、不用于选优。沿用原分子/谱图batch1024/128、4个fork worker、N100和完整候选。
+测量与输出独立，不能将资源权重作为parent或正式初始化。
+
+主机RAM暂估8–32 GiB，依据为本阶段完整输入实测13.131 GiB、验证只读图缓存映射、
+完整分子embedding约1.58 GiB及编码/排序/保存重载临时量；共享页与全图触达尚未实测。
+main AS64 TiB/DATA32 GiB、worker DATA8 GiB、max-owned-children4、RSS停止48 GiB；
+启动瞬态仍按160 GiB加并行分组CPU32 GiB、系统128 GiB及控制进程规划，
+主机准入和看门狗余量阈值321 GiB。两个variant串行，累计8次worker注册不表示同时8个。
+单卡显存暂估8–12 GiB：参照完整step实测、原验证batch及无反向编码；不能据此排除极端
+分子图/分配器峰值，仍采用20,000 MiB、30秒/120秒/最终复查，显式cuda:0/原UUID。
+总时长暂估3–12分钟，包含输入哈希/索引/缓存加载、两次完整编码和重载；依据为A12历史
+单次完整检索36.2–47.2秒及当前CPU输入约1–2分钟，新的谱图偏置与共享I/O仍有不确定性。
+内部截止60分钟、排队时间未知，超限保留回执，不自动重试。
+
+此前守卫轨迹记录RAM及拓扑，没有CPU利用率历史。下一阶段额外用`/usr/bin/time -v`
+保存进程及其已回收后代的user/system CPU累计时间、墙钟和平均CPU比例；这是阶段汇总，
+不能代替瞬时逐核占用或以其Maximum RSS冒充整项RAM峰值。BLAS/OpenMP线程上限1、
+DataLoader worker4保持不变，记录CPU计量缺口；不新增CPU忙碌率硬准入条件。
 
 ## 完整分组测试的CPU准备预算
 
@@ -260,6 +288,16 @@ Formula完整输入也已完成：17,556条query、549,672个分子，RSS采样�
 低频PSS峰值1.711 GiB（38次有效样本），guard耗时398.886秒；守卫及清理通过。
 回执为同一资源审计根的`grouped_formula_inputs_guard_01/receipt.json`，索引位于上述
 分组根的`inputs/formula/`。两类输入准备不替代图缓存构建/完整审计或GPU分组推理的资源测量。
+
+Mass静态图已完成构建及独立全量审计：782,687个分子的四种tensor逐一核对dtype、shape和
+数值通过，guard退出0、清理通过，耗时1,125.441秒，采样RSS峰值1.880 GiB，
+同点PSS1.848 GiB（PSS仅108/1,073次采样）。回执为资源审计根的
+`grouped_mass_graphs_guard_01/receipt.json`，图缓存下`preparation.json`和`audit.json`；
+manifest的built_pending_full_audit是构建时状态，完成审计以独立audit为准。
+Formula图缓存准备已派发，暂无完成回执；预算沿用上述限额，预计10–45分钟，依据为
+Mass已测18分45秒和Formula的549,672个分子规模，不保证按分子数线性缩放。
+派发回执为`grouped_formula_graphs_dispatch_01.json`，另以
+`grouped_formula_graphs_cpu_time_01.txt`记录阶段CPU累计时间。无模型预测或测试成绩。
 
 ## 实现与验收顺序
 
