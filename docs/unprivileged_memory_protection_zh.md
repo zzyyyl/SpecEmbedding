@@ -246,7 +246,11 @@ nvidia-smi结束时进程占用7,312 MiB（不是全程采样峰值）；保存/
 不修改旧manifest或输出。准备04沿用main AS16 GiB/DATA8 GiB、4worker各DATA8 GiB、
 RSS停止48 GiB；保守主机余量阈值继续321 GiB，线程1、prefetch2、不常驻worker。
 RAM估计8–16 GiB，依据准备03整项RSS13.126 GiB；时间估计1–5分钟，内部截止60分钟。
-新step和完整验证沿用本节及上一节预算，新增CPU累计时间记录；首次实测后更新。
+准备04已完成、4个worker登记退出和清理通过，整组RSS采样峰值13.119 GiB，
+低频PSS峰值3.266 GiB（9/84次采样），guard耗时86.897秒；CPU为user86.10秒/
+system5.66秒/wall约87秒。完整计数及batch指纹与03一致，回执为`cpu_prepare_guard_04/receipt.json`。
+新step02已单次排队；step和完整验证沿用本节及上一节预算，新增CPU累计时间记录，
+结果仍待实测，不据准备阶段推断训练或完整验证峰值。
 
 原阶段使用固定源码`8c891b4`及上述已完成measurement绑定，计划串行重载两份
 不可晋升的两步资源权重，分别fresh编码827,600个分子和19,423条验证query；检索分数及

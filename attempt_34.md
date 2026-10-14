@@ -50,8 +50,9 @@ train194,119条、有效val19,423条，六项既定验证排除不变。Mass自�
 共享质量差MLP、逐层head投影及padding掩码是必要配套，不加入条件FiLM或额外辅助loss。
 原文Eq.(10)明确两次线性变换之间只有一次SiLU；按参数定义采用
 `fourier_dim→2×hidden_dim→hidden_dim`，不在输出再加激活。
-原文pair Fourier/hidden设置128/64为待核验实现起点，不自动复制其9层/8头主干；
-质量单位、符号、频率范围、dropout路径及尺寸须与原文/实际代码核对后冻结。
+原文Implementation Details已核验pair Fourier/hidden设置128/64，归档XML的SHA与集中
+研究记录一致；本地固定波长范围0.001至10000，不复制其9层/8头、150峰、decoder或dropout。
+质量差符号、Fourier运算及padding路径已与固定作者源码核对；本地主干与训练配方仍沿用A12。
 保留原100个token预算。显式`max_tokens=100`与`max_batch_size=128`须在任何peak/pair
 张量展开前检查；超限报错，不截取输入。实现不能用构造参数的静默fallback或随意删改机制。
 配置字段包括fourier_dim、hidden_dim、min_wavelength、max_wavelength、init_seed、
@@ -163,8 +164,8 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 日志和成本 | 运行根下`alignment42_topk256/align_train.log`及`resources/` |
 | 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/` |
 | 资源预检配置与输入绑定 | 资源审计根下`runtime_probe.yaml`及`configuration_binding.json`；这是资源检查模板，不是正式启动验收 |
-| 当前CPU准备与保护回执 | 资源审计根下`prepared_inputs_03/prepare_manifest.json`、`cpu_prepare_dispatch_03.json`及`cpu_prepare_guard_03/receipt.json`；原`prepared_inputs_02/`及01失败回执保留 |
-| 修复后新来源绑定 | 资源审计根下计划`prepared_inputs_04/prepare_manifest.json`、`cpu_prepare_dispatch_04.json`和`cpu_prepare_guard_04/receipt.json`；仅准备，尚无新来源验收结果 |
+| 原CPU准备与保护回执 | 资源审计根下`prepared_inputs_03/prepare_manifest.json`、`cpu_prepare_dispatch_03.json`及`cpu_prepare_guard_03/receipt.json`；原`prepared_inputs_02/`及01失败回执保留 |
+| 修复后新来源绑定 | 资源审计根下`prepared_inputs_04/prepare_manifest.json`、`cpu_prepare_dispatch_04.json`和`cpu_prepare_guard_04/receipt.json`；完整输入准备通过，batch指纹与03一致；新step已单次排队，回执入口为`gpu_step_dispatch_02.json`、`gpu_step_launch_02.json`、`gpu_step_monitor_02.log`，不代表正式训练或完整资源验收 |
 | CPU形状诊断 | 资源审计根下`candidate_shapes_01/result.json`、`candidate_shapes_01/status.json`、`candidate_shapes_dispatch_01.json`及`candidate_shapes_guard_01/receipt.json`；固定源码`8cadeb1`、`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r3/` |
 | 分组评价输入与静态图 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/{mass,formula}/`及`graph_cache/{mass,formula}/`；两类完整索引与图缓存均已完成全量审计，无模型预测或成绩。保护回执为资源审计根下`grouped_{mass,formula}_inputs_guard_01/receipt.json`及`grouped_{mass,formula}_graphs_guard_01/receipt.json`，图完成回执为各缓存下`preparation.json`和`audit.json` |
 | 原CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`及`cuda_compat_guard_01/receipt.json`；UUID表示校验失败，cleanup通过，未生成`cuda_compat_01/compatibility.json` |
