@@ -277,6 +277,51 @@ def test_production_cpu_collate_accepts_small_and_empty_natural_negative_pools()
     assert report["negative_max"] == 16
 
 
+def test_seeded_stress_rebuild_repeats_tiny_augmented_anchor(monkeypatch):
+    import numpy as np
+
+    from SpecEmbedding.data.datasets_align import AlignGraphDataset
+    from SpecEmbedding.utils.pairwise_resource_probe import SAMPLER_SEED, _seed_cpu
+
+    spectrum = {
+        "mz": np.array([500, 100, 200, 300, 400, 600], dtype=np.float32),
+        "intensity": np.array([1.0, 0.9, 0.8, 0.7, 0.6, 0.5], dtype=np.float32),
+        "mask": np.zeros(6, dtype=np.bool_),
+        "smiles": "CC",
+    }
+    base = AlignGraphDataset(
+        data={"CC": [spectrum]},
+        keys=np.array(["CC"], dtype=object),
+        n_views=1,
+        is_augment=True,
+        augment_config={
+            "prob": 1.0,
+            "removal_max": 0.5,
+            "removal_intensity": 0.95,
+            "rate_intensity": 0.25,
+            "node_drop_rate": 0.0,
+            "edge_mask_rate": 0.0,
+            "edge_mask_mode": "independent_rows",
+        },
+        full_spectra=True,
+        graph_policy="rdkit_sanitized",
+    )
+    monkeypatch.setattr(
+        pressure, "_shape_stress_batch", lambda context, _shape: context.full_spectrum_item(0)
+    )
+    core = SimpleNamespace(SAMPLER_SEED=SAMPLER_SEED, _seed_cpu=_seed_cpu)
+
+    first, first_label = pressure._seeded_shape_stress_batch(core, base, {})
+    second, second_label = pressure._seeded_shape_stress_batch(core, base, {})
+
+    assert SAMPLER_SEED == 42
+    assert first_label == second_label == "CC"
+    for key in ("mz", "intensity", "mask"):
+        assert np.array_equal(first[key], second[key])
+    assert np.array_equal(first["mask"], np.array([False, False, False, False, True, True]))
+    assert not np.array_equal(first["intensity"], spectrum["intensity"])
+
+
 @dataclass
 class _StressSpec:
     role: str

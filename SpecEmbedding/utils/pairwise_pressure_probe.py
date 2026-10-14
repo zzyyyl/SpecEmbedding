@@ -1024,6 +1024,12 @@ def _shape_stress_batch(context: dict[str, Any],
     return batch, summary, {"longest_single_graph": longest_report}
 
 
+def _seeded_shape_stress_batch(core: Any, context: dict[str, Any],
+                               shape_result: Mapping[str, Any]) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+    core._seed_cpu(core.SAMPLER_SEED)
+    return _shape_stress_batch(context, shape_result)
+
+
 def _make_sampler_batches(context: dict[str, Any], shape_result: Mapping[str, Any],
                           maximum_batches: int) -> tuple[list[list[int]], dict[str, Any]]:
     import itertools
@@ -1326,7 +1332,7 @@ def _run_pressure_impl(
         _require(list(map(int, expected_mapping)) == list(map(int, context["candidate_dataset"].raw_query_indices)),
                  "R6 CandidateAlignDataset no longer preserves the validated grouped raw-query order")
         pairing = validate_shape_dataset_pairing(context["candidate_dataset"].raw_query_indices, shape_result)
-        shape_batch, rebuilt_shape, longest = _shape_stress_batch(context, shape_result)
+        shape_batch, rebuilt_shape, longest = _seeded_shape_stress_batch(core, context, shape_result)
         candidate_smiles_census = core.candidate_smiles_length_census(candidates.metadata["mol_smiles"])
         expected_census = shape_result["candidate_smiles_length_census"]
         census_keys = ("scope", "candidate_count", "maximum_string_length", "maximum_candidate_index",
