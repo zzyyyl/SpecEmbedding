@@ -1856,6 +1856,8 @@ def _run_pressure_impl(
 
 def run_pressure_probe(**kwargs: Any) -> dict[str, Any]:
     """Run the CPU-only or complete GPU pressure scope under the fixed deadline."""
+    from functools import partial
+
     max_seconds = kwargs.pop("max_seconds", MAX_WALL_SECONDS)
     _require(type(max_seconds) is int and 0 < max_seconds <= MAX_WALL_SECONDS,
              f"Pressure probe wall bound must be 1..{MAX_WALL_SECONDS} seconds")
@@ -1883,8 +1885,8 @@ def run_pressure_probe(**kwargs: Any) -> dict[str, Any]:
     _activate_source_root(kwargs["source_root"])
     core = _load_core_from_root(kwargs["source_root"], module_name="_a34_pressure_deadline_core")
     return core._run_bounded_phase(
-        "A34 pressure probe", max_seconds, _run_pressure_impl,
-        max_seconds=max_seconds, **kwargs,
+        "A34 pressure probe", max_seconds,
+        partial(_run_pressure_impl, max_seconds=max_seconds), **kwargs,
     )
 
 

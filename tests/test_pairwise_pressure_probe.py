@@ -154,6 +154,88 @@ assert result['state'] == 'contract-passed'
     assert Path(result.stdout.strip()).is_relative_to(source_root.resolve())
 
 
+def test_pressure_deadline_dispatch_uses_real_bounded_wrapper_once(monkeypatch):
+    import importlib.util
+    import signal
+
+    repo_root = Path(__file__).resolve().parents[1]
+    bounded_core_path = repo_root / "SpecEmbedding/utils/pairwise_resource_probe.py"
+    spec = importlib.util.spec_from_file_location("_pairwise_deadline_contract", bounded_core_path)
+    assert spec is not None and spec.loader is not None
+    bounded_core = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bounded_core)
+
+    monkeypatch.setattr(pressure, "_activate_source_root", lambda _root: None)
+    monkeypatch.setattr(pressure, "_verify_r6_commit", lambda _root: pressure.EXPECTED_R6_COMMIT)
+
+    def load_bounded_core(root: str | Path, *, module_name: str):
+        assert Path(root).resolve() == repo_root
+        assert module_name == "_a34_pressure_deadline_core"
+        return bounded_core
+
+    monkeypatch.setattr(pressure, "_load_core_from_root", load_bounded_core)
+    observed = []
+
+    def tiny_pressure_impl(
+        *, prepare_manifest_path: str | Path, shape_result_path: str | Path,
+        shape_status_path: str | Path, source_root: str | Path, output_root: str | Path,
+        device_name: str | None, expected_gpu_uuid: str | None, max_seconds: int,
+        cpu_only: bool, cpu_reference_path: str | Path | None,
+        cpu_reference_sha256: str | None, memory_guard_output_dir: str | Path | None,
+    ) -> dict[str, object]:
+        remaining, interval = signal.getitimer(signal.ITIMER_REAL)
+        assert 0 < remaining <= max_seconds
+        assert interval == 0
+        result = {
+            "deadline_seconds": max_seconds,
+            "cpu_only": cpu_only,
+            "device_name": device_name,
+            "expected_gpu_uuid": expected_gpu_uuid,
+            "memory_guard_output_dir": memory_guard_output_dir,
+        }
+        observed.append(result)
+        return result
+
+    monkeypatch.setattr(pressure, "_run_pressure_impl", tiny_pressure_impl)
+    shared = {
+        "prepare_manifest_path": "synthetic-prepare.json",
+        "shape_result_path": "synthetic-shape.json",
+        "shape_status_path": "synthetic-shape-status.json",
+        "source_root": repo_root,
+        "output_root": "synthetic-output",
+        "cpu_reference_path": None,
+        "cpu_reference_sha256": None,
+    }
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    cpu_result = pressure.run_pressure_probe(
+        **shared,
+        device_name=None,
+        expected_gpu_uuid=None,
+        max_seconds=17,
+        cpu_only=True,
+        memory_guard_output_dir="synthetic-guard",
+    )
+    assert cpu_result["deadline_seconds"] == 17
+    assert cpu_result["cpu_only"] is True
+    assert observed[-1] == cpu_result
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+
+    gpu_result = pressure.run_pressure_probe(
+        **shared,
+        device_name="cuda:0",
+        expected_gpu_uuid="GPU-synthetic",
+        max_seconds=19,
+        cpu_only=False,
+        memory_guard_output_dir=None,
+    )
+    assert gpu_result["deadline_seconds"] == 19
+    assert gpu_result["cpu_only"] is False
+    assert gpu_result["device_name"] == "cuda:0"
+    assert observed[-1] == gpu_result
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+
+
 def _write_cpu_reference_fixture(tmp_path: Path) -> tuple[Path, str, dict]:
     identity = {"pid": 1000, "starttime": 123456, "sid": 1000}
     guard_dir = tmp_path / "guard"
