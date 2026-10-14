@@ -305,6 +305,29 @@ main AS64 TiB/DATA32 GiB、worker DATA8 GiB、RSS停止48 GiB、子进程上限4
 `pressure_dispatch_01.json`、`pressure_guard_01/receipt.json`与`pressure_01/pressure_report.json`。
 仅压力资源结果，不是模型训练收益、完整验证或晋升决定。
 
+### GPU排队期间的独立CPU压力阶段
+
+将上述压力检查的图重建和worker缓存窗口提前到CPU阶段，不修改正式采样、训练数据
+或固定R6计算核心。新工具来源须经审核、受限测试并独立冻结后才执行；旧`7223450`
+工具保留。显式隐藏CUDA，不查询设备、不构造模型、不加载权重、不产生分数；完整
+上下文、R3压力集合及自然采样32批的约束沿用上节。后续GPU阶段重新构建计算输入，
+仅在CPU报告、成功终态守卫、PID/starttime/session、四worker注册以及源码/输入/配置
+指纹全部匹配时复用缓存观测，不将CPU完成写作GPU资源验收。
+
+CPU阶段RAM估计14–24 GiB，依据与上节相同，VRAM预算为0；耗时估计1–5分钟，
+内部截止900秒。main AS64 TiB/DATA32 GiB、worker DATA8 GiB、整项RSS停止48 GiB、
+主机余量321 GiB、四fork worker/prefetch2/线程1；新worker绑定前仍按32 GiB计。
+原GPU step02队列可能在此期间派发，故启动前按两个任务各160 GiB的分配瞬态、
+系统128 GiB、控制及其他CPU预留32 GiB，额外要求MemAvailable至少481 GiB。
+两阶段各自保留独立守卫，持续余量止损仍为321 GiB；该组合不是原子总量硬限制。
+没有新增第二个GPU任务，CPU压力完成后退出全部worker，不常驻缓存。
+
+计划工件为A34资源根下`cpu_pressure_dispatch_01.json`、
+`cpu_pressure_guard_01/receipt.json`、`cpu_pressure_01/pressure_report.json`及
+`cpu_pressure_time_01.txt`，runtime为`/data1/zyl/SpecEmbedding/rt/a34_cpu_pressure_20261015/`。
+完整保护回执由外层wrapper在payload退出后生成，内部报告不能自行宣告该验收完成。
+超限或失败保留工件并排查，不自动重跑；GPU阶段使用显式CPU报告SHA绑定。
+
 ## 完整分组测试的CPU准备预算
 
 这一阶段仅准备固定17,556条test的Mass/Formula输入与静态图，不加载模型、不计算分数，
