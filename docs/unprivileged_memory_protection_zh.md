@@ -273,6 +273,38 @@ main AS64 TiB/DATA32 GiB、worker DATA8 GiB、max-owned-children4、RSS停止48 
 不能代替瞬时逐核占用或以其Maximum RSS冒充整项RAM峰值。BLAS/OpenMP线程上限1、
 DataLoader worker4保持不变，记录CPU计量缺口；不新增CPU忙碌率硬准入条件。
 
+## 压力图与worker缓存增长预算
+
+工具源码`7223450`冻结于`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-20261015/`，
+核心计算仍从R6固定源码`e84f52c`加载，两部分分别绑定指纹；不修改R6或旧准备/形状回执。
+13项受限CPU测试覆盖真实loader目录、自然0–16负例collate、来源拒绝、LRU统计及
+seed42增强重建；测试通过不等于资源测量通过。本阶段尚未派发，不能与step02抢占同一卡。
+
+只重建既有R3的128-query压力集合，先核对全部dataset/raw配对、候选与源码指纹，
+要求2,176图/114,437节点/237,562有向边与旧报告完全一致；图不增强，谱图anchor固定seed42。
+该集合按最长字符串负身份代表构造，非正式随机采样，不用于训练或评价。最长字符串的
+单图另行编码；任意B128的509,200节点上界仅报告，不按松弛理论边数分配极端图。
+再用原seed42、质量sampler的至多32个连续B128批观察4个worker各自的正/负图LRU，
+允许自然负例不足16，记录条数、tensor bytes、命中/未命中/淘汰及实际负例分布。
+未满10,000-entry上限时只报告观察值，不无限延长、不把父进程缓存当worker缓存，
+也不将tensor bytes当完整Python内存或硬字节上限。完整训练数据加载和成员检查保持不变。
+
+RAM估计14–24 GiB，依据R6完整准备13.119 GiB RSS及R5完整step13.131 GiB，
+另计压力图、32批缓存/预取、序列化及保存重载；四worker的独立增长尚无实测。
+main AS64 TiB/DATA32 GiB、worker DATA8 GiB、RSS停止48 GiB、子进程上限4，
+原fork注册/PDeathSIG与守卫持续有效；启动瞬态160 GiB加系统128 GiB、CPU预留32 GiB
+和控制进程，主机准入/止损余量321 GiB。每个worker prefetch2，线程1，不常驻。
+单卡VRAM估计8–16 GiB：从普通B128/N100的4.65/6.69 GiB allocated/reserved实测外推，
+计入压力集合增加的GINE节点/边与反向激活；这不是全库最大边形状保证。
+仍为物理GPU0/cuda:0，空闲20,000 MiB、利用率仅记录、30秒/连续120秒/派发前复查。
+
+时间估计3–15分钟，内部截止900秒；依据完整上下文约1–2分钟、R3形状CPU首测54.173秒，
+另计32批CPU缓存、两模型各两次完整step/保存重载与反复输入哈希。GPU排队未知。
+此阶段与完整验证/训练串行，分组图CPU准备已结束；超限保留工件、不自动扩预算或重跑。
+实际RAM由守卫进程组RSS/PSS记录，CPU由GNU time累计时间补充；计划回执为A34资源根下
+`pressure_dispatch_01.json`、`pressure_guard_01/receipt.json`与`pressure_01/pressure_report.json`。
+仅压力资源结果，不是模型训练收益、完整验证或晋升决定。
+
 ## 完整分组测试的CPU准备预算
 
 这一阶段仅准备固定17,556条test的Mass/Formula输入与静态图，不加载模型、不计算分数，

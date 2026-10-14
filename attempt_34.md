@@ -94,6 +94,8 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.6699，
 尚未通过完整验证、压力形状及全程缓存预算验收，未正式训练。下一阶段预算见
 [完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
+独立[压力与缓存测量](docs/unprivileged_memory_protection_zh.md#压力图与worker缓存增长预算)
+工具已冻结并通过13项受限检查，尚未执行；正式启动还需该实测与完整验证，不能用静态检查替代。
 
 CPU形状诊断已覆盖194,119个query及25,046个target row：任意B128的字符串节点保守上界
 为509,200，单次epoch1顺序中最高上界批为281,200；二者均不是实际节点峰值。
@@ -172,6 +174,7 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 当前CUDA兼容验收 | 资源审计根下`cuda_compat_dispatch_02.json`、`cuda_compat_launch_02.json`、`cuda_compat_guard_02/receipt.json`及`cuda_compat_02/compatibility.json`；显式cuda:0/物理UUID核验、守卫和清理通过 |
 | 完整step资源测量 | 资源审计根下`gpu_step_dispatch_01.json`、`gpu_step_launch_01.json`、`gpu_step_monitor_01.log`、`gpu_step_guard_01/receipt.json`及`prepared_inputs_03/measurement/measurement.json`；旧tmux参数适配说明见`gpu_step_launch_adapter_01.json` |
 | 完整验证资源测量 | 资源审计根下`full_validation_dispatch_01.json`、`full_validation_launch_01.json`及`full_validation_monitor_01.log`；01因资源入口误读图缓存回执字段在编码前失败，守卫及清理通过，`full_validation_guard_01/receipt.json`和`stderr.log`保留；`full_validation_01/`没有验证结果，CPU阶段汇总为`full_validation_cpu_time_01.txt`。修复及新来源验收前保持暂缓 |
+| 压力与worker缓存测量 | 计划资源审计根下`pressure_dispatch_01.json`、`pressure_guard_01/receipt.json`及`pressure_01/pressure_report.json`；工具`7223450`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-20261015/`，固定计算核心仍为R6；未派发，不改正式负例采样或旧来源绑定 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 
 最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。
