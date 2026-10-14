@@ -330,6 +330,11 @@ CPU阶段RAM估计14–24 GiB，依据与上节相同，VRAM预算为0；耗时�
 `cpu_pressure_time_01.txt`，runtime为`/data1/zyl/SpecEmbedding/rt/a34_cpu_pressure_20261015/`。
 完整保护回执由外层wrapper在payload退出后生成，内部报告不能自行宣告该验收完成。
 超限或失败保留工件并排查，不自动重跑；GPU阶段使用显式CPU报告SHA绑定。
+入口契约修复为`e2a6a0b`，真实包装函数回归覆盖CPU/GPU截止时间传参；仓库与R6的
+包装函数AST一致。修复工具冻结于`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，
+计划CPU02沿用上述全部资源预算，工件改为同根`cpu_pressure_dispatch_02.json`、
+`cpu_pressure_guard_02/`、`cpu_pressure_02/`和`cpu_pressure_time_02.txt`，runtime改为
+`/data1/zyl/SpecEmbedding/rt/a34_cpu_pressure02_20261015/`；没有复用或覆盖01。
 
 ## 完整分组测试的CPU准备预算
 

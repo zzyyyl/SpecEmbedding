@@ -181,6 +181,7 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 完整验证资源测量 | 资源审计根下`full_validation_dispatch_01.json`、`full_validation_launch_01.json`及`full_validation_monitor_01.log`；01因资源入口误读图缓存回执字段在编码前失败，守卫及清理通过，`full_validation_guard_01/receipt.json`和`stderr.log`保留；`full_validation_01/`没有验证结果，CPU阶段汇总为`full_validation_cpu_time_01.txt`。修复及新来源验收前保持暂缓 |
 | 压力与worker缓存测量 | 计划资源审计根下`pressure_dispatch_01.json`、`pressure_guard_01/receipt.json`及`pressure_01/pressure_report.json`；工具`7223450`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-20261015/`，固定计算核心仍为R6；未派发，不改正式负例采样或旧来源绑定 |
 | 独立CPU压力测量 | 资源审计根下`cpu_pressure_dispatch_01.json`、`cpu_pressure_guard_01/receipt.json`、`stderr.log`及`cpu_pressure_time_01.txt`；工具`2b4b79f`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu-20261015/`，01在加载前失败，未生成压力报告 |
+| 修复后CPU压力测量 | 计划同根`cpu_pressure_dispatch_02.json`、`cpu_pressure_guard_02/receipt.json`、`cpu_pressure_02/pressure_report.json`及`cpu_pressure_time_02.txt`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，沿用已登记预算，不覆盖01 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
 
 最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。
