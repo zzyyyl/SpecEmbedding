@@ -234,7 +234,21 @@ nvidia-smi结束时进程占用7,312 MiB（不是全程采样峰值）；保存/
 
 ## 完整验证资源测量预算
 
-本GPU阶段已单次排队，使用同一固定源码`8c891b4`及上述已完成measurement绑定，串行重载两份
+本GPU阶段01在编码前失败，入口误读图缓存回执的`path`字段，实际公共API字段是`directory`。
+保护正常、退出1、清理通过，没有worker注册或模型验证结果；回执为
+`full_validation_guard_01/receipt.json`和`stderr.log`，原输出保留，修复后须新来源/新回执验收。
+失败前guard耗时27.691秒，外部time为user26.34秒/system1.98秒/wall27.79秒/CPU101%，
+即约一个逻辑核的累计占用，不是整机101%或完整训练瓶颈结论。
+
+契约修复`e84f52c`已冻结于`/data1/zyl/repos/SpecEmbedding-opt-a34-20261015-r6/`，
+真实两分子build/audit/loader契约及五类错误绑定拒绝检查通过。修改仅涉及回执消费者，
+不改变科学计算、CUDA兼容或采样；为保持来源保护，新建准备04、重新测step和完整验证，
+不修改旧manifest或输出。准备04沿用main AS16 GiB/DATA8 GiB、4worker各DATA8 GiB、
+RSS停止48 GiB；保守主机余量阈值继续321 GiB，线程1、prefetch2、不常驻worker。
+RAM估计8–16 GiB，依据准备03整项RSS13.126 GiB；时间估计1–5分钟，内部截止60分钟。
+新step和完整验证沿用本节及上一节预算，新增CPU累计时间记录；首次实测后更新。
+
+原阶段使用固定源码`8c891b4`及上述已完成measurement绑定，计划串行重载两份
 不可晋升的两步资源权重，分别fresh编码827,600个分子和19,423条验证query；检索分数及
 排名不保存、不用于选优。沿用原分子/谱图batch1024/128、4个fork worker、N100和完整候选。
 测量与输出独立，不能将资源权重作为parent或正式初始化。
@@ -294,10 +308,13 @@ Mass静态图已完成构建及独立全量审计：782,687个分子的四种ten
 同点PSS1.848 GiB（PSS仅108/1,073次采样）。回执为资源审计根的
 `grouped_mass_graphs_guard_01/receipt.json`，图缓存下`preparation.json`和`audit.json`；
 manifest的built_pending_full_audit是构建时状态，完成审计以独立audit为准。
-Formula图缓存准备已派发，暂无完成回执；预算沿用上述限额，预计10–45分钟，依据为
-Mass已测18分45秒和Formula的549,672个分子规模，不保证按分子数线性缩放。
-派发回执为`grouped_formula_graphs_dispatch_01.json`，另以
-`grouped_formula_graphs_cpu_time_01.txt`记录阶段CPU累计时间。无模型预测或测试成绩。
+Formula静态图也已完成构建及独立全量tensor审计：549,672个分子全部通过，guard退出0、
+清理通过，耗时732.888秒。采样RSS峰值1.576 GiB、低频PSS峰值1.539 GiB（70/698次采样）。
+`grouped_formula_graphs_cpu_time_01.txt`记录user756.80秒/system12.94秒/wall733.00秒/CPU105%，
+约一个逻辑核的阶段累计占用，不能推断正式训练CPU利用率或瓶颈。
+回执为`grouped_formula_graphs_guard_01/receipt.json`及Formula缓存下`preparation.json`、
+`audit.json`。原预计10–45分钟的依据是Mass首测和分子规模，限额未扩大。
+两类图缓存均未加载模型或生成测试成绩。
 
 ## 实现与验收顺序
 
