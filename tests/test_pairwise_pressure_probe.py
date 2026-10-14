@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -135,7 +136,10 @@ class Core:
         return {'state': 'contract-passed'}
 
 module._load_core_from_root = lambda *args, **kwargs: Core()
-result = module.run_pressure_probe(source_root=source_root, max_seconds=1)
+result = module.run_pressure_probe(
+    source_root=source_root, max_seconds=1, cpu_only=True, device_name=None,
+    expected_gpu_uuid=None, memory_guard_output_dir=str(source_root / 'guard'),
+)
 assert result['state'] == 'contract-passed'
 """
     result = subprocess.run(
@@ -148,6 +152,476 @@ assert result['state'] == 'contract-passed'
     )
 
     assert Path(result.stdout.strip()).is_relative_to(source_root.resolve())
+
+
+def _write_cpu_reference_fixture(tmp_path: Path) -> tuple[Path, str, dict]:
+    identity = {"pid": 1000, "starttime": 123456, "sid": 1000}
+    guard_dir = tmp_path / "guard"
+    guard_dir.mkdir()
+    budget = {
+        "main_as_bytes": 64 * pressure.TIB,
+        "main_data_bytes": 32 * pressure.GIB,
+        "task_rss_stop_bytes": 48 * pressure.GIB,
+        "min_host_available_bytes": 321 * pressure.GIB,
+        "max_owned_children": 4,
+        "worker_data_bytes": 8 * pressure.GIB,
+    }
+    events = [
+        {"event": "payload_exec_permitted", "pid": identity["pid"], "sid": identity["sid"],
+         "starttime": identity["starttime"], "main_as_bytes": 64 * pressure.TIB,
+         "main_data_bytes": 32 * pressure.GIB, "worker_data_bytes": 8 * pressure.GIB},
+    ]
+    for worker_id in range(4):
+        events.append({
+            "event": "worker_registered",
+            "registration": {
+                "pid": 2000 + worker_id,
+                "starttime": 223456 + worker_id,
+                "ppid": identity["pid"],
+                "sid": identity["sid"],
+                "role": "dataloader_worker",
+                "rlimit_as": [64 * pressure.TIB, 64 * pressure.TIB],
+                "rlimit_data": [8 * pressure.GIB, 8 * pressure.GIB],
+                "vmdata_bytes": 3 * pressure.GIB,
+                "vmsize_bytes": 6 * pressure.GIB,
+            },
+        })
+    events_path = guard_dir / "events.jsonl"
+    events_path.write_text(
+        "".join(json.dumps(event, sort_keys=True) + "\n" for event in events), encoding="utf-8"
+    )
+    guard_receipt_path = guard_dir / "receipt.json"
+    guard_receipt_path.write_text(json.dumps({
+        "receipt_type": "process_boundary_terminal",
+        "terminal_state": "completed",
+        "payload_exit_code": 0,
+        "cleanup_verified": True,
+        "guards_intact": True,
+        "cleanup_errors": [],
+        "failure_reason": None,
+        "sentinel_cleanup_verified": True,
+        "sentinel_exit_code": 0,
+        "budget": budget,
+        "main_identity": {**identity, "ppid": 999, "state": "S"},
+        "worker_registration_count": 4,
+        "raw_artifacts": {"events": "events.jsonl"},
+    }, sort_keys=True), encoding="utf-8")
+
+    output = tmp_path / "cpu-pressure"
+    output.mkdir()
+    report_path = output / "pressure_report.json"
+    report = {
+        "schema_version": pressure.SCHEMA_VERSION,
+        "state": pressure.CPU_ONLY_STATE,
+        "formal_training": False,
+        "promotion_eligible": False,
+        "full_validation_completed": False,
+        "cuda_runtime_queried": False,
+        "cuda_allocations": False,
+        "task_process_identity": identity,
+        "memory_guard": {
+            "receipt_path": str(guard_receipt_path),
+            "receipt_expected_after_payload_exit": True,
+        },
+        "binding_fingerprints": {"config": "cfg-sha", "inputs": "data-sha"},
+        "reconstructed_r3_shape": {"total_graphs": 2176},
+        "cache_growth": {
+            "batches": 32,
+            "observation_phase": "cpu_only",
+            "workers": [{"worker_id": index} for index in range(4)],
+        },
+    }
+    report_path.write_text(json.dumps(report, sort_keys=True), encoding="utf-8")
+    report_receipt = pressure.file_receipt(report_path)
+    (output / "status.json").write_text(json.dumps({
+        "state": pressure.CPU_ONLY_STATE,
+        "report": report_receipt,
+    }, sort_keys=True), encoding="utf-8")
+    return report_path, report_receipt["sha256"], report
+
+
+def test_cpu_reference_requires_pinned_report_status_guard_and_worker_events(tmp_path):
+    report_path, digest, report = _write_cpu_reference_fixture(tmp_path)
+
+    observed, verification = pressure.validate_cpu_reference_report(report_path, digest)
+
+    assert observed == report
+    assert verification["memory_guard"]["terminal_state"] == "completed"
+    assert verification["memory_guard"]["worker_registration_count"] == 4
+    assert len(verification["memory_guard"]["registered_worker_identities"]) == 4
+    with pytest.raises(ValueError, match="explicit pinned digest"):
+        pressure.validate_cpu_reference_report(report_path, "0" * 64)
+
+
+def test_cpu_reference_fails_closed_on_config_or_input_fingerprint_mismatch():
+    report = {"binding_fingerprints": {"config": "cfg-sha", "inputs": "data-sha"}}
+
+    pressure.validate_cpu_reference_fingerprints(report, report["binding_fingerprints"])
+    with pytest.raises(ValueError, match="config fingerprint differs"):
+        pressure.validate_cpu_reference_fingerprints(
+            report, {"config": "different-config", "inputs": "data-sha"}
+        )
+    with pytest.raises(ValueError, match="input_receipts fingerprint differs"):
+        pressure.validate_cpu_reference_fingerprints(
+            {"binding_fingerprints": {"input_receipts": {"dataset": "old"}}},
+            {"input_receipts": {"dataset": "new"}},
+        )
+
+
+def test_cpu_reference_rejects_unfinished_outer_guard(tmp_path):
+    report_path, digest, _report = _write_cpu_reference_fixture(tmp_path)
+    guard_path = tmp_path / "guard" / "receipt.json"
+    guard = json.loads(guard_path.read_text(encoding="utf-8"))
+    guard["terminal_state"] = "failed"
+    guard_path.write_text(json.dumps(guard, sort_keys=True), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="not a successful terminal receipt"):
+        pressure.validate_cpu_reference_report(report_path, digest)
+
+
+def test_cpu_reference_guard_must_match_actual_task_identity(tmp_path):
+    report_path, digest, _report = _write_cpu_reference_fixture(tmp_path)
+    guard_path = tmp_path / "guard" / "receipt.json"
+    guard = json.loads(guard_path.read_text(encoding="utf-8"))
+    guard["main_identity"]["pid"] += 1
+    guard_path.write_text(json.dumps(guard, sort_keys=True), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="PID/starttime/session"):
+        pressure.validate_cpu_reference_report(report_path, digest)
+
+
+def test_cpu_only_cli_does_not_require_device_or_uuid(monkeypatch, capsys, tmp_path):
+    seen = {}
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setattr(pressure, "run_pressure_probe", lambda **kwargs: (
+        seen.update(kwargs) or {
+            "state": pressure.CPU_ONLY_STATE,
+            "output_root": kwargs["output_root"],
+            "elapsed_seconds": 12,
+        }
+    ))
+
+    result = pressure.main([
+        "--prepare-manifest", str(tmp_path / "prepare.json"),
+        "--shape-result", str(tmp_path / "shape.json"),
+        "--shape-status", str(tmp_path / "shape-status.json"),
+        "--source-root", str(tmp_path),
+        "--output-root", "/data1/pressure/cpu-only",
+        "--cpu-only",
+        "--memory-guard-output-dir", "/data1/pressure/cpu-guard",
+    ])
+
+    assert result == 0
+    assert seen["device_name"] is None
+    assert seen["expected_gpu_uuid"] is None
+    assert seen["cpu_only"] is True
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
+    assert json.loads(capsys.readouterr().out)["state"] == pressure.CPU_ONLY_STATE
+
+
+def test_cpu_only_pressure_path_emits_no_gpu_work(monkeypatch, tmp_path):
+    import torch
+
+    from SpecEmbedding.utils import candidate_training
+
+    # _run_pressure_impl intentionally hides CUDA in this mode; restore the
+    # test process environment after the contract test completes.
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    output = tmp_path / "cpu-pressure"
+    guard_output = tmp_path / "memory-guard"
+    prepare_path = tmp_path / "prepare.json"
+    shape_path = tmp_path / "shape.json"
+    shape_status_path = tmp_path / "shape-status.json"
+    runtime_path = tmp_path / "parent.yaml"
+    selection_path = tmp_path / "selection.json"
+    template_path = tmp_path / "template.yaml"
+    candidate_path = tmp_path / "candidate.json"
+    validation_index = tmp_path / "validation-index.json"
+    for path in (runtime_path, selection_path, template_path, candidate_path, validation_index):
+        path.write_text("{}\n", encoding="utf-8")
+    selection_path.write_text("{}\n", encoding="utf-8")
+    shape_path.write_text("{}\n", encoding="utf-8")
+    shape_status_path.write_text("{}\n", encoding="utf-8")
+    census = {
+        "scope": "candidate_metadata_only",
+        "candidate_count": 1,
+        "maximum_string_length": 2,
+        "maximum_candidate_index": 0,
+        "length_histogram": {"2": 1},
+        "longest_tail": [],
+    }
+    manifest = {
+        "schema_version": 1,
+        "state": "prepared_pending_measurement",
+        "scope": "resource_smoke_only; no formal training, model result, promotion, or validation acceptance",
+        "candidate_input": str(candidate_path),
+        "candidate_input_fingerprint": "candidate-input-fingerprint",
+        "fresh_data_audit": {"dataset_manifest_sha256": "dataset-manifest-sha"},
+        "parent": {
+            "runtime": {"path": str(runtime_path), "sha256": "runtime-sha"},
+            "selection": {"path": str(selection_path), "sha256": "selection-sha"},
+        },
+        "successor": {"runtime_template": {"path": str(template_path)}},
+        "full_validation_inputs": {"index_receipt": {"path": str(validation_index)}},
+    }
+    prepare_path.write_text(json.dumps(manifest), encoding="utf-8")
+    shape_result = {"candidate_smiles_length_census": census}
+    shape_path.write_text(json.dumps(shape_result), encoding="utf-8")
+    candidates = SimpleNamespace(metadata={"mol_smiles": ["CC"]})
+    dataset = SimpleNamespace(raw_query_indices=list(range(128)))
+    context = {
+        "candidate_input_fingerprint": "candidate-input-fingerprint",
+        "data_audit": {"dataset_manifest_sha256": "dataset-manifest-sha"},
+        "candidate_dataset": dataset,
+        "candidates": candidates,
+    }
+    source_compatibility = {"r6": "same-source"}
+    shape_compatibility = {"r3": "same-shape-source"}
+    config_compatibility = {"config": "same-config"}
+    inputs = {"dataset": {"sha256": "data-sha"}}
+    guard_identity = {"pid": os.getpid(), "session_id": os.getsid(0)}
+    resource_budget = {
+        "memory_guard": guard_identity,
+        "main_rlimit_as_bytes": [64 * pressure.TIB, 64 * pressure.TIB],
+        "main_rlimit_data_bytes": [32 * pressure.GIB, 32 * pressure.GIB],
+    }
+    core = SimpleNamespace(
+        SAMPLER_SEED=42,
+        _validate_parent_recipe=lambda _runtime: ({"train": 1}, []),
+        _load_production_context=lambda **_kwargs: context,
+        candidate_smiles_length_census=lambda _smiles: census,
+    )
+    monkeypatch.setattr(pressure, "_validate_pressure_output", lambda _path: output)
+    monkeypatch.setattr(pressure, "_validate_memory_guard_output", lambda _path: guard_output)
+    monkeypatch.setattr(pressure, "_activate_source_root", lambda _root: None)
+    monkeypatch.setattr(pressure, "_load_core_from_root", lambda *_args, **_kwargs: core)
+    monkeypatch.setattr(pressure, "_pre_data_budget_check", lambda _core: resource_budget)
+    monkeypatch.setattr(pressure, "_configure_single_thread", lambda: {"torch_intraop": 1, "torch_interop": 1})
+    monkeypatch.setattr(pressure, "_source_and_config", lambda *_args: {
+        "source_compatibility": source_compatibility,
+        "shape_source_compatibility": shape_compatibility,
+        "shape_configuration_compatibility": config_compatibility,
+        "recipe": {"successor_model": {}},
+    })
+    monkeypatch.setattr(pressure, "_input_receipts", lambda *_args: inputs)
+    monkeypatch.setattr(pressure, "_read_yaml", lambda _path: {"model": {}})
+    monkeypatch.setattr(pressure, "validate_shape_status", lambda *args: {
+        "result": pressure.file_receipt(shape_path),
+        "status": pressure.file_receipt(shape_status_path),
+    })
+    monkeypatch.setattr(pressure, "verify_prepare_source_bindings", lambda *_args: source_compatibility)
+    monkeypatch.setattr(pressure, "validate_shape_dataset_pairing", lambda *_args: {"verified": True})
+    monkeypatch.setattr(candidate_training, "grouped_query_order", lambda _candidates: list(range(128)))
+    longest = {"candidate_index": 0, "smiles_length": 2, "nodes": 2, "directed_edges": 2,
+               "tensor_bytes": 32, "scope": "tiny synthetic graph"}
+    monkeypatch.setattr(pressure, "_seeded_shape_stress_batch", lambda *_args: (
+        object(), {"total_graphs": 2176}, {"longest_single_graph": longest},
+    ))
+    monkeypatch.setattr(pressure, "_rebuild_arbitrary_bound", lambda *_args: {"graphs": 2176})
+    monkeypatch.setattr(pressure, "_make_sampler_batches", lambda *_args: ([[0] * 128], {"audit": "ok"}))
+    monkeypatch.setattr(pressure, "_measure_cache_window", lambda *_args: {
+        "batches": 1,
+        "workers": [{"worker_id": index, "candidate_graph_cache": {"entries": 1}}
+                    for index in range(4)],
+        "scope": "synthetic CPU-only cache report",
+    })
+    monkeypatch.setattr(pressure, "_read_mem_available_bytes", lambda: 400 * pressure.GIB)
+    monkeypatch.setattr(pressure, "_gpu_admission", lambda *_args: pytest.fail("CPU-only path queried GPU"))
+    monkeypatch.setattr(pressure, "_encode_longest_graph", lambda *_args: pytest.fail("CPU-only path encoded on GPU"))
+    for name in ("is_available", "device_count", "set_device", "synchronize", "get_device_properties"):
+        monkeypatch.setattr(torch.cuda, name, lambda *args, _name=name, **kwargs: pytest.fail(
+            f"CPU-only path called torch.cuda.{_name}"
+        ))
+
+    report = pressure._run_pressure_impl(
+        prepare_manifest_path=prepare_path,
+        shape_result_path=shape_path,
+        shape_status_path=shape_status_path,
+        source_root=source_root,
+        output_root=output,
+        device_name=None,
+        expected_gpu_uuid=None,
+        max_seconds=120,
+        cpu_only=True,
+        memory_guard_output_dir=guard_output,
+    )
+
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
+    assert report["state"] == pressure.CPU_ONLY_STATE
+    assert report["cuda_runtime_queried"] is False
+    assert report["cuda_allocations"] is False
+    assert "models" not in report and "cuda_admission" not in report
+    assert report["cache_growth"]["observation_phase"] == "cpu_only"
+    assert report["memory_guard"]["receipt_expected_after_payload_exit"] is True
+
+
+def test_gpu_pressure_reuses_cpu_cache_report_without_rerunning_cache_window(monkeypatch, tmp_path):
+    import torch
+
+    from SpecEmbedding.data import graph_utils
+    from SpecEmbedding.utils import candidate_training, formal_alignment
+
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    output = tmp_path / "gpu-pressure"
+    prepare_path = tmp_path / "prepare.json"
+    shape_path = tmp_path / "shape.json"
+    shape_status_path = tmp_path / "shape-status.json"
+    runtime_path = tmp_path / "parent.yaml"
+    selection_path = tmp_path / "selection.json"
+    template_path = tmp_path / "template.yaml"
+    candidate_path = tmp_path / "candidate.json"
+    validation_index = tmp_path / "validation-index.json"
+    for path in (runtime_path, selection_path, template_path, candidate_path, validation_index):
+        path.write_text("{}\n", encoding="utf-8")
+    census = {
+        "scope": "candidate_metadata_only",
+        "candidate_count": 1,
+        "maximum_string_length": 2,
+        "maximum_candidate_index": 0,
+        "length_histogram": {"2": 1},
+        "longest_tail": [],
+    }
+    manifest = {
+        "schema_version": 1,
+        "state": "prepared_pending_measurement",
+        "scope": "resource_smoke_only; no formal training, model result, promotion, or validation acceptance",
+        "candidate_input": str(candidate_path),
+        "candidate_input_fingerprint": "candidate-input-fingerprint",
+        "fresh_data_audit": {"dataset_manifest_sha256": "dataset-manifest-sha"},
+        "parent": {
+            "runtime": {"path": str(runtime_path), "sha256": "runtime-sha"},
+            "selection": {"path": str(selection_path), "sha256": "selection-sha"},
+        },
+        "successor": {"runtime_template": {"path": str(template_path)}},
+        "full_validation_inputs": {"index_receipt": {"path": str(validation_index)}},
+    }
+    prepare_path.write_text(json.dumps(manifest), encoding="utf-8")
+    shape_result = {"candidate_smiles_length_census": census}
+    shape_path.write_text(json.dumps(shape_result), encoding="utf-8")
+    shape_status_path.write_text("{}\n", encoding="utf-8")
+    candidates = SimpleNamespace(metadata={"mol_smiles": ["CC"]})
+    dataset = SimpleNamespace(raw_query_indices=list(range(128)))
+    context = {
+        "candidate_input_fingerprint": "candidate-input-fingerprint",
+        "data_audit": {"dataset_manifest_sha256": "dataset-manifest-sha"},
+        "candidate_dataset": dataset,
+        "candidates": candidates,
+    }
+    source_compatibility = {"r6": "same-source"}
+    shape_compatibility = {"r3": "same-shape-source"}
+    config_compatibility = {"config": "same-config"}
+    inputs = {"dataset": {"sha256": "data-sha"}}
+    resource_budget = {"memory_guard": {"pid": os.getpid(), "session_id": os.getsid(0)}}
+    core = SimpleNamespace(
+        SAMPLER_SEED=42,
+        _validate_parent_recipe=lambda _runtime: ({"train": 1}, []),
+        _load_production_context=lambda **_kwargs: context,
+        candidate_smiles_length_census=lambda _smiles: census,
+        _seed_cpu=lambda _seed: None,
+        validate_shared_initialization=lambda *_args: {"identical": True},
+        _measure_variant=lambda **kwargs: {"name": kwargs["name"], "measured": True},
+    )
+    monkeypatch.setattr(pressure, "_validate_pressure_output", lambda _path: output)
+    monkeypatch.setattr(pressure, "_activate_source_root", lambda _root: None)
+    monkeypatch.setattr(pressure, "_load_core_from_root", lambda *_args, **_kwargs: core)
+    monkeypatch.setattr(pressure, "_pre_data_budget_check", lambda _core: resource_budget)
+    monkeypatch.setattr(pressure, "_configure_single_thread", lambda: {"torch_intraop": 1, "torch_interop": 1})
+    monkeypatch.setattr(pressure, "_source_and_config", lambda *_args: {
+        "source_compatibility": source_compatibility,
+        "shape_source_compatibility": shape_compatibility,
+        "shape_configuration_compatibility": config_compatibility,
+        "recipe": {"successor_model": {}},
+    })
+    monkeypatch.setattr(pressure, "_input_receipts", lambda *_args: inputs)
+    monkeypatch.setattr(pressure, "_read_yaml", lambda _path: {"model": {}})
+    monkeypatch.setattr(pressure, "validate_shape_status", lambda *_args: {
+        "result": pressure.file_receipt(shape_path),
+        "status": pressure.file_receipt(shape_status_path),
+        "state": "complete_candidate_shape_resource_diagnostic",
+    })
+    monkeypatch.setattr(pressure, "verify_prepare_source_bindings", lambda *_args: source_compatibility)
+    monkeypatch.setattr(pressure, "validate_shape_dataset_pairing", lambda *_args: {"mapping": "same"})
+    monkeypatch.setattr(candidate_training, "grouped_query_order", lambda _candidates: list(range(128)))
+    longest = {
+        "candidate_index": 0, "smiles_length": 2, "nodes": 2,
+        "directed_edges": 2, "tensor_bytes": 32, "scope": "tiny synthetic graph",
+    }
+    rebuilt_shape = {"total_graphs": 2176}
+    monkeypatch.setattr(pressure, "_seeded_shape_stress_batch", lambda *_args: (
+        object(), rebuilt_shape, {"longest_single_graph": longest},
+    ))
+    arbitrary_bound = {"graphs": 2176}
+    monkeypatch.setattr(pressure, "_rebuild_arbitrary_bound", lambda *_args: arbitrary_bound)
+    monkeypatch.setattr(pressure, "_make_sampler_batches", lambda *_args: pytest.fail(
+        "GPU reuse path regenerated the CPU cache sampler window"
+    ))
+    monkeypatch.setattr(pressure, "_measure_cache_window", lambda *_args: pytest.fail(
+        "GPU reuse path reran the CPU cache-growth measurement"
+    ))
+    monkeypatch.setattr(pressure, "_read_mem_available_bytes", lambda: 400 * pressure.GIB)
+    monkeypatch.setattr(pressure, "_gpu_admission", lambda *_args: {"admitted": True})
+    monkeypatch.setattr(graph_utils, "smiles_to_graph", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(pressure, "_encode_longest_graph", lambda *_args: {"encoded": True})
+    monkeypatch.setattr(
+        formal_alignment,
+        "build_formal_alignment",
+        lambda _config: SimpleNamespace(state_dict=lambda: {}),
+    )
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda *_args: None)
+
+    reference_path, _old_digest, reference = _write_cpu_reference_fixture(tmp_path)
+    reference.update({
+        "binding_fingerprints": {
+            "prepare_manifest": pressure.file_receipt(prepare_path),
+            "shape_result": pressure.file_receipt(shape_path),
+            "shape_status": pressure.file_receipt(shape_status_path),
+            "source_and_shape_compatibility": source_compatibility,
+            "shape_source_compatibility": shape_compatibility,
+            "shape_configuration_compatibility": config_compatibility,
+            "input_receipts": inputs,
+            "helper_cli": {
+                name: {key: receipt[key] for key in ("bytes", "sha256")}
+                for name, receipt in (
+                    ("helper", pressure.file_receipt(Path(pressure.__file__).resolve())),
+                    ("cli", pressure.file_receipt(Path(pressure.__file__).resolve().parents[2]
+                                                   / "probe_pairwise_pressure.py")),
+                )
+            },
+        },
+        "dataset_raw_pairing": {"mapping": "same"},
+        "reconstructed_r3_shape": rebuilt_shape,
+        "longest_single_graph": longest,
+        "candidate_smiles_length_census": census,
+        "arbitrary_b128_bound": arbitrary_bound,
+    })
+    reference["cache_growth"]["sampler_audit"] = {"audit": "same"}
+    reference_path.write_text(json.dumps(reference, sort_keys=True), encoding="utf-8")
+    reference_status = reference_path.parent / "status.json"
+    reference_status.write_text(json.dumps({
+        "state": pressure.CPU_ONLY_STATE,
+        "report": pressure.file_receipt(reference_path),
+    }, sort_keys=True), encoding="utf-8")
+    reference_digest = pressure.sha256_file(reference_path)
+
+    report = pressure._run_pressure_impl(
+        prepare_manifest_path=prepare_path,
+        shape_result_path=shape_path,
+        shape_status_path=shape_status_path,
+        source_root=source_root,
+        output_root=output,
+        device_name="cuda:0",
+        expected_gpu_uuid="GPU-synthetic",
+        max_seconds=120,
+        cpu_reference_path=reference_path,
+        cpu_reference_sha256=reference_digest,
+    )
+
+    assert report["cache_growth"]["observation_phase"] == "reused_cpu_reference"
+    assert report["cache_growth"]["cache_window_rerun_in_gpu_phase"] is False
+    assert len(report["models"]) == 2
 
 
 def test_cli_prints_reported_output_root_directory(monkeypatch, capsys, tmp_path):

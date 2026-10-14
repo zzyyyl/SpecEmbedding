@@ -30,11 +30,25 @@ MAX_CACHE_BATCHES = 32
 EXPECTED_WORKERS = 4
 EXPECTED_GRAPH_CACHE_SIZE = 10_000
 EXPECTED_R6_COMMIT = "e84f52c8a6c6d5b29fddb68baf4297d8612fb59e"
+CPU_ONLY_STATE = "complete_cpu_resource_only_pressure"
 PRE_REGISTERED_ESTIMATE = {
     "task_tree_ram_gib": [14, 24],
     "single_gpu_vram_gib": [8, 16],
     "elapsed_seconds": [180, MAX_WALL_SECONDS],
     "minimum_gpu_free_mib": 20_000,
+}
+CPU_ONLY_ESTIMATE = {
+    "task_tree_ram_gib": [14, 24],
+    "elapsed_seconds": [60, 300],
+    "wall_clock_limit_seconds": MAX_WALL_SECONDS,
+    "main_rlimit_as_tib": 64,
+    "main_rlimit_data_gib": 32,
+    "worker_rlimit_data_gib": 8,
+    "task_tree_rss_stop_gib": 48,
+    "minimum_host_available_gib": 321,
+    "workers": EXPECTED_WORKERS,
+    "prefetch_factor": 2,
+    "torch_threads": 1,
 }
 
 SHAPE_CODE_FILES = (
@@ -95,6 +109,207 @@ def file_receipt(path: str | Path) -> dict[str, Any]:
     source = Path(path).expanduser().resolve(strict=True)
     _require(source.is_file(), f"Expected a bound file: {source}")
     return {"path": str(source), "bytes": source.stat().st_size, "sha256": sha256_file(source)}
+
+
+def _validate_pressure_output(output_root: str | Path) -> Path:
+    output = Path(output_root).expanduser().resolve()
+    _require(output.is_absolute() and output.is_relative_to(Path("/data1")) and output != Path("/data1"),
+             "Pressure output must be a new child directory under /data1")
+    _require(not output.exists(), f"Refusing to overwrite pressure output: {output}")
+    return output
+
+
+def _validate_memory_guard_output(memory_guard_output_dir: str | Path) -> Path:
+    output = Path(memory_guard_output_dir).expanduser().resolve()
+    _require(output.is_absolute() and output.is_relative_to(Path("/data1"))
+             and output != Path("/data1"),
+             "Memory-guard output must be a dedicated child directory under /data1")
+    return output
+
+
+def _current_process_identity() -> dict[str, int]:
+    raw = Path("/proc/self/stat").read_text(encoding="ascii")
+    closing = raw.rfind(")")
+    _require(closing >= 0, "Malformed /proc/self/stat: missing command terminator")
+    fields = raw[closing + 2 :].split()
+    _require(len(fields) > 19 and fields[19].isdigit(),
+             "Malformed /proc/self/stat: missing process starttime")
+    identity = {"pid": os.getpid(), "starttime": int(fields[19]), "sid": os.getsid(0)}
+    _require(identity["pid"] > 0 and identity["starttime"] > 0 and identity["sid"] > 0,
+             "Current protected process identity is invalid")
+    return identity
+
+
+def _same_digest_receipts(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    return all(
+        isinstance(left.get(key), Mapping)
+        and isinstance(right.get(key), Mapping)
+        and left[key].get("bytes") == right[key].get("bytes")
+        and left[key].get("sha256") == right[key].get("sha256")
+        for key in set(left) | set(right)
+    ) and set(left) == set(right)
+
+
+def _read_json_lines(path: Path) -> list[dict[str, Any]]:
+    records = []
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        _require(bool(line.strip()), f"Empty memory-guard event at line {line_number}: {path}")
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Malformed memory-guard event at line {line_number}: {path}") from error
+        _require(isinstance(record, dict), f"Memory-guard event must be an object at line {line_number}")
+        records.append(record)
+    _require(bool(records), f"Memory-guard event log is empty: {path}")
+    return records
+
+
+def validate_supervisor_guard_receipt(
+    receipt_path: str | Path, expected_identity: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Verify the completed outer memory guard and its four fork-worker registrations."""
+    receipt_file = Path(receipt_path).expanduser().resolve(strict=True)
+    receipt_before = file_receipt(receipt_file)
+    receipt = _read_json(receipt_file)
+    expected_budget = {
+        "main_as_bytes": 64 * TIB,
+        "main_data_bytes": 32 * GIB,
+        "task_rss_stop_bytes": 48 * GIB,
+        "min_host_available_bytes": 321 * GIB,
+        "max_owned_children": EXPECTED_WORKERS,
+        "worker_data_bytes": 8 * GIB,
+    }
+    _require(receipt.get("receipt_type") == "process_boundary_terminal"
+             and receipt.get("terminal_state") == "completed"
+             and receipt.get("payload_exit_code") == 0,
+             "CPU reference memory-guard receipt is not a successful terminal receipt")
+    _require(receipt.get("cleanup_verified") is True and receipt.get("guards_intact") is True
+             and receipt.get("cleanup_errors") == [] and receipt.get("failure_reason") is None
+             and receipt.get("sentinel_cleanup_verified") is True
+             and receipt.get("sentinel_exit_code") == 0,
+             "CPU reference memory guard did not verify limits and complete child/sentinel cleanup")
+    _require(receipt.get("budget") == expected_budget,
+             "CPU reference memory-guard budget differs from the registered pressure limits")
+    identity = receipt.get("main_identity")
+    _require(isinstance(identity, Mapping)
+             and all(identity.get(key) == expected_identity.get(key) for key in ("pid", "starttime", "sid")),
+             "CPU reference guard main PID/starttime/session differs from the pressure process")
+    _require(receipt.get("worker_registration_count") == EXPECTED_WORKERS,
+             "CPU reference memory guard did not register exactly four fork workers")
+    artifact_names = receipt.get("raw_artifacts")
+    _require(isinstance(artifact_names, Mapping) and artifact_names.get("events") == "events.jsonl",
+             "CPU reference memory-guard receipt does not bind its raw worker event log")
+    events_path = receipt_file.parent / artifact_names["events"]
+    events_before = file_receipt(events_path)
+    events = _read_json_lines(events_path)
+    registrations = [event.get("registration") for event in events if event.get("event") == "worker_registered"]
+    _require(len(registrations) == EXPECTED_WORKERS
+             and all(isinstance(item, Mapping) for item in registrations),
+             "CPU reference event log lacks exactly four worker registration records")
+    observed_workers = set()
+    for registration in registrations:
+        _require(registration.get("role") == "dataloader_worker"
+                 and registration.get("ppid") == expected_identity["pid"]
+                 and registration.get("sid") == expected_identity["sid"]
+                 and registration.get("rlimit_as") == [64 * TIB, 64 * TIB]
+                 and registration.get("rlimit_data") == [8 * GIB, 8 * GIB]
+                 and type(registration.get("pid")) is int and registration["pid"] > 0
+                 and type(registration.get("starttime")) is int and registration["starttime"] > 0,
+                 "CPU reference worker event differs from the observed fork-worker receipt contract")
+        observed_workers.add((registration["pid"], registration["starttime"]))
+    _require(len(observed_workers) == EXPECTED_WORKERS,
+             "CPU reference worker event log repeats a worker identity")
+    receipt_after = file_receipt(receipt_file)
+    events_after = file_receipt(events_path)
+    _require(receipt_after == receipt_before and events_after == events_before,
+             "CPU reference guard receipt/events changed while being verified")
+    return {
+        "receipt": receipt_before,
+        "events": events_before,
+        "terminal_state": receipt["terminal_state"],
+        "payload_exit_code": receipt["payload_exit_code"],
+        "cleanup_verified": receipt["cleanup_verified"],
+        "guards_intact": receipt["guards_intact"],
+        "worker_registration_count": EXPECTED_WORKERS,
+        "workers_exited_by_verified_cleanup": True,
+        "registered_worker_identities": [
+            {"pid": pid, "starttime": starttime} for pid, starttime in sorted(observed_workers)
+        ],
+    }
+
+
+def validate_cpu_reference_report(
+    report_path: str | Path, expected_sha256: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Pin a completed CPU-only report, its internal status, and outer guard receipt."""
+    path = Path(report_path).expanduser().resolve(strict=True)
+    report_receipt = file_receipt(path)
+    _require(isinstance(expected_sha256, str) and len(expected_sha256) == 64
+             and all(character in "0123456789abcdef" for character in expected_sha256),
+             "CPU reference SHA-256 must be a lowercase digest")
+    _require(report_receipt["sha256"] == expected_sha256,
+             "CPU reference report SHA-256 differs from the explicit pinned digest")
+    report = _read_json(path)
+    _require(report.get("schema_version") == SCHEMA_VERSION
+             and report.get("state") == CPU_ONLY_STATE
+             and report.get("formal_training") is False
+             and report.get("promotion_eligible") is False
+             and report.get("full_validation_completed") is False
+             and report.get("cuda_runtime_queried") is False
+             and report.get("cuda_allocations") is False
+             and "models" not in report and "cuda_admission" not in report
+             and "shared_parent_initialization" not in report,
+             "CPU reference is not a completed CPU resource-only report")
+    status_path = path.parent / "status.json"
+    status_receipt = file_receipt(status_path)
+    status = _read_json(status_path)
+    _require(status.get("state") == CPU_ONLY_STATE and status.get("report") == report_receipt,
+             "CPU reference status does not bind its completed report")
+    process_identity = report.get("task_process_identity")
+    _require(isinstance(process_identity, Mapping)
+             and all(type(process_identity.get(key)) is int and process_identity[key] > 0
+                     for key in ("pid", "starttime", "sid")),
+             "CPU reference lacks its actual PID/starttime/session identity")
+    guard = report.get("memory_guard")
+    _require(isinstance(guard, Mapping)
+             and guard.get("receipt_expected_after_payload_exit") is True
+             and isinstance(guard.get("receipt_path"), str),
+             "CPU reference does not bind the expected outer memory-guard terminal receipt")
+    guard_receipt_path = Path(guard["receipt_path"]).expanduser().resolve(strict=True)
+    guard_verification = validate_supervisor_guard_receipt(guard_receipt_path, process_identity)
+    _require(isinstance(report.get("binding_fingerprints"), Mapping)
+             and isinstance(report.get("reconstructed_r3_shape"), Mapping)
+             and isinstance(report.get("cache_growth"), Mapping),
+             "CPU reference is missing source/input/shape/cache fingerprints")
+    cache = report["cache_growth"]
+    _require(type(cache.get("batches")) is int and 0 < cache["batches"] <= MAX_CACHE_BATCHES
+             and cache.get("observation_phase") == "cpu_only"
+             and isinstance(cache.get("workers"), list)
+             and len(cache["workers"]) == EXPECTED_WORKERS,
+             "CPU reference cache report is incomplete or not from the CPU-only phase")
+    _require(file_receipt(path) == report_receipt and file_receipt(status_path) == status_receipt,
+             "CPU reference report/status changed while being verified")
+    return report, {
+        "report": report_receipt,
+        "status": status_receipt,
+        "memory_guard": guard_verification,
+    }
+
+
+def validate_cpu_reference_fingerprints(
+    report: Mapping[str, Any], expected: Mapping[str, Any],
+) -> None:
+    observed = report.get("binding_fingerprints")
+    _require(isinstance(observed, Mapping), "CPU reference has no binding fingerprint map")
+    _require(set(observed) == set(expected), "CPU reference fingerprint sections are incomplete")
+    for key in expected:
+        if key == "helper_cli":
+            _require(isinstance(observed[key], Mapping) and isinstance(expected[key], Mapping)
+                     and _same_digest_receipts(observed[key], expected[key]),
+                     "CPU reference helper/CLI SHA fingerprints differ")
+        else:
+            _require(observed[key] == expected[key],
+                     f"CPU reference {key} fingerprint differs from the current R6 inputs/configuration")
 
 
 def _verify_r6_commit(root: str | Path) -> str:
@@ -1255,19 +1470,48 @@ def _encode_longest_graph(model_config: dict[str, Any], graph: Any, device: Any)
 def _run_pressure_impl(
     *, prepare_manifest_path: str | Path, shape_result_path: str | Path,
     shape_status_path: str | Path, source_root: str | Path, output_root: str | Path,
-    device_name: str, expected_gpu_uuid: str, max_seconds: int,
+    device_name: str | None, expected_gpu_uuid: str | None, max_seconds: int,
+    cpu_only: bool = False, cpu_reference_path: str | Path | None = None,
+    cpu_reference_sha256: str | None = None,
+    memory_guard_output_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     _require(type(max_seconds) is int and 0 < max_seconds <= MAX_WALL_SECONDS,
              f"Pressure probe wall bound must be 1..{MAX_WALL_SECONDS} seconds")
+    _require(type(cpu_only) is bool, "cpu_only must be an explicit boolean")
+    if cpu_only:
+        _require(device_name is None and expected_gpu_uuid is None,
+                 "CPU-only pressure cannot accept a CUDA device or GPU UUID")
+        _require(cpu_reference_path is None and cpu_reference_sha256 is None,
+                 "CPU-only pressure cannot reuse a previous CPU reference")
+        _require(memory_guard_output_dir is not None,
+                 "CPU-only pressure requires the registered memory-guard output directory")
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    else:
+        _require(isinstance(device_name, str) and device_name.startswith("cuda:")
+                 and isinstance(expected_gpu_uuid, str) and bool(expected_gpu_uuid.strip()),
+                 "GPU pressure requires an explicit cuda:N device and physical GPU UUID")
+        _require((cpu_reference_path is None) == (cpu_reference_sha256 is None),
+                 "CPU reference path and explicit SHA-256 must be supplied together")
     prepare_path = Path(prepare_manifest_path).expanduser().resolve(strict=True)
     shape_path = Path(shape_result_path).expanduser().resolve(strict=True)
     shape_status_file = Path(shape_status_path).expanduser().resolve(strict=True)
     current_root = Path(source_root).expanduser().resolve(strict=True)
     prepare_receipt = file_receipt(prepare_path)
-    output = Path(output_root).expanduser().resolve()
-    _require(output.is_absolute() and output.is_relative_to(Path("/data1")) and output != Path("/data1"),
-             "Pressure output must be a new child directory under /data1")
-    _require(not output.exists(), f"Refusing to overwrite pressure output: {output}")
+    output = _validate_pressure_output(output_root)
+    guard_receipt_path = None
+    if cpu_only:
+        guard_root = _validate_memory_guard_output(memory_guard_output_dir)
+        _require(guard_root != output and not guard_root.is_relative_to(output)
+                 and not output.is_relative_to(guard_root),
+                 "Pressure output and outer memory-guard output must be separate directories")
+        guard_receipt_path = guard_root / "receipt.json"
+
+    cpu_reference = None
+    cpu_reference_verification = None
+    if cpu_reference_path is not None:
+        cpu_reference, cpu_reference_verification = validate_cpu_reference_report(
+            cpu_reference_path, cpu_reference_sha256,
+        )
 
     shape_result = _read_json(shape_path)
     shape_status = _read_json(shape_status_file)
@@ -1283,12 +1527,14 @@ def _run_pressure_impl(
     status_path = output / "status.json"
     status = {
         "schema_version": SCHEMA_VERSION,
-        "state": "running",
+        "state": "running_cpu_resource_only_pressure" if cpu_only else "running",
         "prepare_manifest": file_receipt(prepare_path),
         "shape_result": shape_status_receipt["result"],
         "started_unix": time.time(),
         "max_seconds": max_seconds,
         "output_root": str(output),
+        "cpu_reference": (cpu_reference_verification["report"]
+                          if cpu_reference_verification is not None else None),
     }
     _write_json_atomic(status_path, status)
     started = time.perf_counter()
@@ -1307,6 +1553,22 @@ def _run_pressure_impl(
                  "R6 prepare manifest changed while compatibility checks were running")
         core = _load_core_from_root(current_root, module_name="_a34_pressure_execution_core")
         input_receipts = _input_receipts(core, prepare_manifest)
+        helper_cli_fingerprints = {
+            name: {"bytes": receipt["bytes"], "sha256": receipt["sha256"]}
+            for name, receipt in own_sources_before.items()
+        }
+        binding_fingerprints = {
+            "prepare_manifest": prepare_receipt,
+            "shape_result": shape_status_receipt["result"],
+            "shape_status": shape_status_receipt["status"],
+            "source_and_shape_compatibility": source_and_config["source_compatibility"],
+            "shape_source_compatibility": source_and_config["shape_source_compatibility"],
+            "shape_configuration_compatibility": source_and_config["shape_configuration_compatibility"],
+            "input_receipts": input_receipts,
+            "helper_cli": helper_cli_fingerprints,
+        }
+        if cpu_reference is not None:
+            validate_cpu_reference_fingerprints(cpu_reference, binding_fingerprints)
         parent_runtime = _read_yaml(prepare_manifest["parent"]["runtime"]["path"])
         selection = _read_json(prepare_manifest["parent"]["selection"]["path"])
         counts, exclusions = core._validate_parent_recipe(parent_runtime)
@@ -1333,19 +1595,136 @@ def _run_pressure_impl(
                  "R6 CandidateAlignDataset no longer preserves the validated grouped raw-query order")
         pairing = validate_shape_dataset_pairing(context["candidate_dataset"].raw_query_indices, shape_result)
         shape_batch, rebuilt_shape, longest = _seeded_shape_stress_batch(core, context, shape_result)
+        if cpu_reference is not None:
+            _require(cpu_reference.get("dataset_raw_pairing") == pairing,
+                     "CPU reference dataset-to-raw query pairing differs from this fresh R6 context")
+            _require(cpu_reference.get("reconstructed_r3_shape") == rebuilt_shape,
+                     "CPU reference rebuilt graph layout differs from this fresh R3 shape reconstruction")
+            _require(cpu_reference.get("longest_single_graph") == longest["longest_single_graph"],
+                     "CPU reference longest-SMILES graph stats differ from this fresh R6 reconstruction")
         candidate_smiles_census = core.candidate_smiles_length_census(candidates.metadata["mol_smiles"])
         expected_census = shape_result["candidate_smiles_length_census"]
         census_keys = ("scope", "candidate_count", "maximum_string_length", "maximum_candidate_index",
                        "length_histogram", "longest_tail")
         _require(all(candidate_smiles_census.get(key) == expected_census.get(key) for key in census_keys),
                  "R6 candidate SMILES length-only census differs from the R3 artifact")
+        if cpu_reference is not None:
+            _require(cpu_reference.get("candidate_smiles_length_census")
+                     == {key: candidate_smiles_census[key] for key in census_keys},
+                     "CPU reference candidate SMILES length census differs from this fresh R6 context")
         arbitrary_bound = _rebuild_arbitrary_bound(candidates.metadata, context["candidate_dataset"],
                                                    shape_result)
-        cache_batches, sampler_audit = _make_sampler_batches(context, shape_result, MAX_CACHE_BATCHES)
-        cache = _measure_cache_window(context, cache_batches, output)
+        if cpu_reference is not None:
+            _require(cpu_reference.get("arbitrary_b128_bound") == arbitrary_bound,
+                     "CPU reference arbitrary B128 bound differs from this fresh R6 metadata rebuild")
+            cache_report = copy.deepcopy(cpu_reference["cache_growth"])
+            cache_report.update({
+                "cpu_observation_phase": "cpu_only",
+                "observation_phase": "reused_cpu_reference",
+                "cache_window_rerun_in_gpu_phase": False,
+                "cpu_reference_report": cpu_reference_verification["report"],
+                "cpu_reference_memory_guard": cpu_reference_verification["memory_guard"],
+            })
+            sampler_audit = cache_report["sampler_audit"]
+        else:
+            cache_batches, sampler_audit = _make_sampler_batches(context, shape_result, MAX_CACHE_BATCHES)
+            cache = _measure_cache_window(context, cache_batches, output)
+            cache_report = {**cache, "sampler_audit": sampler_audit, "observation_phase": (
+                "cpu_only" if cpu_only else "same_pressure_process_before_gpu"
+            ), "cache_window_rerun_in_gpu_phase": False}
         memory_after_cache = _read_mem_available_bytes()
         _require(memory_after_cache >= 321 * GIB,
-                 "Host MemAvailable dropped below the registered headroom after CPU cache sampling")
+                 "Host MemAvailable dropped below the registered headroom before CUDA measurement")
+
+        if cpu_only:
+            del shape_batch, context
+            final_inputs = _input_receipts(core, prepare_manifest)
+            _require(final_inputs == input_receipts,
+                     "Bound R6 data/candidate inputs changed during CPU pressure diagnostics")
+            final_source_compatibility = verify_prepare_source_bindings(prepare_manifest, current_root)
+            _require(final_source_compatibility == source_and_config["source_compatibility"],
+                     "R6 source bindings changed during CPU pressure diagnostics")
+            final_shape_status = validate_shape_status(
+                shape_path, shape_status_file, shape_result, shape_status
+            )
+            _require(final_shape_status == shape_status_receipt,
+                     "R3 shape artifact or status changed during CPU pressure diagnostics")
+            _require(file_receipt(prepare_path) == prepare_receipt,
+                     "R6 prepare manifest changed during CPU pressure diagnostics")
+            final_resources = _pre_data_budget_check(core)
+            own_sources_after = {"helper": file_receipt(helper_path), "cli": file_receipt(cli_path)}
+            _require(own_sources_after == own_sources_before,
+                     "Pressure helper/CLI changed during CPU diagnostics")
+            task_identity = _current_process_identity()
+            guard_identity = resource_budget["memory_guard"]
+            _require(task_identity["pid"] == guard_identity.get("pid")
+                     and task_identity["sid"] == guard_identity.get("session_id"),
+                     "CPU pressure PID/session differs from the active protected-launch identity")
+            report = {
+                "schema_version": SCHEMA_VERSION,
+                "state": CPU_ONLY_STATE,
+                "formal_training": False,
+                "promotion_eligible": False,
+                "full_validation_completed": False,
+                "cuda_runtime_queried": False,
+                "cuda_allocations": False,
+                "cuda_visible_devices": "",
+                "scope": (
+                    "CPU resource-only diagnostics: fresh R3 adversarial B128/N16 shape reconstruction, "
+                    "longest-SMILES graph stats, and at most 32 natural-sampler cache batches; "
+                    "no model, weights, score, or training result"
+                ),
+                "output_root": str(output),
+                "prepare_manifest": prepare_receipt,
+                "shape_result": shape_status_receipt["result"],
+                "shape_status": shape_status_receipt["status"],
+                "helper_and_cli_bindings": own_sources_before,
+                "binding_fingerprints": binding_fingerprints,
+                "resource_budget_before": resource_budget,
+                "resource_budget_after": final_resources,
+                "thread_budget": thread_budget,
+                "pre_registered_cpu_resource_estimate": CPU_ONLY_ESTIMATE,
+                "task_process_identity": task_identity,
+                "memory_guard": {
+                    "receipt_path": str(guard_receipt_path),
+                    "receipt_expected_after_payload_exit": True,
+                    "validation_contract": (
+                        "The subsequent GPU phase requires the completed outer wrapper receipt and events; "
+                        "the CPU payload cannot observe its supervisor's post-exit terminal receipt."
+                    ),
+                },
+                "source_and_shape_compatibility": source_and_config["source_compatibility"],
+                "shape_source_compatibility": source_and_config["shape_source_compatibility"],
+                "shape_dataset_config_compatibility": source_and_config["shape_configuration_compatibility"],
+                "input_receipts": input_receipts,
+                "dataset_raw_pairing": pairing,
+                "production_context_seconds": context_seconds,
+                "reconstructed_r3_shape": rebuilt_shape,
+                "candidate_smiles_length_census": {
+                    key: candidate_smiles_census[key] for key in census_keys
+                },
+                "arbitrary_b128_bound": arbitrary_bound,
+                "longest_single_graph": longest["longest_single_graph"],
+                "cache_growth": {
+                    **cache_report,
+                    "sampler_audit": sampler_audit,
+                    "host_available_after_bytes": memory_after_cache,
+                    "observation_phase": "cpu_only",
+                },
+                "resource_only_notes": [
+                    "The stress shape and longest molecule are rebuilt from the freshly loaded R6 data.",
+                    "The shape batch is discarded before writing the CPU-only report; no model or checkpoint is built.",
+                    "The cache window uses at most 32 consecutive formal sampler batches with natural 0..16 negatives.",
+                    "This report contains no CUDA measurement and is not a model result or promotion signal.",
+                ],
+                "elapsed_seconds": time.perf_counter() - started,
+                "completed_unix": time.time(),
+            }
+            _write_json_atomic(output / "pressure_report.json", report)
+            status.update(state=CPU_ONLY_STATE, report=file_receipt(output / "pressure_report.json"),
+                          completed_unix=time.time())
+            _write_json_atomic(status_path, status)
+            return report
 
         cuda = _gpu_admission(core, device_name, expected_gpu_uuid)
         import torch
@@ -1403,6 +1782,13 @@ def _run_pressure_impl(
         own_sources_after = {"helper": file_receipt(helper_path), "cli": file_receipt(cli_path)}
         _require(own_sources_after == own_sources_before,
                  "Pressure helper/CLI changed during execution")
+        if cpu_reference_path is not None:
+            final_cpu_reference, final_cpu_verification = validate_cpu_reference_report(
+                cpu_reference_path, cpu_reference_sha256,
+            )
+            _require(final_cpu_reference == cpu_reference
+                     and final_cpu_verification == cpu_reference_verification,
+                     "CPU reference report/status/guard receipts changed during GPU measurement")
         report = {
             "schema_version": SCHEMA_VERSION,
             "state": "complete_resource_only_pressure_probe",
@@ -1418,6 +1804,7 @@ def _run_pressure_impl(
             "shape_result": shape_status_receipt["result"],
             "shape_status": shape_status_receipt["status"],
             "helper_and_cli_bindings": own_sources_before,
+            "binding_fingerprints": binding_fingerprints,
             "resource_budget_before": resource_budget,
             "resource_budget_after": final_resources,
             "thread_budget": thread_budget,
@@ -1433,8 +1820,12 @@ def _run_pressure_impl(
             },
             "arbitrary_b128_bound": arbitrary_bound,
             "longest_single_graph": {**longest["longest_single_graph"], "cuda_encode": longest_encode},
-            "cache_growth": {**cache, "sampler_audit": sampler_audit,
-                             "host_available_after_bytes": memory_after_cache},
+            "cache_growth": {
+                **cache_report,
+                "sampler_audit": sampler_audit,
+                "host_available_before_cuda_bytes": memory_after_cache,
+            },
+            "cpu_reference": cpu_reference_verification,
             "cuda_admission": cuda,
             "shared_parent_initialization": shared_initialization,
             "models": measured,
@@ -1464,10 +1855,30 @@ def _run_pressure_impl(
 
 
 def run_pressure_probe(**kwargs: Any) -> dict[str, Any]:
-    """Run the complete pressure scope under the fixed in-process deadline."""
+    """Run the CPU-only or complete GPU pressure scope under the fixed deadline."""
     max_seconds = kwargs.pop("max_seconds", MAX_WALL_SECONDS)
     _require(type(max_seconds) is int and 0 < max_seconds <= MAX_WALL_SECONDS,
              f"Pressure probe wall bound must be 1..{MAX_WALL_SECONDS} seconds")
+    cpu_only = kwargs.get("cpu_only", False)
+    _require(type(cpu_only) is bool, "cpu_only must be an explicit boolean")
+    if cpu_only:
+        _require(kwargs.get("device_name") is None and kwargs.get("expected_gpu_uuid") is None,
+                 "CPU-only pressure cannot accept a CUDA device or GPU UUID")
+        _require(kwargs.get("cpu_reference_path") is None
+                 and kwargs.get("cpu_reference_sha256") is None,
+                 "CPU-only pressure cannot reuse a previous CPU reference")
+        _require(kwargs.get("memory_guard_output_dir") is not None,
+                 "CPU-only pressure requires the registered memory-guard output directory")
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    else:
+        _require(isinstance(kwargs.get("device_name"), str)
+                 and kwargs["device_name"].startswith("cuda:")
+                 and isinstance(kwargs.get("expected_gpu_uuid"), str)
+                 and bool(kwargs["expected_gpu_uuid"].strip()),
+                 "GPU pressure requires an explicit cuda:N device and physical GPU UUID")
+        _require((kwargs.get("cpu_reference_path") is None)
+                 == (kwargs.get("cpu_reference_sha256") is None),
+                 "CPU reference path and explicit SHA-256 must be supplied together")
     _verify_r6_commit(kwargs["source_root"])
     _activate_source_root(kwargs["source_root"])
     core = _load_core_from_root(kwargs["source_root"], module_name="_a34_pressure_deadline_core")
@@ -1485,14 +1896,37 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-root", required=True,
                         help="R6 execution worktree; its core hashes are checked against the prepare manifest")
     parser.add_argument("--output-root", required=True, help="new dedicated output directory below /data1")
-    parser.add_argument("--device", required=True, help="explicit cuda:N; CPU fallback is forbidden")
-    parser.add_argument("--expected-gpu-uuid", required=True)
+    parser.add_argument("--cpu-only", action="store_true",
+                        help="run CPU shape/cache diagnostics only; no CUDA runtime query or model construction")
+    parser.add_argument("--device", help="explicit cuda:N; required for GPU pressure")
+    parser.add_argument("--expected-gpu-uuid", help="full physical GPU UUID; required for GPU pressure")
+    parser.add_argument("--memory-guard-output-dir",
+                        help="outer run_with_memory_budget output directory; required by --cpu-only")
+    parser.add_argument("--cpu-reference", help="completed CPU-only pressure_report.json to validate and reuse")
+    parser.add_argument("--cpu-reference-sha256",
+                        help="explicit SHA-256 pin for --cpu-reference; required when using a CPU reference")
     parser.add_argument("--max-seconds", type=int, default=MAX_WALL_SECONDS)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.cpu_only:
+        if args.device is not None or args.expected_gpu_uuid is not None:
+            parser.error("--cpu-only does not accept --device or --expected-gpu-uuid")
+        if args.cpu_reference is not None or args.cpu_reference_sha256 is not None:
+            parser.error("--cpu-only cannot consume --cpu-reference")
+        if args.memory_guard_output_dir is None:
+            parser.error("--cpu-only requires --memory-guard-output-dir")
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    else:
+        if args.device is None or not args.device.startswith("cuda:"):
+            parser.error("GPU pressure requires an explicit --device cuda:N")
+        if args.expected_gpu_uuid is None:
+            parser.error("GPU pressure requires --expected-gpu-uuid")
+        if (args.cpu_reference is None) != (args.cpu_reference_sha256 is None):
+            parser.error("--cpu-reference and --cpu-reference-sha256 must be supplied together")
     report = run_pressure_probe(
         prepare_manifest_path=args.prepare_manifest,
         shape_result_path=args.shape_result,
@@ -1502,6 +1936,10 @@ def main(argv: list[str] | None = None) -> int:
         device_name=args.device,
         expected_gpu_uuid=args.expected_gpu_uuid,
         max_seconds=args.max_seconds,
+        cpu_only=args.cpu_only,
+        cpu_reference_path=args.cpu_reference,
+        cpu_reference_sha256=args.cpu_reference_sha256,
+        memory_guard_output_dir=args.memory_guard_output_dir,
     )
     print(json.dumps({"state": report["state"], "output_root": report["output_root"],
                       "elapsed_seconds": report["elapsed_seconds"]}, sort_keys=True))
