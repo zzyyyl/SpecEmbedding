@@ -1821,6 +1821,23 @@ def _resource_full_validation_variant(*, name: str, model_config: dict[str, Any]
     return report
 
 
+def _verify_validation_graph_cache_receipt(
+    receipt: dict[str, Any], *, expected_directory: Path,
+    expected_cache_files: dict[str, Any], expected_molecules: int,
+) -> None:
+    """Check the receipt contract returned by ``load_validation_graph_cache``."""
+    manifest = expected_cache_files.get("manifest.json", {})
+    audit = expected_cache_files.get("audit.json", {})
+    provenance = receipt.get("provenance") if isinstance(receipt, dict) else None
+    _require(isinstance(receipt, dict)
+             and receipt.get("directory") == str(expected_directory)
+             and receipt.get("manifest_sha256") == manifest.get("sha256")
+             and receipt.get("audit_sha256") == audit.get("sha256")
+             and isinstance(provenance, dict)
+             and provenance.get("molecules") == expected_molecules,
+             "Read-only audited validation graph cache differs from the prepared binding")
+
+
 def _full_validation_probe_impl(*, runtime_root: str | Path, device_name: str,
                                 expected_gpu_uuid: str, output_root: str | Path) -> dict[str, Any]:
     """Freshly encode the complete fixed validation inputs for both smoke states; persist costs only."""
@@ -1906,11 +1923,12 @@ def _full_validation_probe_impl(*, runtime_root: str | Path, device_name: str,
     )
     graph_seconds = time.perf_counter() - graph_started
     expected_cache_files = preflight["input_bindings"]["validation_graph_cache"]["receipts"]
-    _require(graph_cache_receipt["path"] == str(preflight["validation_graph_cache"])
-             and graph_cache_receipt["manifest_sha256"] == expected_cache_files["manifest.json"]["sha256"]
-             and graph_cache_receipt["audit_sha256"] == expected_cache_files["audit.json"]["sha256"]
-             and graph_cache_receipt["provenance"]["molecules"] == 827_600,
-             "Read-only audited validation graph cache differs from the prepared binding")
+    _verify_validation_graph_cache_receipt(
+        graph_cache_receipt,
+        expected_directory=preflight["validation_graph_cache"],
+        expected_cache_files=expected_cache_files,
+        expected_molecules=827_600,
+    )
 
     validation_settings = SimpleNamespace(**preflight["validation_settings"])
     validator = AlignmentRetrievalValidator(index, validation_settings, graph_cache=graph_cache)

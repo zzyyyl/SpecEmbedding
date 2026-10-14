@@ -542,6 +542,77 @@ def test_full_validation_rejects_uuid_before_loading_full_validation_inputs(monk
     assert not preflight["output_root"].exists()
 
 
+def test_full_validation_accepts_actual_audited_cache_loader_receipt(tmp_path):
+    from SpecEmbedding.utils.fulltrain import sha256_file
+    from SpecEmbedding.utils.molecule_graph_cache import (
+        audit_graph_cache,
+        build_graph_cache,
+        graph_cache_provenance,
+    )
+    from SpecEmbedding.utils.retrieval_validation import load_validation_graph_cache
+
+    index_path = tmp_path / "validation-index.synthetic"
+    index_path.write_bytes(b"synthetic validation index")
+    index = {
+        "mol_smiles": ["CCO", "c1ccccc1"],
+        "dataset_manifest_sha256": "a" * 64,
+    }
+    cache_directory = tmp_path / "validation-graph-cache"
+    provenance = graph_cache_provenance(
+        index["mol_smiles"],
+        index_sha256=sha256_file(index_path),
+        dataset_manifest_sha256=index["dataset_manifest_sha256"],
+    )
+    build_graph_cache(index["mol_smiles"], cache_directory, provenance, workers=1, chunk_size=1)
+    audit_graph_cache(index["mol_smiles"], cache_directory, provenance, workers=1, chunk_size=1)
+
+    graph_cache, receipt = load_validation_graph_cache(index_path, index, cache_directory)
+
+    assert len(graph_cache) == 2
+    assert receipt["directory"] == str(cache_directory.resolve())
+    assert "path" not in receipt
+    expected_cache_files = {
+        "manifest.json": {"sha256": receipt["manifest_sha256"]},
+        "audit.json": {"sha256": receipt["audit_sha256"]},
+    }
+    pairwise_probe._verify_validation_graph_cache_receipt(
+        receipt,
+        expected_directory=cache_directory.resolve(),
+        expected_cache_files=expected_cache_files,
+        expected_molecules=2,
+    )
+
+    mismatched_receipts = []
+    wrong_directory = dict(receipt)
+    wrong_directory["directory"] = str(tmp_path / "other-validation-graph-cache")
+    mismatched_receipts.append(wrong_directory)
+
+    wrong_manifest = dict(receipt)
+    wrong_manifest["manifest_sha256"] = "0" * 64
+    mismatched_receipts.append(wrong_manifest)
+
+    wrong_audit = dict(receipt)
+    wrong_audit["audit_sha256"] = "0" * 64
+    mismatched_receipts.append(wrong_audit)
+
+    wrong_molecule_count = {**receipt, "provenance": {**receipt["provenance"], "molecules": 3}}
+    mismatched_receipts.append(wrong_molecule_count)
+
+    path_only = dict(receipt)
+    path_only.pop("directory")
+    path_only["path"] = str(cache_directory.resolve())
+    mismatched_receipts.append(path_only)
+
+    for mismatched_receipt in mismatched_receipts:
+        with pytest.raises(ValueError, match="differs from the prepared binding"):
+            pairwise_probe._verify_validation_graph_cache_receipt(
+                mismatched_receipt,
+                expected_directory=cache_directory.resolve(),
+                expected_cache_files=expected_cache_files,
+                expected_molecules=2,
+            )
+
+
 def test_full_validation_variant_uses_strict_reload_and_discards_stub_metrics(monkeypatch, tmp_path):
     import sys
     import types
