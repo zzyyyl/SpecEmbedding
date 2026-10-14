@@ -195,12 +195,46 @@ storage入口切换cwd导致相对`params.yaml`找不到，并非断言失败。
 下一步只允许按已登记预算执行受保护CUDA兼容和CPU准备/资源测量；完整训练step、
 完整验证、保存重载、实际RAM/VRAM/耗时和固定输入仍须逐项核验后才正式派发。
 
+## 完整GPU step与保存重载的预检预算
+
+极小CUDA兼容已在物理GPU0、显式cuda:0通过，回执为A34资源审计根下
+`cuda_compat_guard_02/receipt.json`及`cuda_compat_02/compatibility.json`。实际前后AS/DATA
+读回一致；该小型操作的进程VmSize约12.57 GiB、VmData约0.59 GiB。它只证明这一CUDA
+路径在所登记限制下兼容，不能推断完整模型显存。新来源的完整准备工件为
+`prepared_inputs_03/prepare_manifest.json`，固定源码`8c891b4`，原02输入及batch指纹一致。
+
+下一阶段仅测同一B128/N100/16负例的A12/A34完整forward、backward、clip、AdamW step，
+每模型两步并严格保存重载，非正式训练。main AS64 TiB/DATA32 GiB、4个worker各DATA8 GiB、
+任务RSS停止阈值48 GiB；启动瞬态按160 GiB DATA合计加控制进程规划，另留系统128 GiB，
+并行分组CPU阶段再预留32 GiB。派发前主机可用量须超过321 GiB；入口及本阶段看门狗也
+按321 GiB保守阈值复查，包含上述启动预算和系统余量。稳态RAM暂估16–40 GiB，依据为新来源
+完整准备的13.126 GiB RSS、完整候选/4-worker复制与模型/优化器/保存副本，尚无GPU阶段实测。
+
+单卡显存暂估8–18 GiB：参考A12完整27轮峰值、固定B128/N100的Fourier/MLP/逐层bias与
+反向临时量；相对20,000 MiB门槛的理论差额约1.5 GiB以上，实际余量须测量。
+该外推存在分配器、attention实现及图形状不确定性。
+仍按空闲20,000 MiB、利用率只记录、30秒/连续120秒/最终复查等待，不能按极小CUDA操作
+降低完整step门槛。CPU形状诊断的节点保守上界和压力批并未在GPU验证；首个batch测量
+不代表全程最大显存，正式启动前仍须结合压力形状、完整验证与缓存增长核验预算。
+
+测量总时长暂估3–15分钟，依据为完整CPU上下文约1–2分钟、四个GPU step及两次保存/重载；
+共享负载和新attention开销尚未实测，内部截止60分钟，排队时间单列未知。模型按variant
+依次测冷/热步，GPU同步计时，记录allocated/reserved和设备进程占用；单批比值只是成本筛选，
+不是完整epoch或部署延迟。超过两倍且没有实测可修复瓶颈时延后，不削减正式数据或负例。
+
+本阶段已单次排队，派发与监测入口见A34资源审计根的`gpu_step_dispatch_01.json`、
+`gpu_step_launch_01.json`和`gpu_step_monitor_01.log`。本机旧tmux不支持`new-session -e`，
+创建session前即拒绝；确认未创建任务后以`env`传递同一隔离环境，回执为
+`gpu_step_launch_adapter_01.json`。等待显存、SENT及资源测量完成均不代表正式训练完成。
+
 ## 完整分组测试的CPU准备预算
 
 这一阶段仅准备固定17,556条test的Mass/Formula输入与静态图，不加载模型、不计算分数，
 不解除正式预测须选优/决定冻结之后执行的约束。复用原query manifest及全部固定分组；
 旧输入构造来源与当前worker钩子源码指纹不同，须生成新独立工件，不能覆盖或静默改旧回执。
-一次只运行一个CPU输入/图缓存准备阶段，两个候选协议串行，不创建训练队列。
+同类分组输入/图缓存准备一次只运行一个阶段，两个候选协议串行，不创建训练队列。
+若并行执行A34的4-worker资源输入预检，另预留其64 GiB；与本阶段32 GiB、极小CUDA
+8 GiB及系统128 GiB合计至少232 GiB，控制进程另计，各任务使用独立守卫与runtime。
 
 RAM启动前估计4–12 GiB：参考已测完整5.71M训练候选metadata及形状诊断的3.345 GiB RSS，
 另计完整原候选字典、test序列、约0.78M独立分子的身份表、索引数组、序列化副本及图缓存映射；
@@ -222,7 +256,10 @@ Mass完整输入首测已完成：17,556条query、782,687个分子，RSS采样�
 输入索引与固定manifest的SHA核验通过，无模型或分数工件。回执见
 `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/grouped_mass_inputs_guard_01/receipt.json`，
 索引见`/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/mass/`。
-这不替代Formula准备、图缓存构建/完整审计或GPU分组推理的资源测量。
+Formula完整输入也已完成：17,556条query、549,672个分子，RSS采样峰值1.811 GiB，
+低频PSS峰值1.711 GiB（38次有效样本），guard耗时398.886秒；守卫及清理通过。
+回执为同一资源审计根的`grouped_formula_inputs_guard_01/receipt.json`，索引位于上述
+分组根的`inputs/formula/`。两类输入准备不替代图缓存构建/完整审计或GPU分组推理的资源测量。
 
 ## 实现与验收顺序
 
