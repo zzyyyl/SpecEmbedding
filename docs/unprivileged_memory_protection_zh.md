@@ -332,9 +332,20 @@ CPU阶段RAM估计14–24 GiB，依据与上节相同，VRAM预算为0；耗时�
 超限或失败保留工件并排查，不自动重跑；GPU阶段使用显式CPU报告SHA绑定。
 入口契约修复为`e2a6a0b`，真实包装函数回归覆盖CPU/GPU截止时间传参；仓库与R6的
 包装函数AST一致。修复工具冻结于`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，
-计划CPU02沿用上述全部资源预算，工件改为同根`cpu_pressure_dispatch_02.json`、
+CPU02沿用上述全部资源预算，工件改为同根`cpu_pressure_dispatch_02.json`、
 `cpu_pressure_guard_02/`、`cpu_pressure_02/`和`cpu_pressure_time_02.txt`，runtime改为
 `/data1/zyl/SpecEmbedding/rt/a34_cpu_pressure02_20261015/`；没有复用或覆盖01。
+
+CPU02已完成并经主代理复核，验收入口`cpu_pressure_acceptance_02.json`绑定报告SHA、
+成功终态守卫和四worker注册事件。守卫耗时105.720秒；采样整项RSS峰值13.260 GiB，
+低频PSS峰值3.285 GiB（11/102次采样），主机余量最低约974 GiB。GNU time累计user/system为
+141.52/7.09秒、墙钟105.83秒、平均CPU140%（约1.4个逻辑核，不是整机140%）。
+32批覆盖4,096个query及65,536个自然负例，缓存窗口14.802秒；四worker负例LRU均
+达到10,000条并淘汰，张量payload每worker31.9–38.4 MB，不含Python对象/分配碎片。
+正例LRU仅观察到213–246条，未满容量，不能将其观察值当全程上界。
+压力集合实际2,176图/114,437节点/237,562有向边与R3相同；最长字符串单图为
+391节点/420有向边，不是全库实际最大图证明。全部进程退出、清理通过，无CUDA测量。
+CPU阶段通过不解除完整验证、GPU压力及正式训练资源预算的剩余门槛。
 
 ## 完整分组测试的CPU准备预算
 
