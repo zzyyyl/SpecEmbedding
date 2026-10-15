@@ -83,7 +83,11 @@ def _manifest(prepared_binding=None, validation_binding=None, *, metric="validat
         "source_config": "/tmp/params.yaml",
         "source_config_sha256": "c" * 64,
         "runtime_config": _runtime_config(metric=metric),
-        "candidate_training_input": {"schema_version": 1, "source": "synthetic", "sha256": "d" * 64},
+        "candidate_training_input": {
+            "schema_version": 1,
+            "settings": {"pool_size": 4, "candidate_order": "natural"},
+            "provenance": {"sha256": "d" * 64, "source": "synthetic"},
+        },
         "inputs": {"baseline_checkpoint": {"path": "/tmp/baseline.pth", "sha256": "b" * 64}},
         "prepared_input": prepared_binding,
         "prepared_validation": validation_binding,
@@ -211,6 +215,49 @@ def test_cpu_leaf_preflight_phase_writes_bound_manifest_without_dispatch(tmp_pat
     _install_synthetic_bindings(monkeypatch, changed)
     with pytest.raises(FileExistsError, match="overwrite CPU leaf preflight artifact"):
         runner.main(_cli_args(tmp_path / "existing_artifact", "preflight", changed_sha))
+
+
+def test_preflight_reload_preserves_runtime_and_candidate_bytes_across_import_phase(tmp_path, monkeypatch):
+    prepared, index_path, prepared_binding, validation_binding, expected, exclusions = _tiny_prepared_bundle(tmp_path)
+    _small_counts_config(monkeypatch, expected, exclusions)
+    manifest = _manifest(prepared_binding, validation_binding)
+    manifest["runtime_config"]["model"].update({"z_model_option": 2, "a_model_option": 1})
+    manifest["runtime_config"]["train"]["align"].update({"z_nested_option": 2, "a_nested_option": 1})
+    _install_synthetic_bindings(monkeypatch, manifest)
+
+    with patch.object(runner, "execute", side_effect=AssertionError("CPU leaf dispatched execute")), \
+         patch.object(runner, "wait_for_gpu", side_effect=AssertionError("CPU leaf queried a GPU")), \
+         patch.object(runner, "gpu_inventory", side_effect=AssertionError("CPU leaf queried GPU inventory")), \
+         patch.object(torch.cuda, "is_available", side_effect=AssertionError("CPU leaf queried CUDA")), \
+         patch.object(torch.cuda, "device_count", side_effect=AssertionError("CPU leaf queried CUDA")), \
+         patch.object(runner.subprocess, "run", side_effect=AssertionError("CPU leaf spawned a stage")):
+        assert runner.main(_cli_args(tmp_path, "preflight", prepared_data=prepared,
+                                     validation_index=index_path)) == 0
+
+        output_root = tmp_path / "run"
+        manifest_path = output_root / "inputs_and_commands.json"
+        reloaded_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert list(reloaded_manifest["runtime_config"]) == ["model", "train", "augmentation"]
+        assert list(reloaded_manifest["runtime_config"]["model"]) == ["type", "z_model_option", "a_model_option"]
+        assert list(reloaded_manifest["candidate_training_input"]) == ["schema_version", "settings", "provenance"]
+        assert list(reloaded_manifest["candidate_training_input"]["settings"]) == ["pool_size", "candidate_order"]
+
+        manifest_sha = sha256_file(manifest_path)
+        runtime_path = output_root / "runtime_params.yaml"
+        candidates_path = output_root / "candidate_training_input.json"
+        runtime_bytes = yaml.safe_dump(reloaded_manifest["runtime_config"], sort_keys=False).encode("utf-8")
+        candidate_bytes = (json.dumps(reloaded_manifest["candidate_training_input"],
+                                      ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        assert runtime_path.read_bytes() == runtime_bytes
+        assert candidates_path.read_bytes() == candidate_bytes
+
+        assert runner.main(_cli_args(tmp_path, "import_v15", manifest_sha, prepared_data=prepared,
+                                     validation_index=index_path)) == 0
+
+    imported = json.loads((output_root / "cpu_leaf_receipts/import_v15.json").read_text())
+    assert imported["state"] == "complete"
+    assert imported["generated_artifacts"]["runtime_params.yaml"]["sha256"] == sha256_file(runtime_path)
+    assert imported["generated_artifacts"]["candidate_training_input.json"]["sha256"] == sha256_file(candidates_path)
 
 
 def test_cpu_leaf_guard_and_manifest_bindings_fail_closed_without_gpu_dispatch(tmp_path, monkeypatch):

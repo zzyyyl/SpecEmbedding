@@ -1456,13 +1456,13 @@ def _cpu_leaf_manifest_binding(path, manifest, digest):
     }
 
 
-def _write_json_exclusive(path, value):
+def _write_json_exclusive(path, value, *, sort_keys=True):
     path = Path(path)
     if path.parent.is_symlink() or (path.parent.exists() and not path.parent.is_dir()):
         raise ValueError("Exclusive JSON output parent must be a regular directory: %s" % path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(".%s.%s.tmp" % (path.name, os.getpid()))
-    encoded = (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+    encoded = (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=sort_keys, allow_nan=False) + "\n").encode("utf-8")
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as stream:
@@ -1651,7 +1651,7 @@ def _run_cpu_leaf_phase(args):
                 _validate_cpu_leaf_manifest_scope(manifest)
                 if source_before["git_commit"] != manifest.get("git_commit"):
                     raise ValueError("Preflight source commit differs from the protected leaf source")
-                _write_json_exclusive(manifest_path, manifest)
+                _write_json_exclusive(manifest_path, manifest, sort_keys=False)
             else:
                 if manifest_path.is_symlink() or not manifest_path.is_file():
                     raise FileNotFoundError("Bound preflight manifest is missing or is not a regular file")
