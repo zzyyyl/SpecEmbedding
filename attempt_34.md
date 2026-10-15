@@ -153,7 +153,7 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 冻结验证选优和决定后才补全17,556条完整test的Mass/Formula及固定测量条件分组，
 失败计入完整分母，不用test选择架构、频率或超参数。详细逐query路径引用原始工件。
 
-## 工件入口
+## 工件入口（正式02追溯）
 
 新正式运行根与formal runtime已创建，完整CPU预检、数据和验证索引导入已完成；
 已核验原PID/starttime的`train_align.py --formal-fulltrain --seed 42 --device cuda:0`进程和设备日志，
@@ -218,5 +218,22 @@ Top-1/5/10/20为17.335118%/40.724914%/55.650517%/67.569377%，MRR0.292470066。
 只作为相同配方重启的成本依据，完整轨迹仍引用旧`resources/`，不作为模型收益。
 恢复采用新目录和新manifest，从随机初始化重跑同一A34，不续训部分best、不新增模型attempt，
 完整输入、fresh parent及科学来源等价须重新绑定；旧工件与失败回执全部保留。
+
+## 正式03恢复登记
+
+准备中，尚未派发。固定来源为`/data1/zyl/repos/SpecEmbedding-memory-guard-20261015-r10/`，
+commit `9c47d15`；科学计算与R9逐字节等价证明须在预检前保存。
+新运行根计划为`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a34_20261015_r10_topk256/`，
+新runtime为`/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261015_r10/`。
+只改变保护器和存储路径，原seed42随机初始化、全量样本、候选、损失、增强、选优与晋升不变。
+准备/训练/验证/保存重载的RAM、VRAM、时间预算及321 GiB主机准入沿用已验收同配方，
+实际完整轮成本依据见上段；GPU仍物理0/显式cuda:0、20,000 MiB/连续120秒，不恢复双卡。
+新模板只改变save/cache及未使用的rerank输出路径，不新增rerank阶段。
+CPU预检、导入、fresh parent验证/审计、训练前复查与训练依次单次派发，完成回执绑定后才继续。
+计划证据位于同一资源根`formal_source_equivalence_03.json`、`formal_runtime_template_03.yaml`、
+`formal_cpu_*_03`和`formal_{baseline_validation,alignment42}_*_03`；新运行根的
+`inputs_and_commands.json`、`cpu_leaf_receipts/`、`baseline_validation/`和
+`alignment42_topk256/{alignment_selection.json,best_model_stage2.pth,align_train.log,resources/}`
+集中保存03实际工件，不借用02的中途权重、分数或完成状态。
 
 最终决定：尚无A34最终模型结果，不晋升、不作失败模型结论。保护器修复已验收，独立来源与完整输入绑定后再恢复同配方。

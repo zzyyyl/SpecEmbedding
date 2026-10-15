@@ -446,6 +446,12 @@ RSS采样峰值20.055 GiB、低频PSS7.073 GiB。原16–32 GiB RAM/8–16 GiB V
 保护器已修复并验收，同配方恢复须采用新独立运行根与manifest，从头训练，不续训
 未完成选优的best权重；重验输入、fresh parent与来源等价后方可单次派发，第二卡仍暂缓。
 
+恢复03预登记见[A34恢复登记](../attempt_34.md#正式03恢复登记)。main/worker限额、
+RSS止损、主机321 GiB准入与每阶段RAM/VRAM/时间预算沿用本节同配方；新源码仅guard修复
+和离线诊断/文档差异，模型计算须逐字节核验。新CPU preflight仍预计8–16 GiB RAM、0 GPU、
+3–10分钟，外部截止30分钟；不能先派发再补预算。新run/runtime路径与03工件独立，
+成功manifest SHA只从完成preflight回执绑定，不预填、不改写旧02。
+
 ### GPU排队期间的独立CPU压力阶段
 
 将上述压力检查的图重建和worker缓存窗口提前到CPU阶段，不修改正式采样、训练数据
