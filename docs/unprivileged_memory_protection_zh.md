@@ -253,10 +253,22 @@ system5.66秒/wall约87秒。完整计数及batch指纹与03一致，回执为`c
 13.128 GiB、低频PSS3.266 GiB（9/89次采样）。A34/A12热步成本比1.7638，
 两份权重严格保存重载一致；A34 allocated/reserved峰值4.646/6.686 GiB，设备进程
 结束快照7,312 MiB，不是连续物理峰值。CPU为user89.95秒/system7.86秒/wall92.45秒。
-完整验证02沿用本节预算已单次排队；回执入口`full_validation_dispatch_02.json`、
+完整验证02沿用本节预算派发后被守卫终止；第四fork worker降至8 GiB、尚未消费其
+注册消息的窗口内，supervisor仍按pending的main DATA32 GiB进行精确检查，报限额变化。
+该注册转换竞态已通过真实fork回归复现并修复，不能写作OOM或完成验证；退出-15，清理通过，输出为空。
+回执入口`full_validation_dispatch_02.json`、
 `full_validation_launch_02.json`、`full_validation_monitor_02.log`、`full_validation_guard_02/`
 及`full_validation_02/`，runtime为`/data1/zyl/SpecEmbedding/rt/a34_resource_full_validation02_20261015/`。
 step通过不等于完整验证或正式训练验收。
+
+注册竞态修复`7010331`通过29项保护回归，包括真实fork降限后暂停再登记、非法混合限额
+及未登记超时拒绝。独立外层守卫冻结于`/data1/zyl/repos/SpecEmbedding-memory-guard-20261015-r7/`；
+除supervisor `_current_snapshot`外模块AST及入口CLI与R6相同，worker注册/启动协议不变。
+完整验证03已单次排队，沿用本节全部RAM/VRAM/时间预算与R6计算核心、准备04/step02绑定，
+只切换外层守卫；同根工件为`full_validation_dispatch_03.json`、`full_validation_launch_03.json`、
+`full_validation_monitor_03.log`、`full_validation_guard_03/`、`full_validation_03/`和
+`full_validation_cpu_time_03.txt`，runtime为`/data1/zyl/SpecEmbedding/rt/a34_resource_full_validation03_20261015/`。
+不改旧来源或回执，不提高任何内存限额，不延长worker登记期限。
 
 当前02阶段使用固定源码`e84f52c`及准备04的已完成measurement绑定，串行重载两份
 不可晋升的两步资源权重，分别fresh编码827,600个分子和19,423条验证query；检索分数及
