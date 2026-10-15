@@ -471,8 +471,23 @@ main AS32 GiB/DATA16 GiB、整项RSS停止16 GiB、无子进程/worker/prefetch/
 接近漂移量级的最终改善另核验稳健性。诊断不修改模型、候选、数据或正式配置。
 
 正式03训练前CPU复查退出0、守卫和清理通过；准入连续120秒后已核验固定R10真实训练
-进程与完整train/val计数，仍只使用物理GPU0。完整训练终态和后续阶段保护尚待验收，
-不得将启动或资源通过写成模型完成；既有低推理子代理只读等待原任务，不另建监测器。
+进程与完整train/val计数，仍只使用物理GPU0；正式终态见下段，后续审计保护须分别验收。
+既有低推理子代理只读等待原任务并返回终态，未另建监测器。
+
+正式03已完成：GPU守卫退出0/清理通过，耗时6,191.144秒，120个worker登记且全部退出；
+任务采样RSS峰值20.18 GiB、低频PSS7.11 GiB，allocator峰值allocated/reserved约6.11/7.00 GiB。
+10轮完整训练后按原规则早停；CPU阶段完整性审计也退出0/清理通过，耗时297.994秒、
+RSS约3.88 GiB。模型选优和比较尚须独立审计，不把保护成功当模型收益。
+
+接下来两项CPU阶段串行，沿用完成审计预算8–24 GiB RAM、0 GPU、每项3–30分钟/外部截止1800秒，
+main AS64 TiB/DATA32 GiB、worker DATA8 GiB/最多4、RSS停止48 GiB、主机余量321 GiB；
+状态汇编实际仅标准库小JSON，预计低于128 MiB，较高限额沿用已验收直接payload契约。
+先从全部真实成功leaf与GPU守卫独占生成此前不存在的`status.json`，明确是分阶段执行记录的
+终态汇编，不伪造原runner执行，不表示晋升或test完成；随后原`audit_alignment_optimization.py`
+独立重验全部输入、轨迹、同一选中权重与fresh parent。汇编来源和各回执SHA集中保存于
+`status.json.leaf_execution_provenance`，不绕过现有审计器的完成门槛。
+新保护回执计划为`completion_status_guard_01/receipt.json`与`validation_audit_guard_01/receipt.json`，
+独立完成审计计划为`completion_validation_01/receipt.json`；失败保留、不自动重试。
 
 ### GPU排队期间的独立CPU压力阶段
 
