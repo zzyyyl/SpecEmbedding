@@ -1,6 +1,6 @@
 # 无管理员权限的实验内存保护方案
 
-状态：**基础保护、CUDA与完整阶段资源验收通过；A34正式CPU输入阶段完成，待fresh parent验证，正式训练未恢复。**
+状态：**基础保护、CUDA与完整阶段资源验收通过；A34正式CPU输入及fresh parent验证/审计完成，已恢复首个单卡正式训练。**
 2026-10-13用户要求重新制定无管理员权限方案。本方案取代“等待管理员安装服务”作为
 后续实现方向；原[管理员方案](admin_memory_protection_zh.md)与未部署unit保留追溯。
 不改变完整数据、候选、种子、损失、模型选优或晋升规则，不新增模型attempt。
@@ -344,7 +344,7 @@ CPU01预检通过后，导入在复制数据前因清单JSON排序与runtime YAM
 修复入口`fee72c1`通过57项定向回归，冻结于
 `/data1/zyl/repos/SpecEmbedding-opt-a34-formal-20261015-r9/`；新完整输入预检和两项导入已实际验收。
 正式模板为资源根`formal_runtime_template_02.yaml`及`formal_configuration_binding_02.json`，
-仅运行根/缓存路径与已测模板不同，科学配置完全相同，正式GPU训练未派发。
+仅运行根/缓存路径与已测模板不同，科学配置完全相同；fresh parent完成后已单次派发正式GPU训练。
 以单张RTX4090、B128/N100、最多16个自然负例、4个worker/prefetch2、线程1为前提；
 首项完整训练验收前不恢复双卡并发，不同时启动其他高内存准备。
 
@@ -398,6 +398,13 @@ fresh parent与训练分别执行受保护的check_before_baseline/check_before_
 计划入口为资源根`formal_{baseline_validation,alignment42}_{dispatch,launch}_02.json`、
 各自`_guard_02/receipt.json`、`_admission_02.json`和`_time_02.txt`；显存与内存预算沿用本节，
 每项只派发一次，失败保留工件，不自动重试。
+
+fresh A12完整验证与CPU审计均成功：分别耗时181.429秒（含120秒GPU准入等待）和
+69.233秒，任务RSS峰值约7.72/4.02 GiB；指标及绑定集中于A34卡和原始回执，不读取test。
+训练前CPU复查也完成并退出0；120.420秒准入后已核验同一受保护主进程exec固定R9
+`train_align.py`、显式cuda:0及原正式完整训练参数。训练尚未完成，保护终态和真实完整轮
+峰值/耗时仍须验收，第二卡继续暂缓。新增离线排名/分数间隔诊断提交`4ece476`不进入R9，
+不改变活跃模型、配置或选优；其checkpoint关联解释依赖独立完成审计。
 
 ### GPU排队期间的独立CPU压力阶段
 

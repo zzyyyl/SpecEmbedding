@@ -2,7 +2,7 @@
 
 ## 状态与决定
 
-**准备中，未启动；暂无最终结果。** 本目标批次最多两个新增正式尝试，先评估A34，
+**训练中；暂无最终结果。** 本目标批次最多两个新增正式尝试，先评估A34，
 根据其完成结果再决定第二项；不同时恢复所有延后计划。A33继续按原成本决定暂缓。
 主机保护恢复条件见[OOM排查](analysis/host_oom_recovery_20261001.md)，未满足时不派发。
 
@@ -72,7 +72,7 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 
 ## 资源、缓存与启动门槛
 
-资源测量已通过，分阶段保护入口已实现并冻结；**正式完整输入预检、数据导入及验证索引导入已通过，未启动训练**。基础用户态保护及
+资源测量已通过，分阶段保护入口已实现并冻结；**正式完整输入和fresh parent验证/审计已通过，固定R9正式训练进程已启动**。基础用户态保护及
 生产CLI真实RSS止损、小型fork检查已通过，集中回执与限制见
 [保护验收](docs/unprivileged_memory_protection_zh.md#已完成的基础验收)。须继续覆盖准备、全部worker/预取、
 训练、完整验证及保存/重载，核验用户已接受的
@@ -93,7 +93,7 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的预算与实测见
 [预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)。
 当前R6完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.7638，
-完整验证与GPU压力资源测量已通过，正式保护入口、预算及完整CPU输入已验收，待fresh parent验证，未正式训练。相关预算见
+完整验证与GPU压力资源测量已通过，正式保护入口、预算、完整CPU输入及fresh parent已验收，正式训练中。相关预算见
 [完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
 独立[压力与缓存测量](docs/unprivileged_memory_protection_zh.md#压力图与worker缓存增长预算)
 GPU测量已通过并绑定`pressure_acceptance_01.json`；不能将资源通过当模型收益。
@@ -155,7 +155,9 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 
 ## 工件入口
 
-新正式运行根与formal runtime已创建，完整CPU预检、数据和验证索引导入已完成；模型训练尚未派发。
+新正式运行根与formal runtime已创建，完整CPU预检、数据和验证索引导入已完成；
+已核验原PID/starttime的`train_align.py --formal-fulltrain --seed 42 --device cuda:0`进程和设备日志，
+来源为固定R9，独立runtime/输出不变；准入和进程启动均不等于训练成功。
 旧20261014运行根仅完成CPU预检，导入前的JSON/YAML键顺序绑定失败已修复，
 原根、R8源码及`formal_cpu_import_v15_guard_01/receipt.json`保留，不覆盖失败回执。
 资源审计根已创建；原极小CUDA兼容派发已终止，准备记录不代表模型启动。
@@ -171,7 +173,12 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 科学计算文件与已测R6逐字节一致，差异与SHA入口为`formal_source_equivalence_02.json`。
 正式模板只改变外部存储路径，科学配置相同，入口`formal_configuration_binding_02.json`。
 三个CPU阶段均退出0、守卫及清理通过，计数保持train194,119、raw val19,429和有效val19,423。
-正式manifest绑定后不得覆盖；下一阶段为同一候选索引下fresh A12完整验证，其后才能训练。
+正式manifest绑定后不得覆盖。同一索引下fresh A12完整验证及CPU完成审计已通过；
+seed42、有效val19,423、自然Mass候选/二维身份、CPU argsort既定并列口径下，
+Top-1/5/10/20为17.335118%/40.724914%/55.650517%/67.569377%，MRR0.292470066。
+稳定排序仅作敏感性视图，不用于改变选优或晋升。GPU验证含等待耗时181.429秒，
+整项采样RSS峰值7.72 GiB；CPU审计69.233秒/RSS4.02 GiB；未使用test。
+逐查询分数、权重与索引绑定以`baseline_validation/`和`cpu_leaf_receipts/audit_baseline.json`为准。
 
 | 工件 | 计划路径或来源 |
 | --- | --- |
@@ -196,5 +203,7 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 修复后CPU压力测量 | 同根`cpu_pressure_dispatch_02.json`、`cpu_pressure_guard_02/receipt.json`、`cpu_pressure_02/pressure_report.json`、`cpu_pressure_time_02.txt`及`cpu_pressure_acceptance_02.json`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，已完成CPU资源验收，无模型结果 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261015_r9/` |
 | 正式CPU预检与阶段回执 | 资源根下`formal_cpu_preflight_dispatch_02.json`、`formal_cpu_preflight_guard_02/receipt.json`及`formal_cpu_preflight_time_02.txt`；运行根下`cpu_leaf_receipts/`、`inputs_and_commands.json`和`runtime_params.yaml`，先行CPU阶段，不代表训练已派发 |
+| fresh parent验证与完成审计 | 资源根下`formal_baseline_validation_{dispatch,launch}_02.json`、`formal_baseline_validation_guard_02/receipt.json`及`formal_cpu_audit_baseline_guard_02/receipt.json`；运行根下`baseline_validation/metrics.json`、`baseline_epoch000.pt`和`cpu_leaf_receipts/audit_baseline.json` |
+| 正式训练单次派发 | 资源根下`formal_alignment42_{dispatch,launch}_02.json`、`formal_check_before_alignment_guard_02/`、`formal_alignment42_admission_02.{json,log}`及`formal_alignment42_guard_02/`；准入在受保护主进程内执行，不创建额外GPU监测器 |
 
-最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。
+最终决定：尚无A34最终模型结果，不晋升、不作失败模型结论。等待正式训练及后续选优审计。
