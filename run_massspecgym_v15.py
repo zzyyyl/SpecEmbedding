@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -89,6 +90,23 @@ from SpecEmbedding.utils.spectrum_targets import load_spectrum_target_cache
 from SpecEmbedding.utils.storage import storage_receipt
 
 ROOT = Path(__file__).resolve().parent
+
+_CPU_LEAF_PHASES = (
+    "preflight", "import_v15", "import_validation", "check_before_baseline", "audit_baseline",
+    "check_before_alignment", "audit_alignment",
+)
+_CPU_LEAF_MAIN_AS_BYTES = 64 * 1024**4
+_CPU_LEAF_MAIN_DATA_BYTES = 32 * 1024**3
+_CPU_LEAF_SOURCE_FILES = (
+    "run_massspecgym_v15.py",
+    "SpecEmbedding/utils/massspecgym_v15.py",
+    "SpecEmbedding/utils/retrieval_validation.py",
+    "SpecEmbedding/utils/candidate_training.py",
+    "SpecEmbedding/utils/optimization_audit.py",
+    "SpecEmbedding/utils/formal_alignment.py",
+    "train_align.py",
+    "alignment_validation.py",
+)
 
 
 _A29_MODEL_FIELDS = frozenset({"spec_encoder", "mol_encoder", "align", "inbatch_sigmoid", "type"})
@@ -1265,6 +1283,462 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
             **({} if auxiliary_report is None else {'spectrum_auxiliary': auxiliary_report})}
 
 
+def _audit_baseline_completion(args, manifest):
+    metrics = json.loads((args.output_root / "baseline_validation" / "metrics.json").read_text())
+    if metrics["checkpoint_sha256"] != manifest["inputs"]["baseline_checkpoint"]["sha256"]:
+        raise ValueError("Baseline checkpoint changed")
+    baseline_graph_cache = (None if manifest.get('checkpoint_model', {}).get('model_type') == 'fingerprint'
+                            else manifest.get('validation_graph_cache'))
+    if metrics.get("validation_graph_cache") != baseline_graph_cache:
+        raise ValueError("Baseline used a different validation graph cache")
+    if metrics.get('checkpoint_model') != manifest.get('checkpoint_model'):
+        raise ValueError('Baseline model construction changed after preflight')
+    if metrics.get('spectrum_metadata') != manifest.get('baseline_spectrum_metadata'):
+        raise ValueError('Baseline adduct inputs changed after preflight')
+    if metrics.get('spectrum_condition_metadata') != manifest.get('baseline_spectrum_condition_metadata'):
+        raise ValueError('Baseline global spectrum condition inputs changed after preflight')
+    baseline_fingerprint = manifest.get('baseline_fingerprint_input')
+    if metrics.get('validation_fingerprint_cache') != (
+        baseline_fingerprint['cache'] if baseline_fingerprint else None
+    ):
+        raise ValueError('Baseline fingerprint inputs changed after preflight')
+    return metrics
+
+
+def _audit_alignment_selection(args, manifest, audit):
+    selection_path = args.output_root / "alignment42_topk256" / "alignment_selection.json"
+    selection = json.loads(selection_path.read_text())
+    if selection['model_config'] != manifest['runtime_config']['model']:
+        raise ValueError('Trained model construction differs from preflight')
+    from SpecEmbedding.utils.fingerprint_alignment_inputs import audit_model_fingerprint_inputs
+
+    fp_report, fp_hashes = audit_model_fingerprint_inputs(
+        manifest, selection, args.output_root / 'data/MassSpecGym',
+        args.output_root / 'validation/mass_val_topk256.pt')
+    if fp_report is not None:
+        audit['fingerprint_inputs'] = fp_report
+        audit['fingerprint_artifact_sha256'] = fp_hashes
+    summary = selection["stages"]["stage2"]
+    if (summary["metric_for_best"] != "validation_top1_then_mrr"
+            or summary["best_retrieval"]["queries"] != config.fulltrain.expected_counts.val
+            - len(config.fulltrain.exclude_val_query_indices)):
+        raise ValueError("Alignment retrieval checkpoint-selection audit failed")
+    training_graph_cache = (None if selection['model_config'].get('type', 'gine') == 'fingerprint'
+                            else manifest.get('validation_graph_cache'))
+    if selection.get("validation_graph_cache") != training_graph_cache:
+        raise ValueError("Training used a different validation graph cache")
+    return summary
+
+
+def _audit_validation_index_output(args):
+    receipt_path = args.output_root / "validation" / "mass_val_topk256.json"
+    index_path = args.output_root / "validation" / "mass_val_topk256.pt"
+    receipt = json.loads(receipt_path.read_text())
+    if (receipt["sha256"] != sha256_file(index_path)
+            or receipt["queries"] != config.fulltrain.expected_counts.val
+            - len(config.fulltrain.exclude_val_query_indices)):
+        raise ValueError("Validation index preparation audit failed")
+    return receipt
+
+
+def _audit_alignment_completion(args, manifest):
+    audit = audit_alignment(args, manifest["runtime_config"]["train"]["align"],
+                            manifest["runtime_config"]["augmentation"])
+    selection_summary = (_audit_alignment_selection(args, manifest, audit)
+                         if getattr(args, "optimize_alignment", False) else None)
+    return audit, selection_summary
+
+
+def _json_digest(value):
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _json_normalized(value):
+    return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
+
+
+def _cpu_leaf_guard_report():
+    from SpecEmbedding.utils.pairwise_resource_probe import _require_protected_launch
+    from SpecEmbedding.utils.task_memory_budget import MAIN_STARTTIME_ENV
+
+    report = _require_protected_launch()
+    starttime = os.environ.get(MAIN_STARTTIME_ENV, "")
+    identity = process_identity(os.getpid())
+    if (report.get("limits_verified") is not True
+            or report.get("rlimit_as_bytes", {}).get("registered") != _CPU_LEAF_MAIN_AS_BYTES
+            or report.get("rlimit_data_bytes", {}).get("registered") != _CPU_LEAF_MAIN_DATA_BYTES
+            or not starttime.isdigit() or int(starttime) <= 0
+            or identity.get("starttime") != starttime or identity.get("state") in (None, "Z")):
+        raise RuntimeError("CPU leaf phase requires the accepted 64 TiB AS / 32 GiB DATA main-process budget")
+    return report
+
+
+def _validate_cpu_leaf_cli_scope(args):
+    if (not getattr(args, "optimize_alignment", False)
+            or getattr(args, "prepared_data", None) is None
+            or getattr(args, "prepared_validation_index", None) is None
+            or getattr(args, "alignment_training_candidates", None) is None
+            or getattr(args, "molecule_input", "gine") != "gine"):
+        raise ValueError("CPU leaf phases are limited to prepared-data, prepared-validation, GINE candidate-supervision optimization")
+    if (getattr(args, "gpus", None) is not None or getattr(args, "gpu", None) not in (0, 1)
+            or getattr(args, "device", None) != f"cuda:{getattr(args, 'gpu', None)}"
+            or getattr(args, "gpu_claim_root", None) is not None):
+        raise ValueError("CPU leaf phases require one explicit physical GPU binding and do not acquire GPU claims")
+    if (getattr(args, "alignment_continuation", None) is not None
+            or any(value is not None for value in _continuation_cli_values(args))
+            or getattr(args, "candidate_distillation_manifest", None) is not None
+            or getattr(args, "candidate_partition_correction", False)
+            or getattr(args, "score_pool_training", False)
+            or getattr(args, "score_pool_training_input", None) is not None
+            or getattr(args, "score_pool_graph_cache", None) is not None
+            or getattr(args, "alignment_batching", None) is not None
+            or getattr(args, "alignment_mol_augmentation", None) is not None):
+        raise ValueError("CPU leaf phases reject continuation, distillation, score-pool, partition, and training overrides")
+    unsupported_inputs = (
+        "fingerprint_training_index", "training_fingerprint_cache", "validation_fingerprint_cache",
+        "baseline_fingerprint_cache", "spectrum_metadata_cache", "spectrum_condition_cache",
+        "spectrum_target_cache", "spectrum_pretraining_input", "prepared_spectrum_pretraining",
+        "baseline_spectrum_metadata_cache", "baseline_spectrum_condition_cache",
+    )
+    if any(getattr(args, name, None) is not None for name in unsupported_inputs):
+        raise ValueError("CPU leaf phases reject fingerprint, conditioned-spectrum, and pretraining inputs")
+
+
+def _validate_cpu_leaf_manifest_scope(manifest):
+    runtime = manifest.get("runtime_config", {})
+    model = runtime.get("model", {})
+    align = runtime.get("train", {}).get("align", {})
+    candidate = align.get("candidate_supervision", {})
+    score_pool = align.get("score_pool_training", {})
+    stages = manifest.get("stages", [])
+    stage_names = [stage.get("name") for stage in stages if isinstance(stage, dict)]
+    if (model.get("type", "gine") != "gine" or candidate.get("enabled") is not True
+            or score_pool.get("enabled", False)
+            or not isinstance(manifest.get("candidate_training_input"), dict)
+            or align.get("metric_for_best") != "validation_top1_then_mrr"
+            or stage_names != ["import_v15", "import_validation", "baseline_validation", "alignment42"]
+            or "spectrum_pretraining" in manifest):
+        raise ValueError("Preflight manifest is outside the prepared GINE candidate-supervision/A34 scope")
+
+
+def _cpu_leaf_source_binding(manifest=None):
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=all"], cwd=ROOT, text=True).strip()
+    if status:
+        raise ValueError("CPU leaf phases require a clean fixed source worktree")
+    if manifest is not None and commit != manifest.get("git_commit"):
+        raise ValueError("Current source commit differs from the bound preflight manifest")
+    files = {}
+    for relative in _CPU_LEAF_SOURCE_FILES:
+        path = ROOT / relative
+        files[relative] = {"bytes": path.stat().st_size, "sha256": sha256_file(path)}
+    config_path = Path(os.environ.get("SPECEMBEDDING_CONFIG", DEFAULT_CONFIG_PATH)).resolve(strict=True)
+    config_sha256 = sha256_file(config_path)
+    if manifest is not None and (manifest.get("source_config") != str(config_path)
+                                 or manifest.get("source_config_sha256") != config_sha256):
+        raise ValueError("Active source configuration differs from the bound preflight manifest")
+    return {"git_commit": commit, "worktree_clean": True, "files": files,
+            "source_config": {"path": str(config_path), "bytes": config_path.stat().st_size,
+                              "sha256": config_sha256}}
+
+
+def _cpu_leaf_manifest_binding(path, manifest, digest):
+    return {
+        "path": str(path.resolve()),
+        "sha256": digest,
+        "git_commit": manifest["git_commit"],
+        "source_config_sha256": manifest["source_config_sha256"],
+        "runtime_config_sha256": _json_digest(manifest["runtime_config"]),
+        "inputs_sha256": _json_digest(manifest["inputs"]),
+        "stages_sha256": _json_digest(manifest["stages"]),
+    }
+
+
+def _write_json_exclusive(path, value):
+    path = Path(path)
+    if path.parent.is_symlink() or (path.parent.exists() and not path.parent.is_dir()):
+        raise ValueError("Exclusive JSON output parent must be a regular directory: %s" % path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(".%s.%s.tmp" % (path.name, os.getpid()))
+    encoded = (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _cpu_leaf_generated_payloads(manifest):
+    """Return the exact bytes written by execute() for its pinned runtime inputs."""
+    if not isinstance(manifest.get("runtime_config"), dict):
+        raise ValueError("Preflight runtime configuration must be a JSON object")
+    candidate = manifest.get("candidate_training_input")
+    if not isinstance(candidate, dict):
+        raise ValueError("A34 preflight is missing its candidate training input")
+    return {
+        "runtime_params.yaml": yaml.safe_dump(manifest["runtime_config"], sort_keys=False).encode("utf-8"),
+        "candidate_training_input.json": (
+            json.dumps(candidate, ensure_ascii=False, indent=2) + "\n"
+        ).encode("utf-8"),
+    }
+
+
+def _write_bytes_exclusive(path, payload):
+    path = Path(path)
+    if path.parent.is_symlink() or (path.parent.exists() and not path.parent.is_dir()):
+        raise ValueError("Exclusive artifact output parent must be a regular directory: %s" % path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _write_cpu_leaf_generated_artifacts(args, manifest):
+    result = {}
+    for name, payload in _cpu_leaf_generated_payloads(manifest).items():
+        path = args.output_root / name
+        _write_bytes_exclusive(path, payload)
+        result[name] = {"path": str(path), "bytes": len(payload), "sha256": sha256_file(path)}
+    return result
+
+
+def _verify_cpu_leaf_generated_artifacts(args, manifest):
+    result = {}
+    for name, expected in _cpu_leaf_generated_payloads(manifest).items():
+        path = args.output_root / name
+        if path.is_symlink() or not path.is_file():
+            raise FileNotFoundError("Pinned CPU leaf artifact is missing or is not a regular file: %s" % path)
+        observed = path.read_bytes()
+        if observed != expected:
+            raise ValueError("Pinned CPU leaf artifact bytes differ from preflight: %s" % name)
+        result[name] = {"path": str(path), "bytes": len(observed), "sha256": sha256_file(path)}
+    return result
+
+
+def _read_complete_cpu_leaf_receipt(args, phase, manifest_digest):
+    path = args.output_root / "cpu_leaf_receipts" / (phase + ".json")
+    if path.is_symlink() or not path.is_file():
+        raise FileNotFoundError("Required completed CPU leaf receipt is missing: %s" % phase)
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    if (receipt.get("state") != "complete" or receipt.get("phase") != phase
+            or receipt.get("preflight", {}).get("sha256") != manifest_digest):
+        raise ValueError("Required CPU leaf phase receipt is incomplete or bound to another preflight: %s" % phase)
+    return receipt
+
+
+def _verify_cpu_leaf_imported_outputs(args, manifest, manifest_digest, generated_artifacts):
+    data_receipt = _read_complete_cpu_leaf_receipt(args, "import_v15", manifest_digest)
+    data_path = args.output_root / "data" / "MassSpecGym"
+    data_manifest = data_path / "dataset_manifest.json"
+    prepared_input = manifest.get("prepared_input") or {}
+    if data_manifest.is_symlink() or not data_manifest.is_file():
+        raise FileNotFoundError("Imported v1.5 dataset manifest is missing or is not a regular file")
+    if sha256_file(data_manifest) != prepared_input.get("manifest_sha256"):
+        raise ValueError("Imported v1.5 dataset manifest differs from the pinned prepared input")
+    data_report = verify_dataset(
+        data_path, config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices)
+    if data_receipt.get("result", {}).get("target_audit") != data_report["target_audit"]:
+        raise ValueError("Imported v1.5 dataset differs from its completed CPU import receipt")
+
+    validation_receipt = _read_complete_cpu_leaf_receipt(args, "import_validation", manifest_digest)
+    validation_path = args.output_root / "validation" / "mass_val_topk256.pt"
+    validation_binding = prepared_validation_input(
+        validation_path, data_path, config.fulltrain.expected_counts.to_dict(),
+        config.fulltrain.exclude_val_query_indices, config.data.tokenizer.to_dict())
+    prepared_validation = manifest.get("prepared_validation") or {}
+    for key in ("sha256", "receipt_sha256"):
+        if validation_binding.get(key) != prepared_validation.get(key):
+            raise ValueError("Imported validation index differs from the pinned prepared index: %s" % key)
+    validation_audit = _audit_validation_index_output(args)
+    if (validation_audit.get("sha256") != validation_binding.get("sha256")
+            or validation_receipt.get("result", {}).get("audit") != validation_audit):
+        raise ValueError("Imported validation index differs from its completed CPU import receipt")
+    return {
+        "runtime_artifacts": generated_artifacts,
+        "prepared_input": {"manifest_sha256": sha256_file(data_manifest),
+                           "target_audit": data_report["target_audit"]},
+        "prepared_validation": validation_binding,
+    }
+
+
+def _cpu_leaf_output_checks(args, phase, receipt_path):
+    if receipt_path.exists() or receipt_path.is_symlink():
+        raise FileExistsError("Refusing existing CPU leaf phase receipt: %s" % receipt_path)
+    imported_data = args.output_root / "data" / "MassSpecGym"
+    if phase == "import_v15" and (imported_data.exists() or imported_data.is_symlink()):
+        raise FileExistsError("Refusing to overwrite imported v1.5 dataset")
+    if phase == "import_validation":
+        destination = args.output_root / "validation" / "mass_val_topk256.pt"
+        if destination.exists() or destination.with_suffix(".json").exists():
+            raise FileExistsError("Refusing to overwrite imported validation index")
+    if phase == "preflight":
+        for name in ("runtime_params.yaml", "candidate_training_input.json"):
+            path = args.output_root / name
+            if path.exists() or path.is_symlink():
+                raise FileExistsError("Refusing to overwrite CPU leaf preflight artifact: %s" % name)
+
+
+def _run_cpu_leaf_action(args, manifest, phase):
+    if phase == "preflight":
+        return {"preflight_written": True,
+                "generated_artifacts": _write_cpu_leaf_generated_artifacts(args, manifest)}
+    if phase == "import_v15":
+        import_prepared_dataset(
+            args.prepared_data, args.output_root / "data" / "MassSpecGym", manifest["prepared_input"],
+            config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices)
+        data_report = verify_dataset(args.output_root / "data" / "MassSpecGym",
+                                     config.fulltrain.expected_counts.to_dict(),
+                                     config.fulltrain.exclude_val_query_indices)
+        return {"target_audit": data_report["target_audit"]}
+    if phase == "import_validation":
+        imported = import_validation_index(
+            args.prepared_validation_index, args.output_root / "validation" / "mass_val_topk256.pt",
+            manifest["prepared_validation"], args.output_root / "data" / "MassSpecGym",
+            config.fulltrain.expected_counts.to_dict(), config.fulltrain.exclude_val_query_indices,
+            config.data.tokenizer.to_dict())
+        return {"imported_validation": imported, "audit": _audit_validation_index_output(args)}
+    if phase == "audit_baseline":
+        return _audit_baseline_completion(args, manifest)
+    if phase in ("check_before_baseline", "check_before_alignment"):
+        raise RuntimeError("Pre-dispatch checks require the bound manifest digest")
+    if phase == "audit_alignment":
+        audit, selection_summary = _audit_alignment_completion(args, manifest)
+        return {"audit": audit, "retrieval_selection": selection_summary}
+    raise ValueError("Unknown CPU leaf phase: %s" % phase)
+
+
+def _run_cpu_leaf_phase(args):
+    phase = getattr(args, "cpu_leaf_phase", None)
+    if phase not in _CPU_LEAF_PHASES:
+        raise ValueError("A valid --cpu-leaf-phase is required")
+    if getattr(args, "dry_run", False):
+        raise ValueError("CPU leaf phases cannot be combined with --dry-run")
+    if getattr(args, "write_preflight", False) and phase != "preflight":
+        raise ValueError("--write-preflight can only accompany --cpu-leaf-phase preflight")
+
+    # This is deliberately the first phase operation: no preflight, import, or audit runs
+    # unless the direct payload has the accepted finite main-process limits and identity.
+    guard_before = _cpu_leaf_guard_report()
+    args.output_root.mkdir(parents=True, exist_ok=True)
+    lock_path = args.output_root / ".runner.lock"
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            receipt_dir = args.output_root / "cpu_leaf_receipts"
+            receipt_path = receipt_dir / (phase + ".json")
+            if receipt_dir.is_symlink() or (receipt_dir.exists() and not receipt_dir.is_dir()):
+                raise ValueError("CPU leaf receipt path must be a regular directory")
+            manifest_path = args.output_root / "inputs_and_commands.json"
+            expected_digest = getattr(args, "cpu_leaf_manifest_sha256", None)
+            _cpu_leaf_output_checks(args, phase, receipt_path)
+            _validate_cpu_leaf_cli_scope(args)
+            if expected_digest is not None and (len(expected_digest) != 64
+                    or any(char not in "0123456789abcdef" for char in expected_digest)):
+                raise ValueError("--cpu-leaf-manifest-sha256 must be a lowercase SHA-256 digest")
+
+            source_before = _cpu_leaf_source_binding()
+            if phase == "preflight" and not manifest_path.exists():
+                if expected_digest is not None:
+                    raise FileNotFoundError("Cannot bind a missing preflight manifest to the supplied SHA-256")
+                manifest = preflight(args)
+                _validate_cpu_leaf_manifest_scope(manifest)
+                if source_before["git_commit"] != manifest.get("git_commit"):
+                    raise ValueError("Preflight source commit differs from the protected leaf source")
+                _write_json_exclusive(manifest_path, manifest)
+            else:
+                if manifest_path.is_symlink() or not manifest_path.is_file():
+                    raise FileNotFoundError("Bound preflight manifest is missing or is not a regular file")
+                if expected_digest is None:
+                    raise ValueError("Existing preflight manifest requires explicit --cpu-leaf-manifest-sha256")
+                observed_digest = sha256_file(manifest_path)
+                if observed_digest != expected_digest:
+                    raise ValueError("Preflight manifest SHA-256 differs from the explicit phase binding")
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if not isinstance(manifest, dict):
+                    raise ValueError("Bound preflight manifest must be a JSON object")
+                _validate_cpu_leaf_manifest_scope(manifest)
+                if _json_normalized(preflight(args)) != manifest:
+                    raise ValueError("Current preflight inputs/source/config differ from the bound manifest")
+
+            manifest_digest = sha256_file(manifest_path)
+            if expected_digest is not None and manifest_digest != expected_digest:
+                raise ValueError("Preflight manifest changed before the CPU leaf phase")
+            manifest_binding = _cpu_leaf_manifest_binding(manifest_path, manifest, manifest_digest)
+            generated_before = None
+            if phase != "preflight":
+                generated_before = _verify_cpu_leaf_generated_artifacts(args, manifest)
+                preflight_receipt = _read_complete_cpu_leaf_receipt(args, "preflight", manifest_digest)
+                if preflight_receipt.get("generated_artifacts") != generated_before:
+                    raise ValueError("Generated runtime/candidate artifacts differ from the completed preflight receipt")
+            started_at = now()
+            if phase in ("check_before_baseline", "check_before_alignment"):
+                result = _verify_cpu_leaf_imported_outputs(
+                    args, manifest, manifest_digest, generated_before)
+                if phase == "check_before_alignment":
+                    baseline_receipt = _read_complete_cpu_leaf_receipt(args, "audit_baseline", manifest_digest)
+                    baseline_audit = _audit_baseline_completion(args, manifest)
+                    if baseline_receipt.get("result") != baseline_audit:
+                        raise ValueError("Baseline validation outputs differ from their completed CPU audit receipt")
+                    result["baseline_validation"] = baseline_audit
+            else:
+                result = _run_cpu_leaf_action(args, manifest, phase)
+            generated_after = _verify_cpu_leaf_generated_artifacts(args, manifest)
+            if generated_before is not None and generated_after != generated_before:
+                raise ValueError("Pinned runtime/candidate artifacts changed during the CPU leaf phase")
+            if _json_normalized(preflight(args)) != manifest:
+                raise ValueError("Preflight inputs/source/config changed during the CPU leaf phase")
+            if sha256_file(manifest_path) != manifest_digest:
+                raise ValueError("Preflight manifest bytes changed during the CPU leaf phase")
+            source_after = _cpu_leaf_source_binding(manifest)
+            if source_after != source_before:
+                raise ValueError("Source/config fingerprints changed during the CPU leaf phase")
+            guard_after = _cpu_leaf_guard_report()
+            receipt = {
+                "schema_version": 1,
+                "state": "complete",
+                "phase": phase,
+                "started_at": started_at,
+                "completed_at": now(),
+                "main_identity": {"pid": os.getpid(), "starttime": os.environ.get("SPECEMBED_MEMORY_BUDGET_MAIN_STARTTIME"),
+                                  "sid": os.getsid(0), "session_id": os.getsid(0)},
+                "memory_guard_before": guard_before,
+                "memory_guard_after": guard_after,
+                "preflight": manifest_binding,
+                "generated_artifacts": generated_after,
+                "source_binding": source_after,
+                "result": result,
+            }
+            _write_json_exclusive(receipt_path, receipt)
+            return receipt
+        except BaseException as error:
+            failure = {
+                "schema_version": 1,
+                "state": "failed",
+                "phase": phase,
+                "failed_at": now(),
+                "main_identity": {"pid": os.getpid(), "starttime": os.environ.get("SPECEMBED_MEMORY_BUDGET_MAIN_STARTTIME"),
+                                  "sid": os.getsid(0), "session_id": os.getsid(0)},
+                "memory_guard_before": guard_before,
+                "preflight_binding": {"path": str(args.output_root / "inputs_and_commands.json"),
+                                      "requested_sha256": getattr(args, "cpu_leaf_manifest_sha256", None)},
+                "error": {"type": type(error).__name__, "message": str(error)},
+            }
+            try:
+                _write_json_exclusive(receipt_path, failure)
+            except (FileExistsError, OSError):
+                pass
+            raise
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
 def execute(args, manifest):
     gpu_claim_root = getattr(args, "gpu_claim_root", None)
     if gpu_claim_root is not None:
@@ -1449,53 +1923,13 @@ def execute(args, manifest):
             elif stage['name'] in ('audit_spectrum_pretraining', 'import_spectrum_pretraining'):
                 _, progress['audit'] = read_planned_pretraining(manifest['spectrum_pretraining'], manifest['runtime_config'])
             elif stage["name"] == "alignment42":
-                progress["audit"] = audit_alignment(args, manifest["runtime_config"]["train"]["align"],
-                                                    manifest["runtime_config"]["augmentation"])
-                if getattr(args, "optimize_alignment", False):
-                    selection = json.loads((args.output_root / "alignment42_topk256" / "alignment_selection.json").read_text())
-                    from SpecEmbedding.utils.fingerprint_alignment_inputs import audit_model_fingerprint_inputs
-                    if selection['model_config'] != manifest['runtime_config']['model']:
-                        raise ValueError('Trained model construction differs from preflight')
-                    fp_report, fp_hashes = audit_model_fingerprint_inputs(
-                        manifest, selection, args.output_root / 'data/MassSpecGym',
-                        args.output_root / 'validation/mass_val_topk256.pt')
-                    if fp_report is not None:
-                        progress['audit']['fingerprint_inputs'] = fp_report
-                        progress['audit']['fingerprint_artifact_sha256'] = fp_hashes
-                    summary = selection["stages"]["stage2"]
-                    if (summary["metric_for_best"] != "validation_top1_then_mrr"
-                            or summary["best_retrieval"]["queries"] != config.fulltrain.expected_counts.val - len(config.fulltrain.exclude_val_query_indices)):
-                        raise ValueError("Alignment retrieval checkpoint-selection audit failed")
-                    progress["retrieval_selection"] = summary
-                    training_graph_cache = (None if selection['model_config'].get('type', 'gine') == 'fingerprint'
-                                            else manifest.get('validation_graph_cache'))
-                    if selection.get("validation_graph_cache") != training_graph_cache:
-                        raise ValueError("Training used a different validation graph cache")
+                progress["audit"], selection_summary = _audit_alignment_completion(args, manifest)
+                if selection_summary is not None:
+                    progress["retrieval_selection"] = selection_summary
             elif stage["name"] in ("prepare_validation", "import_validation"):
-                receipt = json.loads((args.output_root / "validation" / "mass_val_topk256.json").read_text())
-                if (receipt["sha256"] != sha256_file(args.output_root / "validation" / "mass_val_topk256.pt")
-                        or receipt["queries"] != config.fulltrain.expected_counts.val - len(config.fulltrain.exclude_val_query_indices)):
-                    raise ValueError("Validation index preparation audit failed")
-                progress["audit"] = receipt
+                progress["audit"] = _audit_validation_index_output(args)
             elif stage["name"] == "baseline_validation":
-                progress["audit"] = json.loads((args.output_root / "baseline_validation" / "metrics.json").read_text())
-                if progress["audit"]["checkpoint_sha256"] != manifest["inputs"]["baseline_checkpoint"]["sha256"]:
-                    raise ValueError("Baseline checkpoint changed")
-                baseline_graph_cache = (None if manifest.get('checkpoint_model', {}).get('model_type') == 'fingerprint'
-                                        else manifest.get('validation_graph_cache'))
-                if progress["audit"].get("validation_graph_cache") != baseline_graph_cache:
-                    raise ValueError("Baseline used a different validation graph cache")
-                if progress['audit'].get('checkpoint_model') != manifest.get('checkpoint_model'):
-                    raise ValueError('Baseline model construction changed after preflight')
-                if progress['audit'].get('spectrum_metadata') != manifest.get('baseline_spectrum_metadata'):
-                    raise ValueError('Baseline adduct inputs changed after preflight')
-                if progress['audit'].get('spectrum_condition_metadata') != manifest.get('baseline_spectrum_condition_metadata'):
-                    raise ValueError('Baseline global spectrum condition inputs changed after preflight')
-                baseline_fingerprint = manifest.get('baseline_fingerprint_input')
-                if progress['audit'].get('validation_fingerprint_cache') != (
-                    baseline_fingerprint['cache'] if baseline_fingerprint else None
-                ):
-                    raise ValueError('Baseline fingerprint inputs changed after preflight')
+                progress["audit"] = _audit_baseline_completion(args, manifest)
             else:
                 rerank = json.loads((args.output_root / "rerank_topk256" / "status.json").read_text())
                 validate_baseline_completion(rerank)
@@ -1583,6 +2017,10 @@ def main(argv=None):
                         help='Audited complete train graph cache used by the A22 refresh scorer')
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--write-preflight", action="store_true")
+    parser.add_argument("--cpu-leaf-phase", choices=_CPU_LEAF_PHASES,
+                        help="Run one protected CPU preflight/import/audit phase; never dispatches a GPU stage")
+    parser.add_argument("--cpu-leaf-manifest-sha256",
+                        help="Explicit SHA-256 binding for an existing inputs_and_commands.json")
     args = parser.parse_args(argv)
     if args.gpu_claim_root is not None:
         if not args.optimize_alignment:
@@ -1660,6 +2098,14 @@ def main(argv=None):
         parser.error("--alignment-batching requires --optimize-alignment")
     if args.alignment_mol_augmentation is not None and not args.optimize_alignment:
         parser.error("--alignment-mol-augmentation requires --optimize-alignment")
+    if args.cpu_leaf_phase is not None:
+        receipt = _run_cpu_leaf_phase(args)
+        print(json.dumps({"state": receipt["state"], "phase": receipt["phase"],
+                          "receipt": str(args.output_root / "cpu_leaf_receipts" / (receipt["phase"] + ".json")),
+                          "preflight_sha256": receipt["preflight"]["sha256"]}, sort_keys=True))
+        return 0
+    if args.cpu_leaf_manifest_sha256 is not None:
+        parser.error("--cpu-leaf-manifest-sha256 requires --cpu-leaf-phase")
     manifest = preflight(args)
     if args.dry_run:
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
