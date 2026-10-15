@@ -189,6 +189,61 @@ def test_linux_proc_reader_classifies_status_race_to_zombie_as_gone(tmp_path, mo
     assert calls == [4242, 4242]
 
 
+def test_linux_proc_reader_rechecks_all_missing_status_fields_until_recovered(tmp_path, monkeypatch):
+    _fake_proc_tree(tmp_path)
+    status_path = tmp_path / "4242" / "status"
+    status_path.write_text("Name:\tsynthetic\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    calls = []
+
+    def read_identity(pid):
+        calls.append(pid)
+        # The first identity check after the failed status read still proves
+        # the same live process; make its next status read represent recovery.
+        if len(calls) == 2:
+            status_path.write_text(
+                "Name:\tsynthetic\nVmRSS:\t2048 kB\nVmData:\t4096 kB\nVmSize:\t8192 kB\n",
+                encoding="ascii",
+            )
+        return live
+
+    monkeypatch.setattr(reader, "read_identity", read_identity)
+
+    process = reader.read_process(4242)
+
+    assert process.identity == live
+    assert process.vmdata_bytes == 4 * MIB
+    assert calls == [4242, 4242, 4242, 4242]
+
+
+@pytest.mark.parametrize("terminal", ["zombie", "gone"])
+def test_linux_proc_reader_classifies_retry_as_terminal_only_after_rechecking_identity(
+    tmp_path, monkeypatch, terminal
+):
+    _fake_proc_tree(tmp_path)
+    (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    zombie = ProcessIdentity(4242, 1, 4242, 777, "Z")
+    calls = []
+
+    def read_identity(pid):
+        calls.append(pid)
+        if len(calls) < 3:
+            return live
+        if terminal == "gone":
+            raise ProcessGone()
+        return zombie
+
+    monkeypatch.setattr(reader, "read_identity", read_identity)
+
+    with pytest.raises(ProcessGone):
+        reader.read_process(4242)
+
+    assert calls == [4242, 4242, 4242]
+
+
 def test_linux_proc_reader_keeps_missing_status_fields_as_live_failure(tmp_path, monkeypatch):
     _fake_proc_tree(tmp_path)
     (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\nVmRSS:\t2048 kB\n", encoding="ascii")
@@ -209,6 +264,68 @@ def test_linux_proc_reader_keeps_missing_status_fields_as_live_failure(tmp_path,
     assert calls == [4242, 4242]
 
 
+def test_linux_proc_reader_fails_if_all_missing_fields_persist_until_retry_deadline(
+    tmp_path, monkeypatch
+):
+    _fake_proc_tree(tmp_path)
+    (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    monkeypatch.setattr(reader, "read_identity", lambda _pid: live)
+    monkeypatch.setattr(memory_budget, "PROC_STATUS_RETRY_TIMEOUT_SECONDS", 0.025)
+    monkeypatch.setattr(memory_budget, "PROC_STATUS_RETRY_INTERVAL_SECONDS", 0.005)
+    started = time.monotonic()
+
+    with pytest.raises(MemoryBudgetError, match="bounded status recheck"):
+        reader.read_process(4242)
+
+    assert time.monotonic() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    ("recovered_status", "error_match"),
+    [
+        ("Name:\tsynthetic\nVmRSS:\t2048 kB\n", "missing VmData, VmSize"),
+        ("Name:\tsynthetic\nVmRSS:\tinvalid kB\n", "invalid VmRSS"),
+    ],
+)
+def test_linux_proc_reader_does_not_retry_partial_or_malformed_recovery(
+    tmp_path, monkeypatch, recovered_status, error_match
+):
+    _fake_proc_tree(tmp_path)
+    status_path = tmp_path / "4242" / "status"
+    status_path.write_text("Name:\tsynthetic\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    calls = []
+
+    def read_identity(pid):
+        calls.append(pid)
+        if len(calls) == 2:
+            status_path.write_text(recovered_status, encoding="ascii")
+        return live
+
+    monkeypatch.setattr(reader, "read_identity", read_identity)
+
+    with pytest.raises(MemoryBudgetError, match=error_match):
+        reader.read_process(4242)
+
+    assert calls == [4242, 4242, 4242, 4242]
+
+
+def test_linux_proc_reader_rejects_identity_replacement_during_all_missing_retry(tmp_path, monkeypatch):
+    _fake_proc_tree(tmp_path)
+    (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\n", encoding="ascii")
+    reader = LinuxProcReader(str(tmp_path))
+    live = ProcessIdentity(4242, 1, 4242, 777, "S")
+    replacement = ProcessIdentity(4242, 1, 4242, 778, "S")
+    identities = iter((live, live, replacement))
+    monkeypatch.setattr(reader, "read_identity", lambda _pid: next(identities))
+
+    with pytest.raises(MemoryBudgetError, match="identity changed during bounded status recheck"):
+        reader.read_process(4242)
+
+
 def test_linux_proc_reader_fails_closed_if_identity_changes_during_bad_status(tmp_path, monkeypatch):
     _fake_proc_tree(tmp_path)
     (tmp_path / "4242" / "status").write_text("Name:\tsynthetic\nVmRSS:\t2048 kB\n", encoding="ascii")
@@ -221,6 +338,46 @@ def test_linux_proc_reader_fails_closed_if_identity_changes_during_bad_status(tm
 
     with pytest.raises(MemoryBudgetError, match="identity changed"):
         reader.read_process(4242)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or not Path("/proc").is_dir(), reason="Linux fork stress")
+def test_linux_proc_reader_repeatedly_observes_real_fork_exit_transitions():
+    reader = LinuxProcReader()
+    for _ in range(32):
+        read_fd, write_fd = os.pipe()
+        child = os.fork()
+        if child == 0:
+            os.close(write_fd)
+            os.read(read_fd, 1)
+            os.close(read_fd)
+            os._exit(0)
+        os.close(read_fd)
+        completed = False
+        try:
+            initial = reader.read_process(child)
+            assert initial.identity.pid == child
+            assert initial.identity.state != "Z"
+            os.write(write_fd, b"x")
+            os.close(write_fd)
+            write_fd = -1
+            deadline = time.monotonic() + 1.0
+            while time.monotonic() < deadline:
+                try:
+                    snapshot = reader.read_process(child)
+                except ProcessGone:
+                    completed = True
+                    break
+                assert snapshot.identity.pid == child
+                if snapshot.identity.state == "Z":
+                    completed = True
+                    break
+            assert completed, "fork child did not reach a terminal /proc state"
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            waited, status = os.waitpid(child, 0)
+        assert waited == child
+        assert os.waitstatus_to_exitcode(status) == 0
 
 
 def test_positive_finite_rlimit_accepts_linux_finite_values_and_rejects_overflow():

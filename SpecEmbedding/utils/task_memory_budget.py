@@ -22,7 +22,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 PROTOCOL_ENV = "SPECEMBED_MEMORY_BUDGET_PROTOCOL"
 REGISTER_FD_ENV = "SPECEMBED_MEMORY_BUDGET_REGISTER_FD"
@@ -51,6 +51,9 @@ SENTINEL_DATA_BYTES = 32 * MIB
 SENTINEL_STALE_SECONDS = 5.0
 SENTINEL_POLL_SECONDS = 0.25
 SENTINEL_STOP_TIMEOUT_SECONDS = 2.0
+PROC_STATUS_RETRY_TIMEOUT_SECONDS = 0.25
+PROC_STATUS_RETRY_INTERVAL_SECONDS = 0.01
+_PROC_MEMORY_STATUS_FIELDS = frozenset(("VmRSS", "VmData", "VmSize"))
 _PIDFD_OPEN_SYSCALL_BY_ARCH = {
     "x86_64": 434,
     "amd64": 434,
@@ -67,6 +70,14 @@ class MemoryBudgetError(RuntimeError):
 
 class ProcessGone(Exception):
     """A process disappeared during a /proc lookup."""
+
+
+class _MissingProcStatusFields(MemoryBudgetError):
+    def __init__(self, pid: int, missing: Iterable[str]) -> None:
+        self.missing = frozenset(missing)
+        super().__init__(
+            "missing %s in live /proc/%d/status" % (", ".join(sorted(self.missing)), pid)
+        )
 
 
 @dataclass(frozen=True)
@@ -190,11 +201,9 @@ def _parse_kb_status(raw: str, pid: int) -> Tuple[int, int, int]:
             values[key] = int(pieces[0], 10) * 1024
         except ValueError as error:
             raise MemoryBudgetError("invalid %s in /proc/%d/status" % (key, pid)) from error
-    missing = {"VmRSS", "VmData", "VmSize"}.difference(values)
+    missing = _PROC_MEMORY_STATUS_FIELDS.difference(values)
     if missing:
-        raise MemoryBudgetError(
-            "missing %s in live /proc/%d/status" % (", ".join(sorted(missing)), pid)
-        )
+        raise _MissingProcStatusFields(pid, missing)
     return values["VmRSS"], values["VmData"], values["VmSize"]
 
 
@@ -271,17 +280,47 @@ class LinuxProcReader:
         if identity_before.state == "Z":
             return ProcessSnapshot(identity_before, 0, 0, 0, None, None, None, None)
         base = self.proc_root / str(pid)
-        try:
-            status = (base / "status").read_text(encoding="ascii")
-            limits = (base / "limits").read_text(encoding="ascii")
-            vmrss, vmdata, vmsize = _parse_kb_status(status, pid)
-            as_soft, as_hard, data_soft, data_hard = _parse_proc_limits(limits, pid)
-        except (OSError, UnicodeError, MemoryBudgetError) as error:
-            if self._details_failure_is_terminal(pid, identity_before, error):
-                raise ProcessGone() from error
-            if isinstance(error, MemoryBudgetError):
-                raise
-            raise MemoryBudgetError("cannot read live process %d details: %s" % (pid, error)) from error
+        retry_deadline: Optional[float] = None
+        retried_missing_status = False
+        while True:
+            if retried_missing_status:
+                current = self.read_identity(pid)
+                if not _identity_matches(current, identity_before):
+                    raise MemoryBudgetError(
+                        "PID %d identity changed during bounded status recheck" % pid
+                    )
+                if current.state == "Z":
+                    raise ProcessGone()
+            try:
+                status = (base / "status").read_text(encoding="ascii")
+                vmrss, vmdata, vmsize = _parse_kb_status(status, pid)
+                limits = (base / "limits").read_text(encoding="ascii")
+                as_soft, as_hard, data_soft, data_hard = _parse_proc_limits(limits, pid)
+            except _MissingProcStatusFields as error:
+                if error.missing != _PROC_MEMORY_STATUS_FIELDS:
+                    if self._details_failure_is_terminal(pid, identity_before, error):
+                        raise ProcessGone() from error
+                    raise
+                if retry_deadline is None:
+                    retry_deadline = time.monotonic() + PROC_STATUS_RETRY_TIMEOUT_SECONDS
+                if self._details_failure_is_terminal(pid, identity_before, error):
+                    raise ProcessGone() from error
+                remaining = retry_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise MemoryBudgetError(
+                        "%s; all memory fields remained absent through the bounded status recheck"
+                        % error
+                    ) from error
+                retried_missing_status = True
+                time.sleep(min(PROC_STATUS_RETRY_INTERVAL_SECONDS, remaining))
+                continue
+            except (OSError, UnicodeError, MemoryBudgetError) as error:
+                if self._details_failure_is_terminal(pid, identity_before, error):
+                    raise ProcessGone() from error
+                if isinstance(error, MemoryBudgetError):
+                    raise
+                raise MemoryBudgetError("cannot read live process %d details: %s" % (pid, error)) from error
+            break
         pss_bytes = None
         pss_error = None
         if include_pss:
@@ -299,6 +338,10 @@ class LinuxProcReader:
                 pss_error = str(error)
         identity_after = self.read_identity(pid)
         if identity_after.key() != identity_before.key():
+            if retried_missing_status:
+                raise MemoryBudgetError(
+                    "PID %d identity changed while collecting metrics after bounded status recheck" % pid
+                )
             raise ProcessGone()
         return ProcessSnapshot(
             identity=identity_after,
