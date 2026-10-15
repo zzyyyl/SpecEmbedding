@@ -304,7 +304,12 @@ DataLoader worker4保持不变，记录CPU计量缺口；不新增CPU忙碌率�
 工具21项受限检查覆盖loader目录、自然负例、来源拒绝、LRU统计、seed42重建及真实
 截止时间包装契约；CPU02终态已通过，GPU阶段严格复用其指纹绑定的缓存观测，
 不再执行32批缓存窗口。完整验证03已结束，资源验收索引为`full_validation_acceptance_03.json`；
-GPU压力01已单次排队，入口`pressure_launch_01.json`及`pressure_monitor_01.log`，尚待实际验收。
+GPU压力01已完成，入口`pressure_launch_01.json`、`pressure_monitor_01.log`及
+`pressure_acceptance_01.json`。两variant各两次完整压力优化步及严格重载通过；CPU缓存窗口
+经指纹复用、没有重跑。A34/A12热步比1.5836，A34 allocated/reserved峰值6.062/7.844 GiB，
+设备进程结束快照8,498 MiB；不是连续物理峰值或全库最坏图保证。
+守卫88.090秒，整项采样RSS3.709 GiB、低频PSS3.685 GiB（9/85次采样），
+GNU time user86.36/system5.90/wall88.20秒。无DataLoader worker新建，CPU02四worker回执独立保留。
 
 只重建既有R3的128-query压力集合，先核对全部dataset/raw配对、候选与源码指纹，
 要求2,176图/114,437节点/237,562有向边与旧报告完全一致；图不增强，谱图anchor固定seed42。
@@ -330,6 +335,39 @@ main AS64 TiB/DATA32 GiB、worker DATA8 GiB、RSS停止48 GiB、子进程上限4
 实际RAM由守卫进程组RSS/PSS记录，CPU由GNU time累计时间补充；计划回执为A34资源根下
 `pressure_dispatch_01.json`、`pressure_guard_01/receipt.json`与`pressure_01/pressure_report.json`。
 仅压力资源结果，不是模型训练收益、完整验证或晋升决定。
+
+### A34正式单卡阶段预算草案
+
+准备、普通/压力完整优化步、完整fresh验证、保存重载及负例缓存容量观测现已通过；
+正式分阶段启动入口的保护适配与来源/配置冻结尚待验收，以下预算不构成已经派发。
+以单张RTX4090、B128/N100、最多16个自然负例、4个worker/prefetch2、线程1为前提；
+首项完整训练验收前不恢复双卡并发，不同时启动其他高内存准备。
+
+| 阶段 | 任务RSS估计GiB | 单卡显存估计GiB | 墙钟预算及依据 |
+| --- | --- | --- | --- |
+| 完整预检与已准备输入导入 | 8–16 | 0 | 3–10分钟；同输入准备实测约87秒，另计导入、哈希及阶段前复查 |
+| fresh A12完整验证 | 8–16 | 3–6 | 1–5分钟；同结构资源权重完整编码34.75秒，另计加载与输入核验；不复用其分数 |
+| 完整训练每轮 | 16–32 | 8–16 | 600–1,400秒；A12历史568.6–702.1秒、固定batchGPU成本比1.58–1.76，包含CPU吞吐不确定性，不能直接用GPU比值等同整轮 |
+| 训练中的完整验证 | 16–32 | 8–16 | 每轮40–100秒；A34 fresh完整检索35.52秒，另计contrastive验证与保留的训练/优化器/分配器状态 |
+| 保存及严格重载 | 8–24 | 8–16 | 每次1–10秒预算；资源模型实测约0.04/0.07秒，另计IO竞争及保留状态，不能用近零轮次代替 |
+| 完成审计、重新加载及固定分组预测 | 8–24 | 3–6（仅预测） | 合计0.5–2小时估计；完整候选输入/图已准备，仍需fresh parent、完整轨迹核验与Mass/Formula两模型预测，尚无本项完整实测 |
+
+合计每完整轮暂估约650–1,500秒，跑满既定100轮约18–42小时，加准备及最终核验预计
+约19–44小时；实际轮数由原patience5选优规则决定，不承诺提前停止，排队时间单列未知。
+这是相近实测外推，CPU/磁盘/其他用户负载可使时长超出范围，不能当完成时间保证。
+
+训练RAM上界额外覆盖四worker正例LRU尚未填满的增长、Python对象/allocator、四乘二预取
+和pinned副本，以及主进程保留的训练/验证数据、embedding和checkpoint临时量。
+负例LRU到10,000条实测张量31.9–38.4 MB/worker不能替代这些总量；正例10,000条cap
+未实测填满，32 GiB估计及48 GiB止损仍带不确定性。GPU8–16 GiB从压力reserved7.844 GiB
+外推，包含不同图形状和残留分配器；压力集合不是全库最坏batch，无OOM保证。
+
+每个CPU/GPU高资源阶段独立受保护：main AS64 TiB仅为CUDA虚拟地址兼容，DATA32 GiB，
+worker DATA8 GiB、RSS停止48 GiB、主机余量321 GiB、最多同时4个worker。绑定前瞬态仍
+按main32 GiB计，启动前保留160 GiB瞬态、系统128 GiB及控制/其他CPU32 GiB。
+GPU阶段仍显式cuda:0/既定UUID，20,000 MiB/30秒/连续120秒及派发前复查；
+完整pipeline不能嵌套在单个worker拓扑守卫中，各CPU预检/导入/审计与GPU阶段须分别
+作为直接payload验收，缺此适配或终态保护证据时不派发正式训练。
 
 ### GPU排队期间的独立CPU压力阶段
 

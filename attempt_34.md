@@ -72,30 +72,31 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 
 ## 资源、缓存与启动门槛
 
-RAM分阶段估计与完整资源验收：**尚未完成，不满足正式启动条件**。基础用户态保护及
+资源测量已通过，正式分阶段保护入口与配置/来源冻结**尚未完成，不满足正式启动条件**。基础用户态保护及
 生产CLI真实RSS止损、小型fork检查已通过，集中回执与限制见
 [保护验收](docs/unprivileged_memory_protection_zh.md#已完成的基础验收)。须继续覆盖准备、全部worker/预取、
 训练、完整验证及保存/重载，核验用户已接受的
 [用户态组合保护](docs/unprivileged_memory_protection_zh.md)；它不等价于独立cgroup总量硬限。
 先完成单卡验收；worker绑定前继承主进程限额的启动瞬态另计，不按稳态预算直接派发。
-GPU估计：**尚未完成**。仅一份`128×100×100×128` float32 pair张量就约625 MiB，
-这不是峰值，未包含中间激活、梯度和四层attention；参数少不代表内存便宜。
-时间估计：**尚未完成**。A12原27轮累计逐轮墙钟5.284小时只是历史参考，
-不包含准备、排队、fresh parent和审计，不能写为本项预计完成时间。
-三项估计、依据与范围及最终并发预算须在安全测量后回填，缺项则不排队。
+正式分阶段RAM/VRAM/时间预算集中于[单卡预算草案](docs/unprivileged_memory_protection_zh.md#a34正式单卡阶段预算草案)：
+训练RSS16–32 GiB、单卡显存8–16 GiB；每完整轮约650–1,500秒，跑满100轮含核验约
+19–44小时，GPU排队未知、early stopping不作保证。实际保护main DATA32 GiB/worker8 GiB、
+整组RSS停止48 GiB、主机余量321 GiB；仅第一张卡，分阶段入口须另验收。
+压力实测A34 allocated/reserved6.062/7.844 GiB，正例缓存容量及全库最坏batch仍有覆盖缺口，
+不将张量大小、单步成本比或主进程RSS当全程保证。
 CPU准备及极小CUDA兼容的先行预算集中于上述保护文档；它们不代替正式训练预算。
 资源入口`288cc8e`已具备完整输入绑定、相同batch的A12/A34完整step、严格保存/重载及
 完整验证资源测量；25项专项检查及配置层级修复的4项回归通过。CPU准备已完成完整输入核验：
 train194,119、有效val19,423，4个worker注册及退出通过。整项采样RSS峰值13.12 GiB，
 低频PSS峰值2.91 GiB（9次有效样本），总耗时93.314秒；RSS求和重复计入共享页，
 不是独占RAM或完整训练峰值。UUID表示修复后极小CUDA兼容已通过，且新来源完整准备03
-保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的下一阶段预算见
-[预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)，尚待实测。
+保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的预算与实测见
+[预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)。
 当前R6完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.7638，
-完整验证资源测量已通过，尚待GPU压力形状及全程缓存预算验收，未正式训练。相关预算见
+完整验证与GPU压力资源测量已通过，正式保护入口和预算冻结尚待验收，未正式训练。相关预算见
 [完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
 独立[压力与缓存测量](docs/unprivileged_memory_protection_zh.md#压力图与worker缓存增长预算)
-GPU测量尚未执行；正式启动还需该实测与完整验证，不能用静态检查替代。
+GPU测量已通过并绑定`pressure_acceptance_01.json`；不能将资源通过当模型收益。
 为利用GPU排队时间，图重建和四worker缓存窗口已作为独立CPU阶段先行测量，
 不构造模型或分数；RAM14–24 GiB、VRAM0、时间1–5分钟/截止900秒，保护与并发
 启动预算见[CPU压力阶段](docs/unprivileged_memory_protection_zh.md#gpu排队期间的独立cpu压力阶段)。
@@ -184,7 +185,7 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 完整验证资源测量 | 资源审计根下`full_validation_dispatch_01.json`、`full_validation_launch_01.json`及`full_validation_monitor_01.log`；01因资源入口误读图缓存回执字段在编码前失败，守卫及清理通过，`full_validation_guard_01/receipt.json`和`stderr.log`保留；`full_validation_01/`没有验证结果，CPU阶段汇总为`full_validation_cpu_time_01.txt`。修复及新来源验收前保持暂缓 |
 | 修复后完整验证测量 | 同根`full_validation_dispatch_02.json`、`full_validation_launch_02.json`、`full_validation_monitor_02.log`、`full_validation_guard_02/receipt.json`、`full_validation_02/`及`full_validation_cpu_time_02.txt`；02因worker注册转换限额检查失败，清理通过、输出为空，不是模型退步或OOM结论 |
 | 守卫修复后完整验证 | 同根`full_validation_dispatch_03.json`、`full_validation_launch_03.json`、`full_validation_monitor_03.log`、`full_validation_guard_03/receipt.json`、`full_validation_03/full_validation_resource.json`及`full_validation_acceptance_03.json`；计算核心仍R6、守卫`7010331`，两variant各完整编码827,600分子/19,423 query，已通过资源验收，无模型成绩 |
-| 压力与worker缓存测量 | 资源审计根下`pressure_dispatch_01.json`、`pressure_launch_01.json`、`pressure_guard_01/receipt.json`及`pressure_01/pressure_report.json`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，核心R6/外层守卫`7010331`；已单次排队，严格复用CPU02缓存观测，不改正式负例采样或旧绑定 |
+| 压力与worker缓存测量 | 资源审计根下`pressure_dispatch_01.json`、`pressure_launch_01.json`、`pressure_guard_01/receipt.json`、`pressure_01/pressure_report.json`及`pressure_acceptance_01.json`；工具`e2a6a0b`，核心R6/外层守卫`7010331`；已通过GPU压力资源验收，严格复用CPU02缓存观测，无模型成绩 |
 | 独立CPU压力测量 | 资源审计根下`cpu_pressure_dispatch_01.json`、`cpu_pressure_guard_01/receipt.json`、`stderr.log`及`cpu_pressure_time_01.txt`；工具`2b4b79f`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu-20261015/`，01在加载前失败，未生成压力报告 |
 | 修复后CPU压力测量 | 同根`cpu_pressure_dispatch_02.json`、`cpu_pressure_guard_02/receipt.json`、`cpu_pressure_02/pressure_report.json`、`cpu_pressure_time_02.txt`及`cpu_pressure_acceptance_02.json`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，已完成CPU资源验收，无模型结果 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
