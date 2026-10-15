@@ -2,7 +2,7 @@
 
 ## 状态与决定
 
-**训练中；暂无最终结果。** 本目标批次最多两个新增正式尝试，先评估A34，
+**训练中断，内存守卫读取异常待修复验收；暂无最终结果。** 本目标批次最多两个新增正式尝试，先评估A34，
 根据其完成结果再决定第二项；不同时恢复所有延后计划。A33继续按原成本决定暂缓。
 主机保护恢复条件见[OOM排查](analysis/host_oom_recovery_20261001.md)，未满足时不派发。
 
@@ -72,7 +72,7 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 
 ## 资源、缓存与启动门槛
 
-资源测量已通过，分阶段保护入口已实现并冻结；**正式完整输入和fresh parent验证/审计已通过，固定R9正式训练进程已启动**。基础用户态保护及
+资源测量已通过，分阶段保护入口已实现并冻结；**固定R9训练被守卫主动终止，全部进程清理通过，未自动重试**。基础用户态保护及
 生产CLI真实RSS止损、小型fork检查已通过，集中回执与限制见
 [保护验收](docs/unprivileged_memory_protection_zh.md#已完成的基础验收)。须继续覆盖准备、全部worker/预取、
 训练、完整验证及保存/重载，核验用户已接受的
@@ -93,7 +93,7 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的预算与实测见
 [预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)。
 当前R6完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.7638，
-完整验证与GPU压力资源测量已通过，正式保护入口、预算、完整CPU输入及fresh parent已验收，正式训练中。相关预算见
+完整验证与GPU压力资源测量已通过，正式保护入口、预算、完整CPU输入及fresh parent已验收；正式训练中断，修复验收前不重派发。相关预算见
 [完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
 独立[压力与缓存测量](docs/unprivileged_memory_protection_zh.md#压力图与worker缓存增长预算)
 GPU测量已通过并绑定`pressure_acceptance_01.json`；不能将资源通过当模型收益。
@@ -206,4 +206,11 @@ Top-1/5/10/20为17.335118%/40.724914%/55.650517%/67.569377%，MRR0.292470066。
 | fresh parent验证与完成审计 | 资源根下`formal_baseline_validation_{dispatch,launch}_02.json`、`formal_baseline_validation_guard_02/receipt.json`及`formal_cpu_audit_baseline_guard_02/receipt.json`；运行根下`baseline_validation/metrics.json`、`baseline_epoch000.pt`和`cpu_leaf_receipts/audit_baseline.json` |
 | 正式训练单次派发 | 资源根下`formal_alignment42_{dispatch,launch}_02.json`、`formal_check_before_alignment_guard_02/`、`formal_alignment42_admission_02.{json,log}`及`formal_alignment42_guard_02/`；准入在受保护主进程内执行，不创建额外GPU监测器 |
 
-最终决定：尚无A34最终模型结果，不晋升、不作失败模型结论。等待正式训练及后续选优审计。
+必要基础设施说明：正式02训练在worker退出边界被内存守卫终止，原始终态为
+`formal_alignment42_guard_02/receipt.json`，原因是同身份worker的VmData/VmRSS/VmSize字段组缺失。
+清理通过，原R9和所有模型工件保留；未生成最终`alignment_selection.json`，不将已有best权重
+或已完成轮次当最终结果。运行耗时2,528.422秒，整项RSS采样峰值20.055 GiB、低频PSS峰值
+7.073 GiB，未达到48 GiB止损线；这不能排除采样遗漏，但当前证据不是OOM。
+退出过渡竞态是待复现解释，持续存活的缺失字段仍必须失败关闭；不通过放宽限额或吞掉读数修复。
+
+最终决定：尚无A34最终模型结果，不晋升、不作失败模型结论。先完成保护器修复及独立验收，再评估新来源恢复方式。
