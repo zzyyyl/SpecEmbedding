@@ -1801,6 +1801,24 @@ class _Supervisor:
                 expected_data = self.budget.main_data_bytes
                 if role == "dataloader_worker":
                     expected_data = self.budget.worker_data_bytes or 0
+                elif role == "pending_worker_registration":
+                    pending_data_limits = (
+                        process.rlimit_data_soft,
+                        process.rlimit_data_hard,
+                    )
+                    allowed_pending_data_limits = {
+                        (self.budget.main_data_bytes, self.budget.main_data_bytes)
+                    }
+                    if self.budget.worker_data_bytes is not None:
+                        allowed_pending_data_limits.add(
+                            (self.budget.worker_data_bytes, self.budget.worker_data_bytes)
+                        )
+                    if pending_data_limits not in allowed_pending_data_limits:
+                        raise MemoryBudgetError(
+                            "PID %d pending worker DATA limits are neither the exact main "
+                            "nor worker budget" % identity.pid
+                        )
+                    expected_data = pending_data_limits[0]
             if process.rlimit_as_soft != expected_as or process.rlimit_as_hard != expected_as:
                 raise MemoryBudgetError("PID %d AS limit disappeared or changed" % identity.pid)
             if process.rlimit_data_soft != expected_data or process.rlimit_data_hard != expected_data:

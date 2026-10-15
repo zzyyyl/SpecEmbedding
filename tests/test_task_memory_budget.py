@@ -44,6 +44,8 @@ def _harness_source(
     max_children: int = 0,
     worker_data_mib: Optional[int] = None,
     host_values: Optional[list] = None,
+    worker_registration_grace_seconds: Optional[float] = None,
+    pending_data_override_pid_file: Optional[Path] = None,
 ) -> str:
     budget_literal = "MemoryBudget(%d*MIB,%d*MIB,%d*MIB,%d*MIB,%d,%s)" % (
         main_as_mib,
@@ -58,9 +60,32 @@ def _harness_source(
         """
         import itertools, json
         from pathlib import Path
+        import SpecEmbedding.utils.task_memory_budget as budget_module
         from SpecEmbedding.utils.task_memory_budget import MemoryBudget, MIB, run_supervised
         command = json.loads(%r)
         host_values = %s
+        registration_grace_seconds = %r
+        pending_data_override_pid_file = %r
+        if registration_grace_seconds is not None:
+            budget_module.WORKER_REGISTRATION_GRACE_SECONDS = registration_grace_seconds
+        if pending_data_override_pid_file is not None:
+            from dataclasses import replace
+            original_read_process = budget_module.LinuxProcReader.read_process
+            def read_process_with_illegal_pending_limit(reader, pid, include_pss=False):
+                process = original_read_process(reader, pid, include_pss=include_pss)
+                try:
+                    target_pid = int(Path(pending_data_override_pid_file).read_text())
+                except (OSError, ValueError):
+                    return process
+                if pid == target_pid:
+                    illegal_limit = %d * MIB + 1
+                    return replace(
+                        process,
+                        rlimit_data_soft=illegal_limit,
+                        rlimit_data_hard=illegal_limit,
+                    )
+                return process
+            budget_module.LinuxProcReader.read_process = read_process_with_illegal_pending_limit
         if host_values is None:
             host_reader = None
         else:
@@ -71,7 +96,15 @@ def _harness_source(
         print(json.dumps(receipt, sort_keys=True))
         raise SystemExit(0 if receipt["terminal_state"] == "completed" else 1)
         """
-        % (json.dumps(command), host_literal, budget_literal, str(output_dir))
+        % (
+            json.dumps(command),
+            host_literal,
+            worker_registration_grace_seconds,
+            str(pending_data_override_pid_file) if pending_data_override_pid_file is not None else None,
+            main_data_mib,
+            budget_literal,
+            str(output_dir),
+        )
     )
 
 
@@ -431,6 +464,206 @@ def test_registered_worker_lowers_data_and_is_counted(tmp_path):
     worker_records = [record for record in process_records if record.get("role") == "dataloader_worker"]
     assert worker_records
     assert all(record["rlimit_data_soft"] == 40 * MIB for record in worker_records)
+
+
+def test_pending_worker_with_exact_worker_limits_can_register(tmp_path):
+    output_dir = tmp_path / "pending-worker-transition"
+    marker = tmp_path / "worker-lowered-data"
+    release = tmp_path / "allow-worker-registration"
+    payload = textwrap.dedent(
+        f"""
+        import json, multiprocessing, resource, time
+        from pathlib import Path
+        from SpecEmbedding.utils.task_memory_budget import MIB, protect_current_worker
+
+        output_dir = Path({str(output_dir)!r})
+        marker = Path({str(marker)!r})
+        release = Path({str(release)!r})
+        worker_limits = (40 * MIB, 40 * MIB)
+
+        def worker():
+            original_setrlimit = resource.setrlimit
+            def pause_after_worker_limit(resource_id, limits):
+                original_setrlimit(resource_id, limits)
+                if resource_id == resource.RLIMIT_DATA and tuple(limits) == worker_limits:
+                    marker.write_text(str(__import__("os").getpid()))
+                    deadline = time.monotonic() + 8
+                    while not release.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+            resource.setrlimit = pause_after_worker_limit
+            protect_current_worker()
+
+        child = multiprocessing.get_context("fork").Process(target=worker)
+        child.start()
+        deadline = time.monotonic() + 10
+        transition_seen = False
+        snapshots_path = output_dir / "snapshots.jsonl"
+        while time.monotonic() < deadline:
+            if snapshots_path.is_file():
+                for line in snapshots_path.read_text(encoding="utf-8").splitlines():
+                    try:
+                        snapshot = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if (
+                        snapshot.get("guard_failure")
+                        or not snapshot.get("processes")
+                        or snapshot.get("owned_child_count") != 1
+                        or snapshot.get("pending_worker_count") != 1
+                    ):
+                        continue
+                    if any(
+                        process.get("role") == "pending_worker_registration"
+                        and process.get("rlimit_data_soft") == worker_limits[0]
+                        and process.get("rlimit_data_hard") == worker_limits[1]
+                        for process in snapshot["processes"]
+                    ):
+                        transition_seen = True
+                        break
+            if transition_seen:
+                break
+            time.sleep(0.02)
+        release.write_text("register")
+        child.join(8)
+        if child.is_alive():
+            child.kill()
+            child.join(1)
+            raise SystemExit(41)
+        raise SystemExit(0 if transition_seen and child.exitcode == 0 else 42)
+        """
+    )
+
+    result = _run_harness(
+        output_dir,
+        payload,
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+    )
+
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads((output_dir / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["terminal_state"] == "completed"
+    assert receipt["worker_registration_count"] == 1
+    snapshots = [
+        json.loads(line)
+        for line in (output_dir / "snapshots.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(
+        not snapshot.get("guard_failure")
+        and snapshot.get("owned_child_count") == 1
+        and snapshot.get("pending_worker_count") == 1
+        and any(
+            process.get("role") == "pending_worker_registration"
+            and process.get("rlimit_data_soft") == 40 * MIB
+            and process.get("rlimit_data_hard") == 40 * MIB
+            for process in snapshot.get("processes", [])
+        )
+        for snapshot in snapshots
+    )
+
+
+def test_pending_worker_with_mixed_data_limits_is_rejected(tmp_path):
+    marker = tmp_path / "mixed-limits-ready"
+    payload = textwrap.dedent(
+        f"""
+        import os, resource, time
+        from pathlib import Path
+        from SpecEmbedding.utils.task_memory_budget import MIB
+        child = os.fork()
+        if child == 0:
+            resource.setrlimit(resource.RLIMIT_DATA, (40 * MIB, 48 * MIB))
+            Path({str(marker)!r}).write_text(str(os.getpid()))
+            time.sleep(60)
+            os._exit(0)
+        deadline = time.monotonic() + 8
+        while not Path({str(marker)!r}).exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(60)
+        """
+    )
+
+    result = _run_harness(
+        tmp_path / "mixed-worker-limits",
+        payload,
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+    )
+
+    assert result.returncode != 0
+    receipt = json.loads(
+        (tmp_path / "mixed-worker-limits" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "failed"
+    assert "pending worker DATA limits" in receipt["failure_reason"]
+    assert receipt["cleanup_verified"] is True
+
+
+def test_pending_worker_reported_data_above_main_is_rejected(tmp_path):
+    marker = tmp_path / "raised-limits-ready"
+    payload = textwrap.dedent(
+        f"""
+        import os, time
+        from pathlib import Path
+        child = os.fork()
+        if child == 0:
+            Path({str(marker)!r}).write_text(str(os.getpid()))
+            time.sleep(60)
+            os._exit(0)
+        deadline = time.monotonic() + 8
+        while not Path({str(marker)!r}).exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(60)
+        """
+    )
+
+    # RLIMIT_DATA's inherited hard cap prevents a real unprivileged child from
+    # raising above main, so inject that impossible /proc reading at the reader boundary.
+    result = _run_harness(
+        tmp_path / "raised-pending-data-limits",
+        payload,
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+        pending_data_override_pid_file=marker,
+    )
+
+    assert result.returncode != 0
+    receipt = json.loads(
+        (tmp_path / "raised-pending-data-limits" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "failed"
+    assert "pending worker DATA limits" in receipt["failure_reason"]
+    assert receipt["cleanup_verified"] is True
+
+
+def test_unregistered_child_still_expires_registration_deadline(tmp_path):
+    payload = textwrap.dedent(
+        """
+        import multiprocessing, time
+        child = multiprocessing.get_context("fork").Process(target=time.sleep, args=(60,))
+        child.start()
+        time.sleep(60)
+        """
+    )
+
+    result = _run_harness(
+        tmp_path / "unregistered-child-timeout",
+        payload,
+        main_data_mib=48,
+        max_children=1,
+        worker_data_mib=40,
+        worker_registration_grace_seconds=0.2,
+    )
+
+    assert result.returncode != 0
+    receipt = json.loads(
+        (tmp_path / "unregistered-child-timeout" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "failed"
+    assert "did not register its worker role before the grace deadline" in receipt["failure_reason"]
+    assert receipt["cleanup_verified"] is True
 
 
 def test_task_rss_threshold_stops_payload_and_preserves_trigger_snapshot(tmp_path):
