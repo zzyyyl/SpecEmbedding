@@ -477,7 +477,9 @@ main AS32 GiB/DATA16 GiB、整项RSS停止16 GiB、无子进程/worker/prefetch/
 正式03已完成：GPU守卫退出0/清理通过，耗时6,191.144秒，120个worker登记且全部退出；
 任务采样RSS峰值20.18 GiB、低频PSS7.11 GiB，allocator峰值allocated/reserved约6.11/7.00 GiB。
 10轮完整训练后按原规则早停；CPU阶段完整性审计也退出0/清理通过，耗时297.994秒、
-RSS约3.88 GiB。模型选优和比较尚须独立审计，不把保护成功当模型收益。
+RSS约3.88 GiB。独立验证审计也已完成，回执为`completion_validation_01/receipt.json`，
+保护回执为`validation_audit_guard_01/receipt.json`；退出0、清理通过，实际墙钟283.358秒。
+A34选中epoch5的五项指标均低于本次fresh A12；不把保护成功当模型收益。
 
 接下来两项CPU阶段串行，沿用完成审计预算8–24 GiB RAM、0 GPU、每项3–30分钟/外部截止1800秒，
 main AS64 TiB/DATA32 GiB、worker DATA8 GiB/最多4、RSS停止48 GiB、主机余量321 GiB；
@@ -488,6 +490,31 @@ main AS64 TiB/DATA32 GiB、worker DATA8 GiB/最多4、RSS停止48 GiB、主机�
 `status.json.leaf_execution_provenance`，不绕过现有审计器的完成门槛。
 新保护回执计划为`completion_status_guard_01/receipt.json`与`validation_audit_guard_01/receipt.json`，
 独立完成审计计划为`completion_validation_01/receipt.json`；失败保留、不自动重试。
+
+### 最终决定冻结与完整分组测试预算
+
+只在独立验证审计成功后执行CPU元数据冻结；输出新根
+`/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/`下的
+`decision.json`、`selection_freeze.json`和`params_workers0.yaml`，保留A12、不晋升A34。
+该阶段逐块计算指纹、读取小JSON/YAML，不反序列化模型或索引、不推理；RAM预计低于
+256 MiB、VRAM为0、预计1–3分钟。沿用已验收main AS64 TiB/DATA32 GiB、worker DATA8 GiB、
+最多4子进程、任务RSS停止48 GiB、主机余量321 GiB；子进程仅短时git身份查询。
+脚本归档及保护回执为资源审计根`grouped_freeze_04.py`与`grouped_freeze_guard_04/`。
+
+后续对两个冻结checkpoint各执行完整mass/formula预测，单卡串行；各阶段使用独立runtime，
+根为`/data1/zyl/SpecEmbedding/rt/grouped_a34_final_20261016/`，不复用旧A12评价器指纹。
+固定R10的params只把evaluation workers4改0，分子batch512、谱图batch128；与正式验证的
+分子batch1024不同，两模型本次测试共用512，不改变训练、候选、身份或选优规则。
+单项预测RAM预算8–24 GiB、VRAM3–6 GiB，依据完整验证实测和本次512分子批最大图形状：
+mass 35,519节点/76,746有向边，formula 26,565/57,862，低于已测训练压力批；
+输出分子embedding约1.49/1.05 GiB，不能以此直接代替总RAM。预计单项GPU推理1–5分钟，
+加输入校验、序列化和CPU统计后保守按3–30分钟预算；排队时间未知，不把该估计当完成承诺。
+CPU预检/审计/汇总/比较各预算8–24 GiB、0 VRAM、3–30分钟，首次实测后更新。
+全部阶段沿用上述内存保护；预测无DataLoader worker，但准入内git/nvidia-smi短时子进程
+仍计入最多4的拓扑预算。主机启动瞬态按160 GiB加系统128 GiB和控制32 GiB预算复查。
+GPU仍物理0/显式cuda:0、空闲20,000 MiB、连续120秒、派发前复查，利用率只记录。
+单项GPU任务不与第二项GPU训练并发；失败保留原工件，不自动重试。测试只描述固定模型，
+不能改变冻结决定或据子集成绩调整模型。脚本和逐阶段argv经审核后才派发。
 
 ### GPU排队期间的独立CPU压力阶段
 
