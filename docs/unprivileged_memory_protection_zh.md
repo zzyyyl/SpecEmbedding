@@ -1,6 +1,6 @@
 # 无管理员权限的实验内存保护方案
 
-状态：**首个单卡恢复03全量训练与阶段完整性审计完成，保护和清理终态通过；模型独立审计及最终决定待完成。**
+状态：**首个受保护单卡正式训练、独立验证审计、冻结决定及完整分组测试完成；全部保护与清理终态通过，A34未晋升。**
 2026-10-13用户要求重新制定无管理员权限方案。本方案取代“等待管理员安装服务”作为
 后续实现方向；原[管理员方案](admin_memory_protection_zh.md)与未部署unit保留追溯。
 不改变完整数据、候选、种子、损失、模型选优或晋升规则，不新增模型attempt。
@@ -402,8 +402,8 @@ fresh parent与训练分别执行受保护的check_before_baseline/check_before_
 fresh A12完整验证与CPU审计均成功：分别耗时181.429秒（含120秒GPU准入等待）和
 69.233秒，任务RSS峰值约7.72/4.02 GiB；指标及绑定集中于A34卡和原始回执，不读取test。
 训练前CPU复查也完成并退出0；120.420秒准入后已核验同一受保护主进程exec固定R9
-`train_align.py`、显式cuda:0及原正式完整训练参数。训练尚未完成，保护终态和真实完整轮
-峰值/耗时仍须验收，第二卡继续暂缓。新增离线排名/分数间隔诊断提交`4ece476`不进入R9，
+`train_align.py`、显式cuda:0及原正式完整训练参数。该次正式02的失败终态见下段，
+第二卡继续暂缓。新增离线排名/分数间隔诊断提交`4ece476`不进入R9，
 不改变活跃模型、配置或选优；其checkpoint关联解释依赖独立完成审计。
 
 首个正式训练已中断：`formal_alignment42_guard_02/receipt.json`报告一个登记worker的
@@ -481,15 +481,15 @@ RSS约3.88 GiB。独立验证审计也已完成，回执为`completion_validatio
 保护回执为`validation_audit_guard_01/receipt.json`；退出0、清理通过，实际墙钟283.358秒。
 A34选中epoch5的五项指标均低于本次fresh A12；不把保护成功当模型收益。
 
-接下来两项CPU阶段串行，沿用完成审计预算8–24 GiB RAM、0 GPU、每项3–30分钟/外部截止1800秒，
+状态汇编及独立审计两项CPU阶段已串行完成，启动前登记预算8–24 GiB RAM、0 GPU、每项3–30分钟/外部截止1800秒，
 main AS64 TiB/DATA32 GiB、worker DATA8 GiB/最多4、RSS停止48 GiB、主机余量321 GiB；
 状态汇编实际仅标准库小JSON，预计低于128 MiB，较高限额沿用已验收直接payload契约。
 先从全部真实成功leaf与GPU守卫独占生成此前不存在的`status.json`，明确是分阶段执行记录的
 终态汇编，不伪造原runner执行，不表示晋升或test完成；随后原`audit_alignment_optimization.py`
 独立重验全部输入、轨迹、同一选中权重与fresh parent。汇编来源和各回执SHA集中保存于
 `status.json.leaf_execution_provenance`，不绕过现有审计器的完成门槛。
-新保护回执计划为`completion_status_guard_01/receipt.json`与`validation_audit_guard_01/receipt.json`，
-独立完成审计计划为`completion_validation_01/receipt.json`；失败保留、不自动重试。
+实际保护回执为`completion_status_guard_01/receipt.json`与`validation_audit_guard_01/receipt.json`，
+独立完成审计为`completion_validation_01/receipt.json`；均成功，原失败回执保留。
 
 ### 最终决定冻结与完整分组测试预算
 
@@ -510,7 +510,8 @@ mass 35,519节点/76,746有向边，formula 26,565/57,862，低于已测训练�
 输出分子embedding约1.49/1.05 GiB，不能以此直接代替总RAM。预计单项GPU推理1–5分钟，
 加输入校验、序列化和CPU统计后保守按3–30分钟预算；排队时间未知，不把该估计当完成承诺。
 CPU预检/审计/汇总/比较各预算8–24 GiB、0 VRAM、3–30分钟，首次实测后更新。
-全部阶段沿用上述内存保护；预测无DataLoader worker，但准入内git/nvidia-smi短时子进程
+全部阶段沿用上述主进程/RSS/主机余量保护；CPU直接payload无子进程，max-owned-children=0，
+省略worker DATA配置；预测无DataLoader worker，但准入内git/nvidia-smi短时子进程
 仍计入最多4的拓扑预算。主机启动瞬态按160 GiB加系统128 GiB和控制32 GiB预算复查。
 GPU仍物理0/显式cuda:0、空闲20,000 MiB、连续120秒、派发前复查，利用率只记录。
 单项GPU任务不与第二项GPU训练并发；失败保留原工件，不自动重试。测试只描述固定模型，
@@ -524,6 +525,12 @@ CPU排名审计），VRAM为0、预计1–5分钟、外部截止600秒；main AS
 新诊断根为资源审计根`paired_selected_diagnostic_01/`、保护根为`paired_selected_guard_01/`。
 核验独立审计关联、输入前后SHA及完整19,423条query，保存逐query迁移，不将margin变化
 冒充检索收益或因果结论；失败保留，不自动重试。
+
+上述完整分组测试和配对验证诊断均已完成，所有阶段退出0、保护/清理及输入指纹核验通过。
+15个测试守卫墙钟之和1,110.889秒，任务RSS最高3.912 GiB；A34显存allocated/reserved
+最高约2.12/3.38 GiB。配对CPU诊断20.433秒、RSS约1.20 GiB，无子进程。
+分阶段成本、完整分组表、逐query及全部回执统一见[本批交付](../analysis/a34_completion_20261016.md)，
+这些成功阶段耗时不含早期准备、审批间隔或失败成本，不称端到端部署延迟。
 
 ### GPU排队期间的独立CPU压力阶段
 

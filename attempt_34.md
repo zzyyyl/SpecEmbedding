@@ -2,7 +2,7 @@
 
 ## 状态与最终验证决定
 
-**已完成全量训练、独立验证审计与不晋升决定，保留A12；完整测试及分组评价待完成。**
+**已完成全量训练、独立验证审计、不晋升决定及冻结后的完整分组测试，保留A12。**
 seed42、Mass自然候选、二维InChIKey身份、无forcing，有效验证19,423条。按既定验证
 Top-1优先、MRR次优选中epoch5，训练在epoch10按原patience5早停，不拼接其他epoch最高值。
 
@@ -44,8 +44,10 @@ precision收益直接映射到小分子检索，也不能把本地适配退步�
 小分子重排、加合物、电荷与噪声可能削弱质量差区分力；这是预登记反证风险。
 
 预期可证伪现象是完整验证目标相对最强错误候选的间隔与parent命中保留改善，而非仅训练loss下降。
-正式验证结果已否定“该配方足以改善整体检索”的预测；配对排名/间隔诊断待完成，
-不能提前声称已锁定退步原因或所有关系建模方向无效。不叠加扩峰、负例或分子塔改造来解释本次对照。
+正式验证结果否定“该配方足以改善整体检索”的预测。配对验证诊断中Top-1新增1,116、
+丢失2,311，受控尺度下平均目标间隔下降0.01444058，未出现预期改善；不能据此锁定唯一
+退步原因或断言所有关系建模无效。不叠加扩峰、负例或分子塔改造来解释本次对照。
+本批停止无新增证据的同方向扫描，第二项正式机制延后，理由见[批次决定](analysis/a34_completion_20261016.md)。
 
 ## Parent、初始化与关键参数
 
@@ -84,7 +86,7 @@ main DATA32 GiB/worker8 GiB、任务RSS停止48 GiB、主机MemAvailable下限32
 | 训练VRAM | 8–16 GiB；完整step与压力形状 | allocated/reserved峰值6.11/7.00 GiB |
 | 训练时间 | 每完整轮650–1,500秒；100轮含核验19–44小时，early stopping不保证 | 10轮后早停；GPU守卫墙钟6,191.144秒（约1小时43分），轮内总计5,992.715秒 |
 | CPU独立完成审计 | RAM8–24 GiB、0 GPU、3–30分钟 | 283.358秒，RSS约3.60 GiB，退出0/清理通过 |
-| 完整分组测试 | 单项RAM8–24 GiB、VRAM3–6 GiB、保守3–30分钟；队列未知 | 待完成 |
+| 完整分组测试 | 单项RAM8–24 GiB、VRAM3–6 GiB、保守3–30分钟；队列未知 | 两模型共15阶段守卫墙钟之和1,110.889秒，含四次准入；RSS最大3.912 GiB，A34显存allocated/reserved最大2.12/3.38 GiB |
 
 RSS按进程树求和可能重复计共享页，PSS低频采样不是无遗漏峰值；allocator读数也不等于整卡实际占用。
 GPU守卫登记120个worker，全部退出，保护与清理通过。首次单卡完整阶段验收不能自动授权更高并发。
@@ -111,7 +113,10 @@ simulation9954条、非simulation、原始CE已知/缺失×加合物交叉组、
 
 本批测试采用分子batch512/谱图batch128/workers0，两模型共用；正式验证为1024/128/workers4。
 该推理执行设置差异不改变训练或候选协议，近并列可能有数值敏感性，不混用旧A12评价器结果。
-完整预测、CPU重放审计、汇总和配对比较待完成，不能据test子集选择模型或CE策略。
+完整预测、CPU重放审计、汇总和配对比较已完成，四份预测均17,556条、失败0、目标覆盖100%。
+完整test的Mass Top-1为A12 15.5275%→A34 9.7289%，Formula为12.8161%→10.9193%；
+完整Top-k/MRR、所有固定组、逐query和成本集中于[批次交付](analysis/a34_completion_20261016.md)，不重复抄录。
+主要群体均退步，局部较深排名改善不改变冻结决定，不能据test子集选择模型或CE策略。
 验证集反复用于模型选择且仅seed42，本次结果不支持统计显著性、泛化保证或SOTA结论。
 
 ## 集中工件入口
@@ -136,5 +141,5 @@ simulation9954条、非simulation、原始CE已知/缺失×加合物交叉组、
 | 最终决定/测试冻结 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/{decision.json,selection_freeze.json,params_workers0.yaml}` |
 | 决定SHA | `b09138c3a90788a5ccd91112218d4cd53c4b74bac0682842f1e485eb3fa0c51b` |
 | 分组测试只读输入/图 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/{inputs,graph_cache}/{mass,formula}/`；全量审计完成 |
-| 完整分组结果及逐query | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/`；待完成 |
-| 配对验证间隔诊断 | 资源审计根`paired_selected_diagnostic_01/`；待完成 |
+| 完整分组结果及逐query | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/`；两份`summaries/`及`comparison/paired_changes.json`完成 |
+| 配对验证间隔诊断 | 资源审计根`paired_selected_diagnostic_01/{summary.json,per_query.jsonl,receipt.json,wrapper_receipt.json}`；完成 |

@@ -5,6 +5,7 @@
 
 | 系列 | 协议与用途 | 来源 |
 | --- | --- | --- |
+| 2026-10-16 受保护单卡优化批次 | A34全量训练、独立验证审计、冻结决定、完整分组测试及配对诊断完成，未晋升；第二机制延后 | [结果与工件交付](a34_completion_20261016.md)、[A34](../attempt_34.md)、[OOM恢复边界](host_oom_recovery_20261001.md) |
 | v1.5 全量迁移 | 原矩阵已按用户要求中断，已有部分全量结果；转为单 baseline 优化，论文更新暂停 | [执行计划](../docs/paper-change-plans/2026-09-07-MassSpecGym全量重训.md)、[数据泄露与准确率排查报告](../docs/massspecgym_data_leakage_report_zh.md)、[身份转换修复](massspecgym_v15_inchi_fix.md) |
 | v1.5 单 baseline 优化 | 全量单seed迭代中，已完成尝试和后续预登记分别记录；Top-k/MRR 的 SOTA 目标未完成 | [逐轮状态](../attempts.md)、[实验卡与决策索引](massspecgym_optimization.md) |
 | 2026-09-16 持续方法筛选与 MoE | M1未通过、C1互补性通过；A31/A32验证及完整分组审计结束，均未晋升；D2/D3已复核；下一批A33小型分子Graphormer准备中、未派发 | [候选决策入口](research_queue_20260916.md)、[跨领域条件计划](cross_domain_research_20260916.md)、[MoE机制与预登记](moe_feasibility_20260916.md)、[A31](../attempt_31.md)、[A32](../attempt_32.md)、[A33](../attempt_33.md) |

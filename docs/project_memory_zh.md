@@ -9,7 +9,8 @@
 A12主要改善Top-5/10/20，Top-1增幅未达到单项改善阈值，不能宣称已接近同协议SOTA。
 
 [A34](../attempt_34.md)已完成同配方单卡全量训练与独立验证审计，epoch5选中checkpoint的
-五项指标整体退步，测试前已冻结不晋升，保留A12；完整Mass/Formula分组测试待完成。
+五项指标整体退步，测试前已冻结不晋升，保留A12；完整Mass/Formula分组测试和配对验证
+诊断均完成，主要测试群体也退步。结果/成本/逐query入口见[批次交付](../analysis/a34_completion_20261016.md)。
 旧中断工件保留，fresh parent近并列数值漂移已记录，不改变既定排序或晋升规则。
 本阶段采用用户接受的[无管理员保护方案](unprivileged_memory_protection_zh.md)，不等价于
 任务cgroup总RAM硬限；首次单卡完整阶段验收已通过，未恢复双卡训练，额外并发须重新评估预算。
