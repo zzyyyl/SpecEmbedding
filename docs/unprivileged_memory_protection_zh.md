@@ -249,10 +249,16 @@ RAM估计8–16 GiB，依据准备03整项RSS13.126 GiB；时间估计1–5分�
 准备04已完成、4个worker登记退出和清理通过，整组RSS采样峰值13.119 GiB，
 低频PSS峰值3.266 GiB（9/84次采样），guard耗时86.897秒；CPU为user86.10秒/
 system5.66秒/wall约87秒。完整计数及batch指纹与03一致，回执为`cpu_prepare_guard_04/receipt.json`。
-新step02已单次排队；step和完整验证沿用本节及上一节预算，新增CPU累计时间记录，
-结果仍待实测，不据准备阶段推断训练或完整验证峰值。
+新step02已完成、守卫/清理及四worker退出通过，耗时92.342秒；整组采样RSS峰值
+13.128 GiB、低频PSS3.266 GiB（9/89次采样）。A34/A12热步成本比1.7638，
+两份权重严格保存重载一致；A34 allocated/reserved峰值4.646/6.686 GiB，设备进程
+结束快照7,312 MiB，不是连续物理峰值。CPU为user89.95秒/system7.86秒/wall92.45秒。
+完整验证02沿用本节预算已单次排队；回执入口`full_validation_dispatch_02.json`、
+`full_validation_launch_02.json`、`full_validation_monitor_02.log`、`full_validation_guard_02/`
+及`full_validation_02/`，runtime为`/data1/zyl/SpecEmbedding/rt/a34_resource_full_validation02_20261015/`。
+step通过不等于完整验证或正式训练验收。
 
-原阶段使用固定源码`8c891b4`及上述已完成measurement绑定，计划串行重载两份
+当前02阶段使用固定源码`e84f52c`及准备04的已完成measurement绑定，串行重载两份
 不可晋升的两步资源权重，分别fresh编码827,600个分子和19,423条验证query；检索分数及
 排名不保存、不用于选优。沿用原分子/谱图batch1024/128、4个fork worker、N100和完整候选。
 测量与输出独立，不能将资源权重作为parent或正式初始化。

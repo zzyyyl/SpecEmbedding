@@ -91,7 +91,7 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 不是独占RAM或完整训练峰值。UUID表示修复后极小CUDA兼容已通过，且新来源完整准备03
 保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的下一阶段预算见
 [预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)，尚待实测。
-完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.6699，
+当前R6完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.7638，
 尚未通过完整验证、压力形状及全程缓存预算验收，未正式训练。下一阶段预算见
 [完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
 独立[压力与缓存测量](docs/unprivileged_memory_protection_zh.md#压力图与worker缓存增长预算)
@@ -156,11 +156,11 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 
 正式运行根、模型工件及formal runtime仍为计划，尚未创建或派发训练。
 资源审计根已创建；原极小CUDA兼容派发已终止，准备记录不代表模型启动。
-当前GPU资源预检与准备03使用修复后的`8c891b4`，固定源码为
+原GPU资源预检与准备03使用修复后的`8c891b4`，固定源码为
 `/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r5/`；原失败和成功准备工件均保留。
 完整验证入口的图缓存回执契约已修复并提交`e84f52c`，新固定源码为
-`/data1/zyl/repos/SpecEmbedding-opt-a34-20261015-r6/`。新来源须创建准备04及新的step/完整验证
-回执，不覆盖或改绑03；原CUDA兼容和step实测仅作为相同计算路径的预算依据。
+`/data1/zyl/repos/SpecEmbedding-opt-a34-20261015-r6/`。准备04和step02已完成，
+完整验证02已单次排队，不覆盖或改绑03；原CUDA兼容和step实测保留作为历史预算依据。
 原CUDA兼容使用`9051708`及`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`，
 原源码、pane与派发锁保留；修复须采用新来源、新阶段回执，不能复用已消费的派发。
 正式来源、配置SHA与预算仍待验收冻结。
@@ -174,13 +174,14 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 准备/资源/完成审计与决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/` |
 | 资源预检配置与输入绑定 | 资源审计根下`runtime_probe.yaml`及`configuration_binding.json`；这是资源检查模板，不是正式启动验收 |
 | 原CPU准备与保护回执 | 资源审计根下`prepared_inputs_03/prepare_manifest.json`、`cpu_prepare_dispatch_03.json`及`cpu_prepare_guard_03/receipt.json`；原`prepared_inputs_02/`及01失败回执保留 |
-| 修复后新来源绑定 | 资源审计根下`prepared_inputs_04/prepare_manifest.json`、`cpu_prepare_dispatch_04.json`和`cpu_prepare_guard_04/receipt.json`；完整输入准备通过，batch指纹与03一致；新step已单次排队，回执入口为`gpu_step_dispatch_02.json`、`gpu_step_launch_02.json`、`gpu_step_monitor_02.log`，不代表正式训练或完整资源验收 |
+| 修复后新来源绑定 | 资源审计根下`prepared_inputs_04/prepare_manifest.json`、`cpu_prepare_dispatch_04.json`和`cpu_prepare_guard_04/receipt.json`；完整输入准备通过，batch指纹与03一致；step02已完成，入口为`gpu_step_dispatch_02.json`、`gpu_step_launch_02.json`、`gpu_step_guard_02/receipt.json`及`prepared_inputs_04/measurement/measurement.json`，不代表正式训练或完整资源验收 |
 | CPU形状诊断 | 资源审计根下`candidate_shapes_01/result.json`、`candidate_shapes_01/status.json`、`candidate_shapes_dispatch_01.json`及`candidate_shapes_guard_01/receipt.json`；固定源码`8cadeb1`、`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r3/` |
 | 分组评价输入与静态图 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a34_20261014/inputs/{mass,formula}/`及`graph_cache/{mass,formula}/`；两类完整索引与图缓存均已完成全量审计，无模型预测或成绩。保护回执为资源审计根下`grouped_{mass,formula}_inputs_guard_01/receipt.json`及`grouped_{mass,formula}_graphs_guard_01/receipt.json`，图完成回执为各缓存下`preparation.json`和`audit.json` |
 | 原CUDA兼容单次派发与终态 | 资源审计根下`cuda_compat_dispatch_01.json`、`cuda_compat_launch_01.json`及`cuda_compat_guard_01/receipt.json`；UUID表示校验失败，cleanup通过，未生成`cuda_compat_01/compatibility.json` |
 | 当前CUDA兼容验收 | 资源审计根下`cuda_compat_dispatch_02.json`、`cuda_compat_launch_02.json`、`cuda_compat_guard_02/receipt.json`及`cuda_compat_02/compatibility.json`；显式cuda:0/物理UUID核验、守卫和清理通过 |
 | 完整step资源测量 | 资源审计根下`gpu_step_dispatch_01.json`、`gpu_step_launch_01.json`、`gpu_step_monitor_01.log`、`gpu_step_guard_01/receipt.json`及`prepared_inputs_03/measurement/measurement.json`；旧tmux参数适配说明见`gpu_step_launch_adapter_01.json` |
 | 完整验证资源测量 | 资源审计根下`full_validation_dispatch_01.json`、`full_validation_launch_01.json`及`full_validation_monitor_01.log`；01因资源入口误读图缓存回执字段在编码前失败，守卫及清理通过，`full_validation_guard_01/receipt.json`和`stderr.log`保留；`full_validation_01/`没有验证结果，CPU阶段汇总为`full_validation_cpu_time_01.txt`。修复及新来源验收前保持暂缓 |
+| 修复后完整验证测量 | 同根`full_validation_dispatch_02.json`、`full_validation_launch_02.json`、`full_validation_monitor_02.log`、`full_validation_guard_02/receipt.json`、`full_validation_02/`及`full_validation_cpu_time_02.txt`；R6已单次排队，仅资源测量，不保存检索成绩 |
 | 压力与worker缓存测量 | 计划资源审计根下`pressure_dispatch_01.json`、`pressure_guard_01/receipt.json`及`pressure_01/pressure_report.json`；工具`7223450`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-20261015/`，固定计算核心仍为R6；未派发，不改正式负例采样或旧来源绑定 |
 | 独立CPU压力测量 | 资源审计根下`cpu_pressure_dispatch_01.json`、`cpu_pressure_guard_01/receipt.json`、`stderr.log`及`cpu_pressure_time_01.txt`；工具`2b4b79f`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu-20261015/`，01在加载前失败，未生成压力报告 |
 | 修复后CPU压力测量 | 同根`cpu_pressure_dispatch_02.json`、`cpu_pressure_guard_02/receipt.json`、`cpu_pressure_02/pressure_report.json`、`cpu_pressure_time_02.txt`及`cpu_pressure_acceptance_02.json`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，已完成CPU资源验收，无模型结果 |
