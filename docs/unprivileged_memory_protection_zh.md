@@ -516,6 +516,15 @@ GPU仍物理0/显式cuda:0、空闲20,000 MiB、连续120秒、派发前复查�
 单项GPU任务不与第二项GPU训练并发；失败保留原工件，不自动重试。测试只描述固定模型，
 不能改变冻结决定或据子集成绩调整模型。脚本和逐阶段argv经审核后才派发。
 
+决定冻结已完成，`grouped_freeze_guard_04/receipt.json`退出0、清理通过，实际耗时1.452秒；
+决定SHA与模型绑定集中于A34实验卡，不重复抄录。额外的验证排名/间隔诊断只读取正式03
+完整索引与fresh parent、epoch5分数，不重新推理或读取test。RAM预计4–8 GiB（参考同索引
+CPU排名审计），VRAM为0、预计1–5分钟、外部截止600秒；main AS32 GiB/DATA16 GiB、
+任务RSS停止16 GiB、主机余量321 GiB、无子进程/worker/预取、线程1；与其他高资源阶段串行。
+新诊断根为资源审计根`paired_selected_diagnostic_01/`、保护根为`paired_selected_guard_01/`。
+核验独立审计关联、输入前后SHA及完整19,423条query，保存逐query迁移，不将margin变化
+冒充检索收益或因果结论；失败保留，不自动重试。
+
 ### GPU排队期间的独立CPU压力阶段
 
 将上述压力检查的图重建和worker缓存窗口提前到CPU阶段，不修改正式采样、训练数据
