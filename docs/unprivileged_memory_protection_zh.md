@@ -1,6 +1,6 @@
 # 无管理员权限的实验内存保护方案
 
-状态：**基础CPU保护与生产入口验收通过；CUDA及完整阶段资源验收待完成，正式训练未恢复。**
+状态：**基础保护、CUDA与完整阶段资源验收通过；A34正式CPU输入阶段完成，待fresh parent验证，正式训练未恢复。**
 2026-10-13用户要求重新制定无管理员权限方案。本方案取代“等待管理员安装服务”作为
 后续实现方向；原[管理员方案](admin_memory_protection_zh.md)与未部署unit保留追溯。
 不改变完整数据、候选、种子、损失、模型选优或晋升规则，不新增模型attempt。
@@ -338,8 +338,13 @@ main AS64 TiB/DATA32 GiB、worker DATA8 GiB、RSS停止48 GiB、子进程上限4
 
 ### A34正式单卡阶段预算草案
 
-准备、普通/压力完整优化步、完整fresh验证、保存重载及负例缓存容量观测现已通过；
-正式分阶段启动入口的保护适配与来源/配置冻结尚待验收，以下预算不构成已经派发。
+准备、普通/压力完整优化步、完整fresh验证、保存重载及负例缓存容量观测现已通过。
+CPU01预检通过后，导入在复制数据前因清单JSON排序与runtime YAML插入顺序不一致失败；
+语义未变，严格字节校验拦截，原R8与失败回执保留，不能覆写后重用。
+修复入口`fee72c1`通过57项定向回归，冻结于
+`/data1/zyl/repos/SpecEmbedding-opt-a34-formal-20261015-r9/`；新完整输入预检和两项导入已实际验收。
+正式模板为资源根`formal_runtime_template_02.yaml`及`formal_configuration_binding_02.json`，
+仅运行根/缓存路径与已测模板不同，科学配置完全相同，正式GPU训练未派发。
 以单张RTX4090、B128/N100、最多16个自然负例、4个worker/prefetch2、线程1为前提；
 首项完整训练验收前不恢复双卡并发，不同时启动其他高内存准备。
 
@@ -368,6 +373,31 @@ worker DATA8 GiB、RSS停止48 GiB、主机余量321 GiB、最多同时4个worke
 GPU阶段仍显式cuda:0/既定UUID，20,000 MiB/30秒/连续120秒及派发前复查；
 完整pipeline不能嵌套在单个worker拓扑守卫中，各CPU预检/导入/审计与GPU阶段须分别
 作为直接payload验收，缺此适配或终态保护证据时不派发正式训练。
+主代理逐阶段编排，不新增常驻本地controller；CPU leaf独立执行preflight/import/audit，
+派发前两个只读检查也各自受保护，原GPU stage命令直接作为各自guard的payload。
+新CPU preflight完成回执为`formal_cpu_preflight_dispatch_02.json`、
+`formal_cpu_preflight_guard_02/receipt.json`、`formal_cpu_preflight_time_02.txt`及
+`formal_source_equivalence_02.json`；该CPU阶段沿用预算、外部截止30分钟、GPU隐藏。
+新运行根为`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a34_20261015_topk256/`，
+runtime为`/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261015_r9/`。旧20261014运行根仅完成CPU预检，
+`formal_cpu_import_v15_guard_01/receipt.json`和旧根`cpu_leaf_receipts/import_v15.json`记录失败，未训练。
+运行根`cpu_leaf_receipts/`集中保存各CPU阶段绑定，首次preflight生成不可覆盖的
+`inputs_and_commands.json`、`runtime_params.yaml`和`candidate_training_input.json`；
+其后每阶段复核原manifest SHA与这些文件，源、输入或保护不匹配时停止，不覆盖重跑。
+
+2026-10-15三个正式CPU阶段均完成、退出0、守卫与清理通过：preflight、import_v15和
+import_validation分别耗时74.379、72.244和74.610秒，采样整项RSS峰值约3.973、4.087、
+3.958 GiB。数据完整计数train194,119/val19,429/test17,556；验证索引保留19,423 query与
+827,600分子，六项验证排除不变。导入回执分别为`formal_cpu_import_v15_guard_02/receipt.json`
+和`formal_cpu_import_validation_guard_02/receipt.json`；相同运行根`cpu_leaf_receipts/`保存绑定。
+这些是输入阶段验收，不是正式模型成绩或训练完成。
+
+fresh parent与训练分别执行受保护的check_before_baseline/check_before_alignment，随后在
+各自GPU主进程内调用既有显存准入函数，连续满足120秒并最终复查后exec清单原命令。
+不另建GPU监测器；等待期间仍受内存看门狗保护，准入回执不代替模型进程或终态证据。
+计划入口为资源根`formal_{baseline_validation,alignment42}_{dispatch,launch}_02.json`、
+各自`_guard_02/receipt.json`、`_admission_02.json`和`_time_02.txt`；显存与内存预算沿用本节，
+每项只派发一次，失败保留工件，不自动重试。
 
 ### GPU排队期间的独立CPU压力阶段
 

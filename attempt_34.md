@@ -72,7 +72,7 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 
 ## 资源、缓存与启动门槛
 
-资源测量已通过，正式分阶段保护入口与配置/来源冻结**尚未完成，不满足正式启动条件**。基础用户态保护及
+资源测量已通过，分阶段保护入口已实现并冻结；**正式完整输入预检、数据导入及验证索引导入已通过，未启动训练**。基础用户态保护及
 生产CLI真实RSS止损、小型fork检查已通过，集中回执与限制见
 [保护验收](docs/unprivileged_memory_protection_zh.md#已完成的基础验收)。须继续覆盖准备、全部worker/预取、
 训练、完整验证及保存/重载，核验用户已接受的
@@ -81,7 +81,7 @@ initialization、max_tokens及max_batch_size。官方Fourier源码已解决XML�
 正式分阶段RAM/VRAM/时间预算集中于[单卡预算草案](docs/unprivileged_memory_protection_zh.md#a34正式单卡阶段预算草案)：
 训练RSS16–32 GiB、单卡显存8–16 GiB；每完整轮约650–1,500秒，跑满100轮含核验约
 19–44小时，GPU排队未知、early stopping不作保证。实际保护main DATA32 GiB/worker8 GiB、
-整组RSS停止48 GiB、主机余量321 GiB；仅第一张卡，分阶段入口须另验收。
+整组RSS停止48 GiB、主机余量321 GiB；仅第一张卡，分阶段入口已通过57项定向回归和实际CPU阶段验收。
 压力实测A34 allocated/reserved6.062/7.844 GiB，正例缓存容量及全库最坏batch仍有覆盖缺口，
 不将张量大小、单步成本比或主进程RSS当全程保证。
 CPU准备及极小CUDA兼容的先行预算集中于上述保护文档；它们不代替正式训练预算。
@@ -93,7 +93,7 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的预算与实测见
 [预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)。
 当前R6完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.7638，
-完整验证与GPU压力资源测量已通过，正式保护入口和预算冻结尚待验收，未正式训练。相关预算见
+完整验证与GPU压力资源测量已通过，正式保护入口、预算及完整CPU输入已验收，待fresh parent验证，未正式训练。相关预算见
 [完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
 独立[压力与缓存测量](docs/unprivileged_memory_protection_zh.md#压力图与worker缓存增长预算)
 GPU测量已通过并绑定`pressure_acceptance_01.json`；不能将资源通过当模型收益。
@@ -155,7 +155,9 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 
 ## 工件入口
 
-正式运行根、模型工件及formal runtime仍为计划，尚未创建或派发训练。
+新正式运行根与formal runtime已创建，完整CPU预检、数据和验证索引导入已完成；模型训练尚未派发。
+旧20261014运行根仅完成CPU预检，导入前的JSON/YAML键顺序绑定失败已修复，
+原根、R8源码及`formal_cpu_import_v15_guard_01/receipt.json`保留，不覆盖失败回执。
 资源审计根已创建；原极小CUDA兼容派发已终止，准备记录不代表模型启动。
 原GPU资源预检与准备03使用修复后的`8c891b4`，固定源码为
 `/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r5/`；原失败和成功准备工件均保留。
@@ -165,11 +167,15 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 保护器竞态已复现修复，完整验证03已通过；不改绑旧输入或覆盖原资源工件。
 原CUDA兼容使用`9051708`及`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`，
 原源码、pane与派发锁保留；修复须采用新来源、新阶段回执，不能复用已消费的派发。
-正式来源、配置SHA与预算仍待验收冻结。
+正式来源`fee72c1`冻结于`/data1/zyl/repos/SpecEmbedding-opt-a34-formal-20261015-r9/`，
+科学计算文件与已测R6逐字节一致，差异与SHA入口为`formal_source_equivalence_02.json`。
+正式模板只改变外部存储路径，科学配置相同，入口`formal_configuration_binding_02.json`。
+三个CPU阶段均退出0、守卫及清理通过，计数保持train194,119、raw val19,429和有效val19,423。
+正式manifest绑定后不得覆盖；下一阶段为同一候选索引下fresh A12完整验证，其后才能训练。
 
 | 工件 | 计划路径或来源 |
 | --- | --- |
-| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a34_20261014_topk256/` |
+| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a34_20261015_topk256/` |
 | 选优与权重 | 运行根下`alignment42_topk256/alignment_selection.json`及`best_model_stage2.pth` |
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
 | 日志和成本 | 运行根下`alignment42_topk256/align_train.log`及`resources/` |
@@ -188,6 +194,7 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 压力与worker缓存测量 | 资源审计根下`pressure_dispatch_01.json`、`pressure_launch_01.json`、`pressure_guard_01/receipt.json`、`pressure_01/pressure_report.json`及`pressure_acceptance_01.json`；工具`e2a6a0b`，核心R6/外层守卫`7010331`；已通过GPU压力资源验收，严格复用CPU02缓存观测，无模型成绩 |
 | 独立CPU压力测量 | 资源审计根下`cpu_pressure_dispatch_01.json`、`cpu_pressure_guard_01/receipt.json`、`stderr.log`及`cpu_pressure_time_01.txt`；工具`2b4b79f`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu-20261015/`，01在加载前失败，未生成压力报告 |
 | 修复后CPU压力测量 | 同根`cpu_pressure_dispatch_02.json`、`cpu_pressure_guard_02/receipt.json`、`cpu_pressure_02/pressure_report.json`、`cpu_pressure_time_02.txt`及`cpu_pressure_acceptance_02.json`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，已完成CPU资源验收，无模型结果 |
-| runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
+| runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261015_r9/` |
+| 正式CPU预检与阶段回执 | 资源根下`formal_cpu_preflight_dispatch_02.json`、`formal_cpu_preflight_guard_02/receipt.json`及`formal_cpu_preflight_time_02.txt`；运行根下`cpu_leaf_receipts/`、`inputs_and_commands.json`和`runtime_params.yaml`，先行CPU阶段，不代表训练已派发 |
 
 最终决定：尚无模型结果，不晋升、不作失败模型结论。当前先完成内存保护和实现/资源验收。
