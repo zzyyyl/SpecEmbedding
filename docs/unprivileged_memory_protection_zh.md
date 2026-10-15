@@ -264,11 +264,16 @@ step通过不等于完整验证或正式训练验收。
 注册竞态修复`7010331`通过29项保护回归，包括真实fork降限后暂停再登记、非法混合限额
 及未登记超时拒绝。独立外层守卫冻结于`/data1/zyl/repos/SpecEmbedding-memory-guard-20261015-r7/`；
 除supervisor `_current_snapshot`外模块AST及入口CLI与R6相同，worker注册/启动协议不变。
-完整验证03已单次排队，沿用本节全部RAM/VRAM/时间预算与R6计算核心、准备04/step02绑定，
+完整验证03已完成，沿用本节全部RAM/VRAM/时间预算与R6计算核心、准备04/step02绑定，
 只切换外层守卫；同根工件为`full_validation_dispatch_03.json`、`full_validation_launch_03.json`、
 `full_validation_monitor_03.log`、`full_validation_guard_03/`、`full_validation_03/`和
 `full_validation_cpu_time_03.txt`，runtime为`/data1/zyl/SpecEmbedding/rt/a34_resource_full_validation03_20261015/`。
 不改旧来源或回执，不提高任何内存限额，不延长worker登记期限。
+终态completed/exit0、守卫及清理通过，两个variant各完整编码827,600个分子、
+19,423条query；不保存分数/排名、丢弃返回成绩，不作选优或模型结果。守卫99.900秒，
+整项采样RSS峰值9.291 GiB、低频PSS3.685 GiB（10/96次采样）；A12/A34完整验证
+分别34.750/35.520秒，allocated/reserved峰值分别0.406/1.555与2.120/4.023 GiB。
+GNU time user228.13/system27.61/wall100.01秒。累计8次worker注册、最多同时4个，均已退出。
 
 当前02阶段使用固定源码`e84f52c`及准备04的已完成measurement绑定，串行重载两份
 不可晋升的两步资源权重，分别fresh编码827,600个分子和19,423条验证query；检索分数及
@@ -293,10 +298,13 @@ DataLoader worker4保持不变，记录CPU计量缺口；不新增CPU忙碌率�
 
 ## 压力图与worker缓存增长预算
 
-工具源码`7223450`冻结于`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-20261015/`，
-核心计算仍从R6固定源码`e84f52c`加载，两部分分别绑定指纹；不修改R6或旧准备/形状回执。
-13项受限CPU测试覆盖真实loader目录、自然0–16负例collate、来源拒绝、LRU统计及
-seed42增强重建；测试通过不等于资源测量通过。本阶段尚未派发，不能与step02抢占同一卡。
+原工具`7223450`固定源码保留；当前GPU压力阶段采用已完成CPU02的工具`e2a6a0b`，
+冻结于`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，核心仍为R6
+`e84f52c`，外层守卫为`7010331`。三部分分别绑定，不修改旧准备或形状回执。
+工具21项受限检查覆盖loader目录、自然负例、来源拒绝、LRU统计、seed42重建及真实
+截止时间包装契约；CPU02终态已通过，GPU阶段严格复用其指纹绑定的缓存观测，
+不再执行32批缓存窗口。完整验证03已结束，资源验收索引为`full_validation_acceptance_03.json`；
+GPU压力01已单次排队，入口`pressure_launch_01.json`及`pressure_monitor_01.log`，尚待实际验收。
 
 只重建既有R3的128-query压力集合，先核对全部dataset/raw配对、候选与源码指纹，
 要求2,176图/114,437节点/237,562有向边与旧报告完全一致；图不增强，谱图anchor固定seed42。

@@ -92,7 +92,7 @@ train194,119、有效val19,423，4个worker注册及退出通过。整项采样R
 保留相同输入及batch指纹；均非正式训练。完整GPU step及保存重载的下一阶段预算见
 [预检预算](docs/unprivileged_memory_protection_zh.md#完整gpu-step与保存重载的预检预算)，尚待实测。
 当前R6完整step资源测量及严格保存重载已通过：A34/A12固定batch热步成本比1.7638，
-尚未通过完整验证、压力形状及全程缓存预算验收，未正式训练。下一阶段预算见
+完整验证资源测量已通过，尚待GPU压力形状及全程缓存预算验收，未正式训练。相关预算见
 [完整验证测量](docs/unprivileged_memory_protection_zh.md#完整验证资源测量预算)。
 独立[压力与缓存测量](docs/unprivileged_memory_protection_zh.md#压力图与worker缓存增长预算)
 GPU测量尚未执行；正式启动还需该实测与完整验证，不能用静态检查替代。
@@ -161,7 +161,7 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 完整验证入口的图缓存回执契约已修复并提交`e84f52c`，新固定源码为
 `/data1/zyl/repos/SpecEmbedding-opt-a34-20261015-r6/`。准备04和step02已完成，
 完整验证02因worker注册转换期间的限额检查被守卫终止，清理通过、输出为空；
-保护器竞态已复现修复，完整验证03单次排队；不改绑旧输入或覆盖原资源工件。
+保护器竞态已复现修复，完整验证03已通过；不改绑旧输入或覆盖原资源工件。
 原CUDA兼容使用`9051708`及`/data1/zyl/repos/SpecEmbedding-opt-a34-20261014-r1/`，
 原源码、pane与派发锁保留；修复须采用新来源、新阶段回执，不能复用已消费的派发。
 正式来源、配置SHA与预算仍待验收冻结。
@@ -183,8 +183,8 @@ Top-1优先、MRR破同分选同一checkpoint；报告Top-1/5/10/20与MRR、fres
 | 完整step资源测量 | 资源审计根下`gpu_step_dispatch_01.json`、`gpu_step_launch_01.json`、`gpu_step_monitor_01.log`、`gpu_step_guard_01/receipt.json`及`prepared_inputs_03/measurement/measurement.json`；旧tmux参数适配说明见`gpu_step_launch_adapter_01.json` |
 | 完整验证资源测量 | 资源审计根下`full_validation_dispatch_01.json`、`full_validation_launch_01.json`及`full_validation_monitor_01.log`；01因资源入口误读图缓存回执字段在编码前失败，守卫及清理通过，`full_validation_guard_01/receipt.json`和`stderr.log`保留；`full_validation_01/`没有验证结果，CPU阶段汇总为`full_validation_cpu_time_01.txt`。修复及新来源验收前保持暂缓 |
 | 修复后完整验证测量 | 同根`full_validation_dispatch_02.json`、`full_validation_launch_02.json`、`full_validation_monitor_02.log`、`full_validation_guard_02/receipt.json`、`full_validation_02/`及`full_validation_cpu_time_02.txt`；02因worker注册转换限额检查失败，清理通过、输出为空，不是模型退步或OOM结论 |
-| 守卫修复后完整验证 | 同根`full_validation_dispatch_03.json`、`full_validation_launch_03.json`、`full_validation_monitor_03.log`、`full_validation_guard_03/receipt.json`及`full_validation_03/`；计算核心仍R6，外层守卫单独冻结`7010331`，预算不变，已单次排队 |
-| 压力与worker缓存测量 | 计划资源审计根下`pressure_dispatch_01.json`、`pressure_guard_01/receipt.json`及`pressure_01/pressure_report.json`；工具`7223450`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-20261015/`，固定计算核心仍为R6；未派发，不改正式负例采样或旧来源绑定 |
+| 守卫修复后完整验证 | 同根`full_validation_dispatch_03.json`、`full_validation_launch_03.json`、`full_validation_monitor_03.log`、`full_validation_guard_03/receipt.json`、`full_validation_03/full_validation_resource.json`及`full_validation_acceptance_03.json`；计算核心仍R6、守卫`7010331`，两variant各完整编码827,600分子/19,423 query，已通过资源验收，无模型成绩 |
+| 压力与worker缓存测量 | 资源审计根下`pressure_dispatch_01.json`、`pressure_launch_01.json`、`pressure_guard_01/receipt.json`及`pressure_01/pressure_report.json`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，核心R6/外层守卫`7010331`；已单次排队，严格复用CPU02缓存观测，不改正式负例采样或旧绑定 |
 | 独立CPU压力测量 | 资源审计根下`cpu_pressure_dispatch_01.json`、`cpu_pressure_guard_01/receipt.json`、`stderr.log`及`cpu_pressure_time_01.txt`；工具`2b4b79f`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu-20261015/`，01在加载前失败，未生成压力报告 |
 | 修复后CPU压力测量 | 同根`cpu_pressure_dispatch_02.json`、`cpu_pressure_guard_02/receipt.json`、`cpu_pressure_02/pressure_report.json`、`cpu_pressure_time_02.txt`及`cpu_pressure_acceptance_02.json`；工具`e2a6a0b`、`/data1/zyl/repos/SpecEmbedding-opt-a34-pressure-cpu02-20261015/`，已完成CPU资源验收，无模型结果 |
 | runtime | `/data1/zyl/SpecEmbedding/rt/a34_pairwise_20261014/` |
