@@ -1,6 +1,6 @@
 # 无管理员权限的实验内存保护方案
 
-状态：**基础资源验收与fresh parent通过；首个单卡训练被worker退出边界读数异常终止，修复验收前暂缓恢复。**
+状态：**首个单卡训练因worker退出边界读数异常中断；守卫修复与独立验收已通过，准备同配方独立恢复。**
 2026-10-13用户要求重新制定无管理员权限方案。本方案取代“等待管理员安装服务”作为
 后续实现方向；原[管理员方案](admin_memory_protection_zh.md)与未部署unit保留追溯。
 不改变完整数据、候选、种子、损失、模型选优或晋升规则，不新增模型attempt。
@@ -414,6 +414,37 @@ VmData/VmRSS/VmSize全部缺失，守卫失败关闭并SIGTERM停止payload，�
 修复只允许严格有界重读并核验原身份/终态；持续live读数缺失、部分字段缺失或身份不明
 仍须失败关闭，不把缺失值当零，不提高内存预算。旧固定源码/运行根及失败回执保留；
 复现、负向回归和独立小型真实fork验收通过前，不自动重试正式训练。
+
+修复`9c47d15`仅针对Vm字段全缺，按10毫秒间隔、250毫秒重采样截止核验原身份，
+恢复则继续原校验，确认Z/消失才按终态处理；持续缺失、部分缺失、格式错误或身份替换
+仍拒绝。内核IO可能延长读取，截止不是绝对墙钟硬限，失联哨兵仍有效。37项受限回归通过，
+包含合成竞态与32轮真实fork退出压力；后者不证明必然命中故障窗口。
+机制参考上游[Linux v5.15 exit_mm/do_exit](https://github.com/torvalds/linux/blob/v5.15/kernel/exit.c)
+及[proc_pid_status](https://github.com/torvalds/linux/blob/v5.15/fs/proc/array.c)：mm可先释放，
+之后才进入僵尸状态；Ubuntu补丁版及本次worker的精确执行位置仍未跟踪。
+
+下一项仅标准库生产入口验收：固定新源码`9c47d15`，32个worker分批、最多4并发，
+每个显式分配最多8 MiB；预计整项RSS低于256 MiB，GPU为0，预计10–60秒、内部截止60秒、
+外部截止90秒。main AS512 MiB/DATA256 MiB、worker DATA128 MiB、整项RSS停止512 MiB，
+启动瞬态名义DATA合计1.25 GiB，预留2 GiB并留系统128 GiB，准入可用量至少130 GiB。
+检查真实worker角色限额、父死信号读回、guard注册事件及全部waitpid回收，不主动杀死payload；
+现有失联/父死转换负向验收不由该读回代替。新回执计划为资源审计根
+`proc_exit_acceptance_guard_01/receipt.json`，源码固定到独立guard worktree。
+失败保留回执、不扩大预算、不自动重试；完成后主代理再决定是否恢复同配方正式训练。
+
+该独立验收已完成：固定R10/`9c47d15`，guard退出0、守卫/清理/哨兵终态均通过，
+32个worker全部注册、真实限额和父死信号读回匹配、全部waitpid回收。耗时8.837秒，
+采样整项RSS峰值约78.5 MiB、低频PSS约50.7 MiB，主机可用量最低约972 GiB；
+完整回执为上述`proc_exit_acceptance_guard_01/receipt.json`及`stdout.log`，工具外层退出0。
+这只验收退出处理和真实worker路径，不将其当作再次正式训练成功或OOM绝对防护。
+
+正式02前三个完整轮次提供了新的实际成本依据：完整轮590–610秒，其中train541–562秒、
+完整检索验证40–42秒；allocator峰值allocated约5.85 GiB/reserved约6.80 GiB，整项
+RSS采样峰值20.055 GiB、低频PSS7.073 GiB。原16–32 GiB RAM/8–16 GiB VRAM及
+保守总时长预算继续保留，以覆盖后续缓存和形状增长；不据此减少正式样本或负例。
+逐轮成本来源是旧运行根`alignment42_topk256/resources/`，不在文档重复轨迹。
+保护器已修复并验收，同配方恢复须采用新独立运行根与manifest，从头训练，不续训
+未完成选优的best权重；重验输入、fresh parent与来源等价后方可单次派发，第二卡仍暂缓。
 
 ### GPU排队期间的独立CPU压力阶段
 
