@@ -21,6 +21,7 @@ from SpecEmbedding.utils.graphormer_phase_probe import (
     PhaseProbeError,
     _build_validation_runtime,
     _target_cache_coverage,
+    run_phase_checkpoint_ab_lifecycle,
     run_phase_lifecycle,
     validate_cache_bounds_receipt,
     validate_gpu_invocation,
@@ -480,6 +481,68 @@ def _invoke_synthetic_lifecycle(tmp_path: Path, *, phase_name: str = "phase",
 
 def test_complete_synthetic_production_lifecycle_and_strict_checkpoint_reload(tmp_path):
     assert not torch.cuda.is_initialized()
+
+
+def test_checkpoint_ab_runs_real_training_path_and_compares_all_state(tmp_path):
+    context, _val_loader, _retrieval, _index, _cache = _build_synthetic_context(
+        tmp_path, phase_name="checkpoint_ab",
+    )
+    root = tmp_path / "checkpoint_ab_output"
+    (root / "scratch").mkdir(parents=True)
+    cases = {"canonical": [0, 1], "tail350": [1, 2], "tail391": [2, 3]}
+
+    def select(_context, case):
+        return {"dataset_indices": cases[case]}, 1
+
+    model_config = _graphormer_model_config()
+    model_config["graphormer"]["dropout_rate"] = 0.1
+    random.seed(42)
+    np.random.seed(42)
+    torch.manual_seed(42)
+    report = run_phase_checkpoint_ab_lifecycle(
+        context=context,
+        model_config=model_config,
+        train_settings={"batch_size": 2, "mass_block_size": 2, "lr": 1e-3, "weight_decay": 0.0},
+        output_root=root,
+        device="cpu",
+        expected_train_queries=len(context["candidate_dataset"]),
+        case_selector=select,
+        allow_synthetic_for_tests=True,
+    )
+
+    assert report["state"] == phase_probe.CHECKPOINT_AB_COMPLETE_STATE
+    assert report["formal_result"] is False
+    assert report["formal_checkpoint_reusable"] is False
+    assert report["test_used"] is False
+    assert report["synthetic_only"] is True
+    assert report["full_validation_runtime_built"] is False
+    assert report["training_steps"] == 18
+    assert report["warmup_steps"] == 6
+    assert report["timed_steps"] == 12
+    assert [case["case"] for case in report["measured_cases"]] == list(FORMAL_CASES)
+    assert all(len(case["pairs"]) == 3 for case in report["measured_cases"])
+    for case in report["measured_cases"]:
+        assert case["batch_sha256"]
+        assert case["chunk_plan"]["positive"]["padded_attention_pairs_total"] > 0
+        assert case["chunk_plan"]["negative"]["padded_attention_pairs_total"] > 0
+        for pair in case["pairs"]:
+            on, off = pair["checkpoint_on"], pair["checkpoint_off"]
+            assert on["batch_sha256"] == off["batch_sha256"] == case["batch_sha256"]
+            assert on["step"]["state_before_sha256"] == report["initial_model_state_sha256"]
+            assert off["step"]["state_before_sha256"] == report["initial_model_state_sha256"]
+            assert on["input_graph_devices_before"] == {"positive": "cpu", "negative": "cpu"}
+            assert off["input_graph_devices_before"] == {"positive": "cpu", "negative": "cpu"}
+            assert on["input_graph_devices_after"] == {"positive": "cpu", "negative": "cpu"}
+            assert off["input_graph_devices_after"] == {"positive": "cpu", "negative": "cpu"}
+            assert pair["comparison"]["post_rng_exact_match"] is True
+            for label in ("loss", "clipped_gradients", "updated_parameters", "optimizer_slots"):
+                assert pair["comparison"][label]["passed"] is True
+                error_key = "max_abs" if label == "loss" else "max_abs_error"
+                assert pair["comparison"][label][error_key] is not None
+                if label != "loss":
+                    assert pair["comparison"][label]["sha256_on"]
+                    assert pair["comparison"][label]["sha256_off"]
+    assert not torch.cuda.is_initialized()
     report, root, _context, val_loader, retrieval, index, val_relation_cache = (
         _invoke_synthetic_lifecycle(tmp_path)
     )
@@ -723,6 +786,121 @@ def test_combined_raw_graph_cache_budget_rejects_overflow_before_model_or_optimi
     assert str(budget) in failure["error"]
 
 
+def test_checkpoint_ab_profile_skips_validation_and_writes_distinct_terminal_artifact(tmp_path, monkeypatch):
+    from SpecEmbedding.utils import graphormer_chunk_probe, graphormer_recovery_probe
+
+    context, _val_loader, _retrieval, _index, _cache = _build_synthetic_context(
+        tmp_path, phase_name="checkpoint_ab_profile",
+    )
+    data = tmp_path / "profile_data"
+    data.mkdir()
+    for name, payload in (("dataset_manifest.json", b"{}"), ("train.pkl", b"synthetic-train"),
+                          ("val.pkl", b"synthetic-val")):
+        (data / name).write_bytes(payload)
+    metadata = tmp_path / "candidate_metadata.json"
+    metadata.write_text("{}", encoding="utf-8")
+    candidate = tmp_path / "candidate_input.json"
+    candidate.write_text(json.dumps({"provenance": {"path": str(metadata)}}), encoding="utf-8")
+    config_path, legacy_path = tmp_path / "params.yaml", tmp_path / "legacy.json"
+    config_path.write_text("synthetic config", encoding="utf-8")
+    legacy_path.write_text("{}", encoding="utf-8")
+
+    relation_cache = context["relation_cache"]
+    relation_runtime = {
+        "backend": "python",
+        "source_fingerprint": relation_cache.implementation_fingerprint,
+        "schema_version": relation_cache.settings.schema_version,
+        "cache_max_bytes": relation_cache.max_bytes,
+    }
+    config = {
+        "model": _graphormer_model_config(),
+        "train": {"align": {
+            "batch_size": 2, "mass_block_size": 2, "lr": 1e-3, "weight_decay": 0.0,
+            "num_workers": 0, "graph_cache_size": 5,
+            "graphormer_relations": relation_runtime,
+        }},
+        "retrieval_validation": {"num_workers": 0, "graphormer_relations": relation_runtime},
+    }
+    bounds_files = {"synthetic_fixture": {"sha256": "a" * 64}}
+    inputs = {
+        "config": config,
+        "legacy": {"relation_settings": {
+            "max_distance": 16, "max_degree": 8, "max_hops": 2,
+            "backend": "python", "schema_version": relation_cache.settings.schema_version,
+        }},
+        "config_binding": {
+            "sidecar": {"run_root": str(tmp_path / "generated_run")},
+            "receipt": {"synthetic_only": True},
+        },
+        "cache_bounds": {
+            "receipt": {
+                "cache_directory": str(tmp_path / "candidate-cache"),
+                "manifest_sha256": "1" * 64, "audit_sha256": "2" * 64,
+                "graph_count": 6, "node_ptr_sha256": "3" * 64, "edge_ptr_sha256": "4" * 64,
+                "max_nodes": 10, "max_edges": 20, "max_raw_tensor_bytes": 4096,
+                "raw_tensor_cache_20000_bytes": 81_920_000,
+            },
+            "receipt_file": {"path": str(tmp_path / "bounds.json"), "sha256": "5" * 64},
+        },
+        "current_profile_sources": {"synthetic": True},
+        "input_receipts": {"cache_bounds_files": bounds_files},
+    }
+    monkeypatch.setattr(phase_probe, "_phase_source_receipts", lambda *_args: {"synthetic": True})
+    monkeypatch.setattr(phase_probe, "_formal_phase_inputs", lambda **_kwargs: inputs)
+    monkeypatch.setattr(phase_probe, "_verify_bounds_source_files", lambda _bounds: bounds_files)
+    monkeypatch.setattr(graphormer_recovery_probe, "_current_source_bindings", lambda **_kwargs: inputs[
+        "current_profile_sources"
+    ])
+    case_indices = {"canonical": [0, 1], "tail350": [1, 2], "tail391": [2, 3]}
+    monkeypatch.setattr(graphormer_recovery_probe, "_case_selection", lambda _context, case: (
+        {"dataset_indices": case_indices[case]}, 1,
+    ))
+    monkeypatch.setattr(graphormer_recovery_probe, "_relation_settings_for_profile", lambda legacy, _fp: legacy)
+    monkeypatch.setattr(graphormer_chunk_probe, "build_candidate_context", lambda **_kwargs: context)
+    monkeypatch.setattr(phase_probe, "_build_validation_runtime", lambda *_args: pytest.fail(
+        "checkpoint A/B must branch before constructing complete validation runtime",
+    ))
+
+    output = tmp_path / "checkpoint_ab_profile_output"
+    output_resolved = output.resolve()
+    storage_root = Path("/data1/zyl/SpecEmbedding").resolve()
+    original_is_relative_to = Path.is_relative_to
+
+    def allow_temp_output_for_path_guard(self, other):
+        if self.resolve() == output_resolved and Path(other).resolve() == storage_root:
+            return True
+        return original_is_relative_to(self, other)
+
+    monkeypatch.setattr(Path, "is_relative_to", allow_temp_output_for_path_guard)
+    report_path = phase_probe.run_phase_profile(
+        config_path=config_path, legacy_manifest_path=legacy_path, data_path=data,
+        candidate_training_input_path=candidate, validation_index_path=tmp_path / "unused-index.pt",
+        validation_graph_cache_path=tmp_path / "unused-validation-cache",
+        train_graph_cache_path=tmp_path / "unused-train-cache",
+        cache_bounds_receipt_path=tmp_path / "bounds.json", output_root=output, device="cpu",
+        expected_source_root=tmp_path, expected_source_commit="a" * 40,
+        allow_test_source=True, checkpoint_ab=True, allow_synthetic_for_tests=True,
+    )
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    progress = json.loads((output / "phase_progress.json").read_text(encoding="utf-8"))
+    assert report_path.name == "graphormer_checkpoint_ab_resource_manifest.json"
+    assert report["state"] == phase_probe.CHECKPOINT_AB_COMPLETE_STATE
+    assert report["test_used"] is False
+    assert report["synthetic_only"] is True
+    assert report["full_phase_ram_gate_passed"] is False
+    assert report["full_validation_runtime_built"] is False
+    assert report["formal_validation_denominator"] is None
+    assert report["phase_elapsed_seconds"] > 0
+    assert report["model_construction_config"]["base"]["graphormer_execution"][
+        "activation_checkpoint"
+    ] is True
+    assert report["model_construction_config"]["checkpoint_on"]["activation_checkpoint"] is True
+    assert report["model_construction_config"]["checkpoint_off"]["activation_checkpoint"] is False
+    assert progress["state"] == phase_probe.CHECKPOINT_AB_COMPLETE_STATE
+    assert progress["completed_steps"] == 18
+    assert not (output / "graphormer_phase_resource_manifest.json").exists()
+
+
 def test_cache_bounds_receipt_is_synthetic_only_and_fails_closed(tmp_path):
     receipt = {
         "state": "complete_train_graph_cache_bounds",
@@ -843,8 +1021,13 @@ def test_phase_cli_candidate_graph_cache_flag_is_opt_in_and_passed_to_payload(tm
     default_args = parser.parse_args([
         *base_argv, "--output-root", str(tmp_path / "default-output"),
     ])
+    checkpoint_args = parser.parse_args([
+        *base_argv, "--output-root", str(tmp_path / "checkpoint-ab-output"), "--checkpoint-ab",
+    ])
     assert enabled_args.use_candidate_graph_cache is True
     assert default_args.use_candidate_graph_cache is False
+    assert default_args.checkpoint_ab is False
+    assert checkpoint_args.checkpoint_ab is True
 
     class FakeClaim:
         def release(self, _receipt):
@@ -871,19 +1054,35 @@ def test_phase_cli_candidate_graph_cache_flag_is_opt_in_and_passed_to_payload(tm
     )
     monkeypatch.setattr(torch.cuda, "init", lambda: pytest.fail("CLI must not initialize CUDA"))
 
-    report_path = tmp_path / "stubbed-report.json"
+    report_paths = {
+        "enabled": tmp_path / "stubbed-enabled-report.json",
+        "default": tmp_path / "stubbed-default-report.json",
+        "checkpoint_ab": tmp_path / "stubbed-checkpoint-ab-report.json",
+    }
     payload_calls = []
 
     def fake_payload(**kwargs):
         payload_calls.append(kwargs)
-        return report_path
+        if kwargs["candidate_graph_cache_path"] is not None:
+            return report_paths["enabled"]
+        if kwargs["checkpoint_ab"]:
+            return report_paths["checkpoint_ab"]
+        return report_paths["default"]
+
+    report_states = {
+        report_paths["enabled"]: phase_probe.FULL_PHASE_COMPLETE_STATE,
+        report_paths["default"]: phase_probe.FULL_PHASE_COMPLETE_STATE,
+        report_paths["checkpoint_ab"]: phase_probe.CHECKPOINT_AB_COMPLETE_STATE,
+    }
 
     monkeypatch.setattr(phase_probe, "run_phase_profile", fake_payload)
-    monkeypatch.setattr(phase_probe, "_read_json", lambda *_args: {})
+    monkeypatch.setattr(phase_probe, "_read_json", lambda path, *_args: {"state": report_states[path]})
     monkeypatch.setattr(phase_probe, "_replace_json", lambda *_args: None)
 
-    assert phase_probe.run_phase_cli(enabled_args) == report_path
-    assert phase_probe.run_phase_cli(default_args) == report_path
-    assert [call["candidate_graph_cache_path"] for call in payload_calls] == [str(train_cache), None]
-    assert released == [True, True]
+    assert phase_probe.run_phase_cli(enabled_args) == report_paths["enabled"]
+    assert phase_probe.run_phase_cli(default_args) == report_paths["default"]
+    assert phase_probe.run_phase_cli(checkpoint_args) == report_paths["checkpoint_ab"]
+    assert [call["candidate_graph_cache_path"] for call in payload_calls] == [str(train_cache), None, None]
+    assert [call["checkpoint_ab"] for call in payload_calls] == [False, False, True]
+    assert released == [True, True, True]
     assert not torch.cuda.is_initialized()

@@ -206,7 +206,11 @@ def test_cli_passes_uuid_proofs_to_phase_progress_entry_without_cuda_initializat
         return Path("/tmp/fake-graphormer-phase-report.json")
 
     monkeypatch.setattr(graphormer_phase_probe, "run_phase_profile", fake_profile)
-    monkeypatch.setattr(graphormer_phase_probe, "_read_json", lambda *_args: {})
+    monkeypatch.setattr(
+        graphormer_phase_probe,
+        "_read_json",
+        lambda *_args: {"state": graphormer_phase_probe.FULL_PHASE_COMPLETE_STATE},
+    )
     monkeypatch.setattr(graphormer_phase_probe, "_replace_json", lambda path, payload: writes.append((path, payload)))
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)

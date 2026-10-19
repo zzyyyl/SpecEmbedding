@@ -20,6 +20,9 @@ from types import SimpleNamespace
 from typing import Any, Callable, Mapping
 
 PHASE_SCHEMA_VERSION = "a33-graphormer-phase-probe-v1"
+CHECKPOINT_AB_SCHEMA_VERSION = "a33-graphormer-checkpoint-ab-v1"
+FULL_PHASE_COMPLETE_STATE = "complete_graphormer_full_phase_resource_measurement_nonformal"
+CHECKPOINT_AB_COMPLETE_STATE = "complete_graphormer_checkpoint_ab_train_only_resource_measurement_nonformal"
 FORMAL_TRAIN_QUERIES = 194_119
 FORMAL_VALIDATION_QUERIES = 19_423
 FORMAL_VALIDATION_MOLECULES = 827_600
@@ -277,6 +280,27 @@ def _batch_summary(batch: Any) -> dict[str, Any]:
         "unique_tensor_shapes": [list(value) for value in shapes],
         "input_tensor_bytes": sum(int(t.numel()) * int(t.element_size()) for t in tensors),
     }
+
+
+def _checkpoint_ab_chunk_plan(batch: Any, settings: Any) -> dict[str, Any]:
+    from SpecEmbedding.utils.graphormer_execution import plan_graph_batch_chunks
+
+    result: dict[str, Any] = {}
+    for name, graph_batch in (("positive", batch.anchor[3]), ("negative", batch.negative_graphs)):
+        _require(graph_batch is not None, f"Checkpoint A/B requires a {name} Graphormer batch")
+        counts = (graph_batch.ptr[1:] - graph_batch.ptr[:-1]).detach().cpu().tolist()
+        spans = plan_graph_batch_chunks(graph_batch, settings)
+        chunks = [{
+            "graphs": stop - start,
+            "max_nodes_with_graph_token": max(counts[start:stop]) + 1,
+            "padded_attention_pairs": (stop - start) * (max(counts[start:stop]) + 1) ** 2,
+        } for start, stop in spans]
+        result[name] = {
+            "graphs": len(counts),
+            "chunks": chunks,
+            "padded_attention_pairs_total": sum(item["padded_attention_pairs"] for item in chunks),
+        }
+    return result
 
 
 def _initialize_candidate_step_audit(trainer: Any) -> None:
@@ -650,6 +674,265 @@ def run_phase_lifecycle(
     }
 
 
+def run_phase_checkpoint_ab_lifecycle(
+    *,
+    context: Mapping[str, Any],
+    model_config: Mapping[str, Any],
+    train_settings: Mapping[str, Any],
+    output_root: str | Path,
+    device: Any,
+    expected_train_queries: int,
+    case_selector: Callable[[Mapping[str, Any], str], tuple[Mapping[str, Any], int]] | None = None,
+    batch_loader: Callable[[Any, list[int], int], Any] | None = None,
+    progress_writer: Callable[[Mapping[str, Any]], None] | None = None,
+    allow_synthetic_for_tests: bool = False,
+) -> dict[str, Any]:
+    """Compare checkpoint ON/OFF on three bound production batches, without validation."""
+    import torch
+    from torch.utils.data import DataLoader
+
+    from SpecEmbedding.data.datasets_candidates import candidate_align_collate_fn
+    from SpecEmbedding.trainer.trainer_candidates import CandidateTrainerAlign
+    from SpecEmbedding.utils.formal_alignment import build_formal_alignment
+    from SpecEmbedding.utils.graphormer_cuda_replay import (
+        ReplayTolerances,
+        _gradient_comparison,
+        _tensor_comparison,
+        _with_checkpoint,
+    )
+    from SpecEmbedding.utils.graphormer_probe import _capture_rng_state, _restore_rng_state, _rng_states_equal
+    from SpecEmbedding.utils.graphormer_recovery_probe import (
+        _case_selection,
+        _cpu_rng_state_digests,
+        _production_loader_batch,
+        batch_sha256,
+    )
+    from SpecEmbedding.utils.mass_batching import MassBlockBatchSampler
+
+    root = Path(output_root).expanduser().resolve()
+    dataset = context["candidate_dataset"]
+    _require(root.is_dir() and (len(dataset) == expected_train_queries or allow_synthetic_for_tests),
+             "Checkpoint A/B requires a claimed output and complete train denominator")
+    if not allow_synthetic_for_tests:
+        _require(expected_train_queries == FORMAL_TRAIN_QUERIES
+                 and context.get("fulltrain_audit", {}).get("expected_epoch_counts")
+                 == {"train": FORMAL_TRAIN_QUERIES, "val": FORMAL_VALIDATION_QUERIES}
+                 and int(train_settings["batch_size"]) == FORMAL_TRAIN_BATCH_SIZE
+                 and int(dataset.negative_count) == FORMAL_NEGATIVE_COUNT,
+                 "Checkpoint A/B requires the registered full data/batch/negative protocol")
+    sampler = MassBlockBatchSampler(
+        context["masses"], batch_size=int(train_settings["batch_size"]),
+        block_size=int(train_settings["mass_block_size"]), seed=42,
+    )
+    loader = DataLoader(dataset, batch_sampler=sampler, num_workers=0,
+                        collate_fn=candidate_align_collate_fn)
+    model = build_formal_alignment(dict(model_config)).to(device)
+    base = model.graphormer_execution
+    _require(base is not None and base.enabled and base.activation_checkpoint
+             and base.max_graphs == 128 and base.max_padded_pairs == 1_048_576,
+             "Checkpoint A/B requires chunk128/pairs1048576/checkpoint-on settings")
+    on, off = _with_checkpoint(base, True), _with_checkpoint(base, False)
+    changed = [key for key in on.as_dict() if on.as_dict()[key] != off.as_dict()[key]]
+    _require(changed == ["activation_checkpoint"], "A/B must vary activation checkpointing alone")
+    initial = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
+    initial_sha = _state_hash(initial)
+    trainer_dir = root / "scratch" / "checkpoint_ab_trainer"
+    trainer_dir.mkdir(parents=True, exist_ok=True)
+    trainer = CandidateTrainerAlign(
+        model=model, train_loader=loader, val_loader=loader, device=torch.device(device),
+        save_dir=str(trainer_dir), candidate_loss_weight=float(context["candidate_settings"]["loss_weight"]),
+        partition_correction=None,
+    )
+    device_obj = torch.device(device)
+    tolerances = ReplayTolerances()
+    select = _case_selection if case_selector is None else case_selector
+
+    def rng_digest(state: tuple[Any, Any]) -> dict[str, str]:
+        cpu_state = {"torch": state[0][0], "numpy": state[0][1], "python": state[0][2]}
+        digest = _cpu_rng_state_digests(cpu_state)
+        if state[1] is not None:
+            digest["torch_cuda"] = hashlib.sha256(state[1].cpu().numpy().tobytes()).hexdigest()
+        return digest
+
+    def snapshot(optimizer: Any) -> dict[str, dict[str, Any]]:
+        params = dict(model.named_parameters())
+        names = {id(value): name for name, value in params.items()}
+        return {
+            "gradients": {name: None if value.grad is None else value.grad.detach().cpu().clone()
+                          for name, value in params.items()},
+            "parameters": {name: value.detach().cpu().clone() for name, value in params.items()},
+            "optimizer_slots": {
+                f"{names[id(parameter)]}/{slot}": value.detach().cpu().clone()
+                for parameter, slots in optimizer.state.items() for slot, value in slots.items()
+                if isinstance(value, torch.Tensor)
+            },
+        }
+
+    def compare(left: Mapping[str, Any], right: Mapping[str, Any], rtol: float, atol: float) -> dict[str, Any]:
+        result = _gradient_comparison(left, right, rtol=rtol, atol=atol)
+        _require(result["passed"], "Checkpoint A/B tensor states exceed replay tolerance")
+        rows = result["parameters"].values()
+        hashable_left = {key: value for key, value in left.items() if value is not None}
+        hashable_right = {key: value for key, value in right.items() if value is not None}
+        return {
+            "passed": True, "tensor_count": result["parameter_count"],
+            "max_abs_error": max((row.get("max_abs", 0.0) or 0.0 for row in rows), default=0.0),
+            "sha256_on": _state_hash(hashable_left), "sha256_off": _state_hash(hashable_right),
+            "exact_hash_match": _state_hash(hashable_left) == _state_hash(hashable_right),
+            "rtol": rtol, "atol": atol,
+        }
+
+    def run_variant(enabled: bool, batch: Any, case_rng: tuple[Any, Any], tag: str) -> dict[str, Any]:
+        model.load_state_dict(initial, strict=True)
+        model.graphormer_execution = on if enabled else off
+        input_devices = {"positive": str(batch.anchor[3].x.device),
+                         "negative": str(batch.negative_graphs.x.device)}
+        optimizer = torch.optim.AdamW(
+            model.parameters(), lr=float(train_settings["lr"]),
+            weight_decay=float(train_settings["weight_decay"]),
+        )
+        _initialize_candidate_step_audit(trainer)
+        _restore_rng_state(case_rng[0])
+        if case_rng[1] is not None:
+            torch.cuda.set_rng_state(case_rng[1], device)
+        before_rng = _capture_rng_state()
+        before_cuda_rng = torch.cuda.get_rng_state(device) if device_obj.type == "cuda" else None
+        _require(_rng_states_equal(before_rng, case_rng[0])
+                 and (case_rng[1] is None or torch.equal(before_cuda_rng, case_rng[1])),
+                 "Checkpoint A/B could not restore Python/NumPy/Torch RNG")
+        baseline_allocated = baseline_reserved = None
+        if device_obj.type == "cuda":
+            torch.cuda.synchronize(device)
+            baseline_allocated = int(torch.cuda.memory_allocated(device))
+            baseline_reserved = int(torch.cuda.memory_reserved(device))
+            torch.cuda.reset_peak_memory_stats(device)
+        step = _run_one_production_step(trainer, optimizer, batch, device)
+        memory = _runtime_snapshot(tag, device)
+        if baseline_allocated is not None:
+            memory["cuda"].update({
+                "step_start_allocated_bytes": baseline_allocated,
+                "step_start_reserved_bytes": baseline_reserved,
+            })
+        after_rng = (
+            _capture_rng_state(),
+            torch.cuda.get_rng_state(device).clone() if device_obj.type == "cuda" else None,
+        )
+        state = snapshot(optimizer)
+        _require(step["state_before_sha256"] == initial_sha,
+                 "Checkpoint A/B step did not start from common weights")
+        _require(batch_sha256(batch) == batch_digest,
+                 "Production trainer changed checkpoint A/B batch contents")
+        del optimizer
+        return {
+            "step": step, "memory": memory, "state": state, "rng_after": after_rng,
+            "input_graph_devices_before": input_devices,
+            "input_graph_devices_after": {"positive": str(batch.anchor[3].x.device),
+                                          "negative": str(batch.negative_graphs.x.device)},
+        }
+
+    lifecycle_started = time.perf_counter()
+    cases, seconds, completed_steps = [], {"checkpoint_on": [], "checkpoint_off": []}, 0
+    for case in FORMAL_CASES:
+        selection, epoch = select(context, case)
+        indices = list(map(int, selection["dataset_indices"]))
+        fetch_started = time.perf_counter()
+        batch = (_production_loader_batch(dataset, indices, epoch=epoch) if batch_loader is None
+                 else batch_loader(dataset, indices, epoch))
+        fetch_seconds = time.perf_counter() - fetch_started
+        batch_info = _batch_summary(batch)
+        if not allow_synthetic_for_tests:
+            _require(batch_info["queries"] == FORMAL_TRAIN_BATCH_SIZE
+                     and batch_info["negative_graphs"] == FORMAL_TRAIN_BATCH_SIZE * FORMAL_NEGATIVE_COUNT,
+                     f"{case} does not have the registered 128x16 batch")
+        batch_digest = batch_sha256(batch)
+        chunks = _checkpoint_ab_chunk_plan(batch, base)
+        case_rng = (_capture_rng_state(),
+                    torch.cuda.get_rng_state(device).clone() if device_obj.type == "cuda" else None)
+        pairs = []
+        for repeat in range(3):
+            warmup = repeat == 0
+            order = (True, False) if repeat != 2 else (False, True)
+            runs = {enabled: run_variant(
+                enabled, batch, case_rng, f"checkpoint_{'on' if enabled else 'off'}_{case}_{repeat}",
+            ) for enabled in order}
+            left, right = runs[True], runs[False]
+            post_rng_equal = (_rng_states_equal(left["rng_after"][0], right["rng_after"][0])
+                              and (left["rng_after"][1] is None
+                                   or torch.equal(left["rng_after"][1], right["rng_after"][1])))
+            _require(post_rng_equal, "Checkpoint A/B post-step Python/NumPy/Torch RNG states differ")
+            loss = _tensor_comparison(
+                torch.tensor(left["step"]["resource_only_loss"]),
+                torch.tensor(right["step"]["resource_only_loss"]),
+                rtol=tolerances.loss_rtol, atol=tolerances.loss_atol,
+            )
+            _require(loss["passed"], "Checkpoint A/B loss differs beyond replay tolerance")
+            checks = {
+                "loss": loss,
+                "clipped_gradients": compare(left["state"]["gradients"], right["state"]["gradients"],
+                                             tolerances.gradient_rtol, tolerances.gradient_atol),
+                "updated_parameters": compare(left["state"]["parameters"], right["state"]["parameters"],
+                                              tolerances.gradient_rtol, tolerances.gradient_atol),
+                "optimizer_slots": compare(left["state"]["optimizer_slots"], right["state"]["optimizer_slots"],
+                                           tolerances.gradient_rtol, tolerances.gradient_atol),
+                "post_rng_exact_match": True,
+                "post_rng_sha256_on": rng_digest(left["rng_after"]),
+                "post_rng_sha256_off": rng_digest(right["rng_after"]),
+            }
+            for key, run in (("checkpoint_on", left), ("checkpoint_off", right)):
+                run.pop("state")
+                run.pop("rng_after")
+                run["batch_sha256"] = batch_digest
+                run["initial_state_sha256"] = initial_sha
+                run["rng_before_sha256"] = rng_digest(case_rng)
+                if not warmup:
+                    seconds[key].append(run["step"]["step_seconds"])
+            completed_steps += 2
+            pairs.append({"repeat": repeat, "warmup": warmup, "checkpoint_on": left,
+                          "checkpoint_off": right, "comparison": checks})
+            if progress_writer is not None:
+                progress_writer({"schema_version": CHECKPOINT_AB_SCHEMA_VERSION,
+                                 "state": "checkpoint_ab_training_pair_complete_nonformal",
+                                 "formal_result": False, "completed_steps": completed_steps,
+                                 "total_steps": 18, "case": case, "repeat": repeat})
+        cases.append({"case": case, "selection": dict(selection), "dataset_epoch": int(epoch),
+                      "batch": batch_info, "batch_sha256": batch_digest, "fetch_seconds": fetch_seconds,
+                      "chunk_plan": chunks, "pairs": pairs})
+        del batch
+        gc.collect()
+
+    model.graphormer_execution = base
+    base_construction_config = model.construction_config()
+    return {
+        "schema_version": CHECKPOINT_AB_SCHEMA_VERSION, "state": CHECKPOINT_AB_COMPLETE_STATE,
+        "formal_result": False, "full_phase_ram_gate_passed": False,
+        "formal_checkpoint_reusable": False, "test_used": False,
+        "synthetic_only": allow_synthetic_for_tests,
+        "random_model_resource_only": True, "training_only": True,
+        "full_validation_runtime_built": False, "device": str(device),
+        "full_train_queries": expected_train_queries, "formal_train_steps_per_epoch": FORMAL_TRAIN_STEPS,
+        "training_steps": 18, "warmup_steps": 6, "timed_steps": 12,
+        "changed_execution_fields": changed, "initial_model_state_sha256": initial_sha,
+        "model_construction_config": {
+            "base": base_construction_config,
+            "checkpoint_on": on.as_dict(), "checkpoint_off": off.as_dict(),
+        },
+        "tolerances": tolerances.as_dict(),
+        "timing_semantics": "Synchronized production loss/backward/clip/AdamW; hashes and comparisons excluded.",
+        "memory_semantics": (
+            "Step-start allocated/reserved baselines include resident inputs; allocated peak is reset per step. "
+            "Reserved memory is allocator high-water and may carry over between variants; no empty_cache call."
+        ),
+        "timing": {key: {"step_seconds": values, "mean_step_seconds": sum(values) / len(values)}
+                   for key, values in seconds.items()},
+        "measured_cases": cases,
+        "phase_elapsed_seconds": time.perf_counter() - lifecycle_started,
+        "limitations": ["Training-only resource comparison; no validation/retrieval/checkpoint acceptance.",
+                        "Random weights are not model-quality or promotion evidence.",
+                        "Measured OFF batches do not establish full-run memory bounds."],
+    }
+
+
+
 def _target_cache_coverage(
     context: Mapping[str, Any],
     candidate_bounds: Mapping[str, Any],
@@ -990,6 +1273,8 @@ def run_phase_profile(
     allow_test_source: bool = False,
     gpu_identity_proof: Mapping[str, Any] | None = None,
     candidate_graph_cache_path: str | Path | None = None,
+    checkpoint_ab: bool = False,
+    allow_synthetic_for_tests: bool = False,
 ) -> Path:
     """Execute one claimed GPU phase, preserving all partial scratch on failure."""
 
@@ -1036,7 +1321,8 @@ def run_phase_profile(
 
     initial_progress = {
         "schema_version": PHASE_SCHEMA_VERSION,
-        "state": "phase_started_nonformal_resource_only",
+        "state": ("checkpoint_ab_training_only_started_nonformal_resource_only" if checkpoint_ab
+                  else "phase_started_nonformal_resource_only"),
         "formal_result": False,
         "test_used": False,
         "gpu_claim_held_by_payload": True,
@@ -1128,38 +1414,51 @@ def run_phase_profile(
             **({"candidate_graph_cache_binding": candidate_graph_cache_binding}
                if candidate_graph_cache_binding is not None else {}),
         })
-        runtime = _build_validation_runtime(
-            inputs, output, context["classified"], context["fulltrain_audit"],
-        )
-        val_loader = runtime["val_loader"]
-
-        write_phase_progress({
-            "schema_version": PHASE_SCHEMA_VERSION,
-            "state": "complete_context_and_validation_inputs_nonformal",
-            "formal_result": False,
-            "context_build_seconds": prep_seconds,
-            "full_train_queries": len(context["candidate_dataset"]),
-            "validation_queries": len(val_loader.dataset),
-            "validation_molecules": len(runtime["index"]["mol_smiles"]),
-            "target_graph_cache_coverage": target_coverage,
-            "raw_graph_cache_payload_budget": raw_cache_budget,
-            **({"candidate_graph_cache_binding": candidate_graph_cache_binding}
-               if candidate_graph_cache_binding is not None else {}),
-        })
-        report = run_phase_lifecycle(
-            context=context,
-            model_config=config["model"],
-            train_settings=config["train"]["align"],
-            val_loader=val_loader,
-            retrieval_validator=runtime["retrieval_validator"],
-            validation_index_binding=runtime["index_binding"],
-            validation_graph_binding=runtime["graph_binding"],
-            output_root=output,
-            device=device,
-            expected_train_queries=FORMAL_TRAIN_QUERIES,
-            expected_val_queries=FORMAL_VALIDATION_QUERIES,
-            expected_validation_molecules=FORMAL_VALIDATION_MOLECULES,
-        )
+        runtime = None
+        if checkpoint_ab:
+            write_phase_progress({
+                "schema_version": CHECKPOINT_AB_SCHEMA_VERSION,
+                "state": "complete_training_context_no_validation_runtime_nonformal",
+                "formal_result": False,
+                "context_build_seconds": prep_seconds,
+                "full_train_queries": len(context["candidate_dataset"]),
+                "validation_runtime_built": False,
+                "target_graph_cache_coverage": target_coverage,
+                "raw_graph_cache_payload_budget": raw_cache_budget,
+            })
+            report = run_phase_checkpoint_ab_lifecycle(
+                context=context, model_config=config["model"], train_settings=config["train"]["align"],
+                output_root=output, device=device,
+                expected_train_queries=(len(context["candidate_dataset"]) if allow_synthetic_for_tests
+                                        else FORMAL_TRAIN_QUERIES),
+                progress_writer=write_phase_progress,
+                allow_synthetic_for_tests=allow_synthetic_for_tests,
+            )
+        else:
+            runtime = _build_validation_runtime(
+                inputs, output, context["classified"], context["fulltrain_audit"],
+            )
+            val_loader = runtime["val_loader"]
+            write_phase_progress({
+                "schema_version": PHASE_SCHEMA_VERSION,
+                "state": "complete_context_and_validation_inputs_nonformal",
+                "formal_result": False,
+                "context_build_seconds": prep_seconds,
+                "full_train_queries": len(context["candidate_dataset"]),
+                "validation_queries": len(val_loader.dataset),
+                "validation_molecules": len(runtime["index"]["mol_smiles"]),
+                "target_graph_cache_coverage": target_coverage,
+                "raw_graph_cache_payload_budget": raw_cache_budget,
+            })
+            report = run_phase_lifecycle(
+                context=context, model_config=config["model"], train_settings=config["train"]["align"],
+                val_loader=val_loader, retrieval_validator=runtime["retrieval_validator"],
+                validation_index_binding=runtime["index_binding"],
+                validation_graph_binding=runtime["graph_binding"], output_root=output, device=device,
+                expected_train_queries=FORMAL_TRAIN_QUERIES,
+                expected_val_queries=FORMAL_VALIDATION_QUERIES,
+                expected_validation_molecules=FORMAL_VALIDATION_MOLECULES,
+            )
         report["context_build_seconds"] = prep_seconds
         report["candidate_graph_cache_load_seconds"] = context.get("candidate_graph_cache_load_seconds", 0.0)
         report["target_graph_cache_coverage"] = target_coverage
@@ -1227,7 +1526,7 @@ def run_phase_profile(
                  and _input_stat(data / "val.pkl") == val_pickle_before,
                  "MassSpecGym/candidate inputs changed during the measured phase")
         report.update({
-            "state": "complete_graphormer_full_phase_resource_measurement_nonformal",
+            "state": (CHECKPOINT_AB_COMPLETE_STATE if checkpoint_ab else FULL_PHASE_COMPLETE_STATE),
             "phase_source_before": source_before,
             "phase_source_after": source_after,
             "profile_source_before": inputs["current_profile_sources"],
@@ -1236,6 +1535,7 @@ def run_phase_profile(
             "generated_config": inputs["config_binding"]["receipt"],
             "legacy_manifest": _file_receipt(legacy_manifest_path),
             "resource_settings": {
+                "validation_runtime_built": not checkpoint_ab,
                 "train_num_workers": 0,
                 "contrastive_validation_num_workers": 0,
                 "retrieval_validation_num_workers": int(config["retrieval_validation"]["num_workers"]),
@@ -1260,7 +1560,7 @@ def run_phase_profile(
             },
             "formal_training_denominator": FORMAL_TRAIN_QUERIES,
             "formal_training_steps_per_epoch": FORMAL_TRAIN_STEPS,
-            "formal_validation_denominator": FORMAL_VALIDATION_QUERIES,
+            "formal_validation_denominator": None if checkpoint_ab else FORMAL_VALIDATION_QUERIES,
             "end_to_end_seconds_including_preflight": time.perf_counter() - phase_started,
         })
         # At this point the lifecycle has dropped its references. Remove the
@@ -1271,7 +1571,8 @@ def run_phase_profile(
             context["candidate_dataset"]._graphs.clear()
             context["relation_cache"].clear()
             context.clear()
-        runtime["val_relation_cache"].clear()
+        if runtime is not None:
+            runtime["val_relation_cache"].clear()
         del runtime, context
         gc.collect()
         try:
@@ -1281,15 +1582,19 @@ def run_phase_profile(
                 torch.cuda.empty_cache()
         except (ImportError, RuntimeError):
             pass
-        report["memory_stages"].append(_runtime_snapshot("formal_caller_contexts_released", device))
-        report_path = output / "graphormer_phase_resource_manifest.json"
+        if not checkpoint_ab:
+            report["memory_stages"].append(_runtime_snapshot("formal_caller_contexts_released", device))
+        report_path = output / ("graphormer_checkpoint_ab_resource_manifest.json" if checkpoint_ab
+                                else "graphormer_phase_resource_manifest.json")
         _write_json_new(report_path, report)
         write_phase_progress({
             "schema_version": PHASE_SCHEMA_VERSION,
-            "state": "complete_graphormer_full_phase_resource_measurement_nonformal",
+            "state": report["state"],
             "formal_result": False,
             "report": str(report_path),
             "elapsed_seconds": report["phase_elapsed_seconds"],
+            **({"completed_steps": report["training_steps"], "total_steps": report["training_steps"],
+                "validation_runtime_built": False} if checkpoint_ab else {}),
         })
         return report_path
     except BaseException as error:
@@ -1297,7 +1602,8 @@ def run_phase_profile(
         if not failure_path.exists():
             _write_json_new(failure_path, {
                 "schema_version": PHASE_SCHEMA_VERSION,
-                "state": "failed_or_interrupted_graphormer_phase_resource_measurement",
+                "state": ("failed_or_interrupted_graphormer_checkpoint_ab_measurement" if checkpoint_ab
+                          else "failed_or_interrupted_graphormer_phase_resource_measurement"),
                 "formal_result": False,
                 "error_type": type(error).__name__,
                 "error": str(error),
@@ -1516,8 +1822,13 @@ def run_phase_cli(args: Any) -> Path:
             gpu_identity_proof=gpu_identity_proof,
             candidate_graph_cache_path=(args.train_graph_cache
                                          if getattr(args, "use_candidate_graph_cache", False) else None),
+            checkpoint_ab=bool(getattr(args, "checkpoint_ab", False)),
         )
         report = _read_json(path, "completed phase resource report")
+        expected_state = (CHECKPOINT_AB_COMPLETE_STATE if getattr(args, "checkpoint_ab", False)
+                          else FULL_PHASE_COMPLETE_STATE)
+        _require(report.get("state") == expected_state,
+                 "Phase report state does not match the requested full-phase/checkpoint-A/B mode")
         report["gpu_admission"] = {
             "physical_gpu": GPU_INDEX,
             "logical_device": "cuda:0",

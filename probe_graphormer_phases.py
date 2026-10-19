@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot, nonformal A33 Graphormer full-phase resource measurement.
+"""One-shot, nonformal A33 Graphormer resource measurement.
 
 Invoke only through the registered run_with_memory_budget.py wrapper after a
 separate phase-resource budget has been reviewed.  This entry does not train
@@ -15,9 +15,9 @@ import sys
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Measure one full A33 Graphormer resource phase (3 registered train steps, "
-            "complete validation/retrieval, strict scratch checkpoint reload). "
-            "Resource-only; never a model result."
+            "Measure an A33 Graphormer resource phase. Default: 3 registered train steps, "
+            "complete validation/retrieval and strict scratch checkpoint reload. "
+            "--checkpoint-ab runs training-only checkpoint ON/OFF; resource-only, never a model result."
         ),
     )
     parser.add_argument("--config", required=True, help="Generated RAM-adapted params.yaml")
@@ -33,6 +33,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Complete audited 5,711,753-molecule train graph cache")
     parser.add_argument("--use-candidate-graph-cache", action="store_true",
                         help="Use --train-graph-cache for negative candidate graph-cache misses (opt-in)")
+    parser.add_argument("--checkpoint-ab", action="store_true",
+                        help="Run training-only checkpoint ON/OFF comparison; not full RAM acceptance")
     parser.add_argument("--cache-bounds-receipt", required=True,
                         help="Separately reviewed stdlib-only full train-cache bounds receipt")
     parser.add_argument("--output-root", required=True,
