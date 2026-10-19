@@ -710,3 +710,15 @@ GPU guard208.689秒exit1，保护与清理均通过；失败位于`full_phase_05
 不是OOM、模型退步或完整资源通过。GPU guard采样RSS峰约3.48 GiB，PSS约3.28 GiB。
 下一步仅补齐注册ON/OFF模型构建及construction_config严格重载路径，保留其余执行
 字段校验、来源绑定与全部预算；新源码/新配置/新输出重新登记后才复验，不绕过旧保护。
+该遗漏已由`45164ba`修复：`formal_model_type`接受严格bool ON/OFF，仍要求
+enabled、chunk128/pairs1,048,576、preserve_rng_state=true，其他schema/order等校验
+保持。真实ON/OFF模型构建—construction_config—保存—严格重载回归已加入；主代理
+相关suite80项通过，Ruff/py_compile/diff-check通过，不再只依赖mock loader测试。
+修复后新固定源码`/data1/zyl/repos/SpecEmbedding-a33-fullphase-off-20261020-r2/`、
+run `graphormer_recovery/20261020-fullphase-off-r2/`，已登记并单次派发：
+`full_phase_registration_06.json`、`full_phase_launcher_receipt_06.json`绑定旧05失败回执，
+预算不扩大；输出`full_phase_06/`，两guard为`phase_config_guard_06/`、`phase_gpu_guard_06/`，
+身份/日志为`full_phase_dispatch_06.json`、`full_phase_sequence_06.log`。
+新主机快照`full_phase_host_snapshot_06.json`确认旧pane全部终态、有效共享cgroup
+余量约685 GiB、主机MemAvailable约971 GiB及GPU0空闲24,206 MiB；入口仍另行准入复查。
+既有gpt-6-luna/low只读等待新原进程，当前结果待独立核验，正式训练未启动。
