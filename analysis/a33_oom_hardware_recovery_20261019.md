@@ -527,7 +527,7 @@ Numba内核累计1.713秒远小于整段取数，校验、key、clone与构图�
 因此优先设计一项保持模型与随机过程不变的工程改动：负例raw图LRU miss时从
 已审计的训练原图磁盘缓存按candidate整数ID读取，减少重复RDKit构图；
 先不改变正例路径，不增加worker、不扩大10,000项图LRU或64 MiB关系缓存。
-这只是由局部成本支持的候选，尚未实现或证明加速；必须先核对缓存顺序/图构造来源、
+这只是由局部成本支持的候选，尚未证明加速；必须先核对缓存顺序/图构造来源、
 字段与图增强无共享写入、避免再载5,711,753份SMILES造成RAM副本，并预算映射页RSS/AS。
 实现后先比对相同批次/三随机流和未profile耗时，再复验RAM及完整阶段；
 不据34%左右的局部累计耗时承诺端到端提速，不改变正式数据、负例或选优协议。
@@ -547,5 +547,20 @@ candidate metadata原SMILES顺序生成，绑定metadata/dataset/order/graph pol
 启动I/O额外完整校验约4.18 GiB，冷磁盘与共享负载不确定；比对每batch未profile
 取数时间，分开报告启动成本，不能只挑热cache结果。GPU预算暂不变，实际完整GPU
 复验须在CPU等价性/资源测量通过后另行登记，不把旧R3通过继承给新方案。
-新增实现/测试由gpt-6-luna/max负责，固定源码/新配置/精确命令待审核后绑定；
-当前尚未执行该改动的真实A/B，不宣称加速或正式可启动。
+实现/测试由gpt-6-luna/max完成，主代理审核后的提交为`6329f42`；相关测试共159项
+通过（其中multiprocessing项在主机环境复核，CPU profiler测试单独进程执行以避免
+重复设置interop线程）。Ruff与diff-check通过。缓存核心实现未修改，新增显式开关、
+候选来源绑定、启动全payload校验及结束时小回执SHA/六payload stat复查；
+load_seconds单独记录，不进入来源指纹。未改变增强、LRU容量和模型配方。
+
+真实同源A/B已单次派发，固定源码
+`/data1/zyl/repos/SpecEmbedding-a33-candidate-cache-20261019-r1/`；精确命令与预算为
+`candidate_cache_ab_registration_01.json`，launcher绑定为
+`candidate_cache_ab_launcher_receipt_01.json`，身份和日志为
+`candidate_cache_ab_dispatch_01.json`、`candidate_cache_ab_sequence_01.log`。
+cache关闭/开启配置与输出分别位于外部`graphormer_recovery/`下
+`20261019-candidate-cache-off-r1/`和`20261019-candidate-cache-on-r1/`，均使用sidecar
+固定的`runtime/recovery_ram_profile/`输出，串行执行，预算不变。
+等待复用既有gpt-6-luna/low子代理；成功回执应为
+`candidate_cache_ab_sequence_completed_01.json`，不能以派发代替完成。
+当前结果待独立核验，不宣称加速或正式可启动。
