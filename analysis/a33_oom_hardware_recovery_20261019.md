@@ -1,6 +1,6 @@
 # A33：主机OOM详细报告与硬件适配验收
 
-状态：**执行中；事故证据边界已核对，按用户补充要求优先进行RAM参数适配，资源验收尚未完成，正式训练未启动。**
+状态：**执行中；事故报告与RAM适配已完成，完整资源阶段及独立复核通过；训练成本决定与正式启动绑定尚未完成，正式训练未启动。**
 本次用户目标是提交详细OOM报告、修改参数并达到可启动标准；不是启动训练或获取模型结果。
 不新增模型attempt，不缩减完整数据/负例预算，不修改活跃源码或旧工件。
 
@@ -122,12 +122,12 @@ AS16 GiB/DATA4 GiB、线程1、`timeout180`、临时目录`/tmp`；不以测试�
 ## 达到可启动标准的完成清单
 
 - [x] 详细事故报告核对已知事实、身份时间线、缺失证据和RAM/VRAM区分，引用可追溯工件；旧内核原始日志本轮不可重读的边界已明确。
-- [ ] 执行参数实际写入独立配置，代码/loader/正式校验器确实使用，并完成必要实现回归。
-- [ ] 固定新源码/commit、配置、输入SHA、独立输出/runtime，保留旧源码/锁/队列/工件。
-- [ ] 数据准备和缓存路径通过完整train194,119/有效val19,423输入与形状预检；不使用test调参。
-- [ ] canonical与真实大图尾部完整logical batch测量通过，受保护且输出/loss/梯度/RNG检查有效。
+- [x] 执行参数实际写入独立配置，代码/loader/正式校验器确实使用，并完成必要实现回归。
+- [ ] 固定新源码/commit、配置、输入SHA、独立输出/runtime，保留旧源码/锁/队列/工件。资源测量绑定已完成；正式训练叶入口及阶段回执绑定待成本决定。
+- [x] 数据准备和缓存路径通过完整train194,119/有效val19,423输入与形状预检；不使用test调参。
+- [x] canonical与真实大图尾部完整logical batch测量通过，受保护且输出/loss/梯度/RNG检查有效。新CPU冷暖重放及既有同分块CUDA重放边界分别保留，不称worker4/0逐位等价。
 - [ ] 实测CPU取数/关系准备、完整训练step、完整验证与保存重载成本，推算每epoch及最大100epoch；原两倍筛选线未过的证据保留，按用户新授权提交实际总耗时决定，不擅自写成本已通过。
-- [ ] 完整验证编码、保存/严格重载、全部子进程保护及终态清理通过，容量/时间预算覆盖全程。
+- [x] 完整资源阶段的验证编码、保存/严格重载、全部子进程保护及终态清理通过，测量阶段容量/时间预算覆盖全程。未实测完整训练epoch或100轮，不把该阶段当正式训练全程保证。
 - [ ] 启动命令与当前设备/资源复查可用；审计结论有工件支撑，更新A33卡/attempts并提交。
 
 本目标完成不等于模型有收益、训练已启动或SOTA达成。尚不满足清单时保持执行中，不标完成。
@@ -155,7 +155,8 @@ CandidateAlignDataset/MassBlock/DataLoader(worker0)路径、有界自然batch窗
 单case摘要后释放再重建的重放验证、单batch保存/重载后释放、关系LRU复制前拒绝及对应测试。
 先行GPU profiler草稿只存档，不执行；原未跟踪profile文件继续保留。
 新关系代码指纹必须进入独立配置，不继承旧source_fingerprint或删除旧缓存。
-实际完整验证、正式训练阶段RAM、缓存长时增长与其他启动门槛在后续验收前保持未完成。
+先行实现只覆盖CPU准备；完整验证及模型/优化器重叠RAM后来由独立完整阶段验收，见文末结论。
+完整训练epoch/长期缓存实际增长仍未实测，正式启动绑定与成本门槛单独判断。
 
 配置来源复核发现旧CPU资源manifest的`inputs.config`是GINE对照`probe_params.yaml`，
 而A33源配置为同目录的Graphormer `params.yaml`；不能把二者的收据直接视作相等。
@@ -374,4 +375,58 @@ r2错误回执已明确实际类型为`torch._C._CUuuid`，修复仅覆盖str/AS
 `full_phase_dispatch_03.json`和`full_phase_launch_host_snapshot_03.json`，
 日志`full_phase_sequence_03.log`。派发时MemAvailable约969.41 GiB，GPU0空闲24,206 MiB，
 原claim只读flock核验未持有；不删除锁，新payload仍须获取共享claim并严格持续准入。
-复用既有gpt-6-luna/low等待原进程终态，尚无完整资源通过结论。
+既有gpt-6-luna/low已核验原进程成功退出；主代理另行复核结果见下。
+
+### 完整资源验收结论与剩余启动条件
+
+`full_phase_sequence_completed_03.json`及两份guard均完成、exit0，guards/cleanup/sentinel
+全部通过。主代理独立复核为`root_full_phase_verification_03.json`：固定源码干净且commit
+匹配，输入/source前后指纹一致，所有759份GPU阶段快照中的main AS/DATA均符合登记值，
+未观察到worker/待绑定子进程；原sequence已退出，共享claim只读核验已释放。
+
+| 验收项 | 实测与边界 |
+|---|---|
+| 全量数据/缓存 | train194,119、有效val19,423；5,711,753候选图包含全部25,046个不同训练target SMILES；正/负图LRU raw payload上界0.663 GiB，低于1 GiB预算 |
+| 三个真实训练资源batch | 每批128 query/2,048自然负图，loss及140个梯度张量均有限，参数确实更新；不是完整epoch |
+| 完整contrastive验证 | 19,423 query/152 batch，17.578秒 |
+| 完整候选检索验证 | 827,600分子/1,617编码batch，19,423 query，568.168秒；随机模型成绩抑制，不作选优/晋升 |
+| 保存与严格重载 | 原模型/优化器/context保持存活时另构CPU模型严格重载，0.706秒，前后tensor SHA一致 |
+| 主机RAM | 整任务采样RSS峰7,021,457,408字节（6.54 GiB，759份），PSS峰6,927,353,856字节（6.45 GiB，76份）；main VmHWM约6.51 GiB，最大采样VmData约5.82 GiB |
+| CUDA | allocated峰2,873,819,648字节（2.68 GiB）、reserved峰3,841,982,464字节（3.58 GiB）；不是连续采样的整卡物理占用峰值 |
+| 保护与设备 | DATA16 GiB、task RSS停止24 GiB、AS64 TiB实际读回通过；physical0/cuda:0与_CUuuid原始16字节和inventory严格一致；仍不等同任务cgroup硬限 |
+| 本次时间 | context62.495秒，模型生命周期599.824秒，含输入预检669.541秒；GPU guard801.653秒另含120秒准入及保护开销，配置guard9.809秒 |
+
+资源阶段落在原RAM8–16 GiB/显存3–9 GiB保守预算内，预算无需扩大。
+保留对完整epoch剩余LRU增长的raw tensor0.663 GiB及Python/allocator额外2 GiB余量，
+继续单卡、worker0、64 MiB关系LRU，不用6.54 GiB短阶段峰值承诺正式训练永不超限。
+test文件仅可能由共享输入审计读取bytes计算hash，没有编码、打分或用于调参。
+所有资源模型、随机排名和scratch checkpoint均禁止作为正式训练/晋升工件。
+
+**成本尚未接受。**三case实测取数/关系准备2.479–2.780秒，完整step0.708–1.338秒；
+按1517批顺序执行并加实际完整验证585.746秒，机械外推约90–114分钟/轮。
+这三批不是随机/全epoch代表样本，含冷启动及特选尾部，不能当实际epoch计时或严格界。
+考虑全量图形状/缓存命中及共享负载，启动预算建议1.5–2.5小时/轮；
+最大100轮约150–250小时（6.3–10.4天），另计准备/parent重编码/最终评价审计，排队未知，
+不保证提前停止。与A12历史每轮约12分钟相比成本仍明显增加，旧2×线没有被推翻。
+在用户据实测选择接受成本或继续优化前，不派发正式训练、不完成本目标。
+若接受，还需绑定新的正式source/config/output及受保护的direct leaf启动命令，
+分别保护CPU输入/parent重编码/训练阶段并持共享claim；不能把整个runner外包一层guard
+却漏掉未注册子进程。当前资源测量命令不是正式训练启动命令。
+
+### 实际总耗时比较的历史参照
+
+已只读复核A12完成审计`/data1/zyl/SpecEmbedding/audits/optimization_a12_20260911/receipt.json`
+中`resource_measurements.state=verified`、27轮同步总时间19,021.501秒（5.284小时）。
+细分可由A12运行根`alignment42_topk256/resources/stage2_epoch001–027.json`重算：
+训练平均655.878秒/轮，contrastive验证5.588秒/轮，完整候选检索42.973秒/轮；
+单轮总时间中位723.806秒、范围609.613–752.467秒。分母为194,119条train、
+19,423条有效val及827,600个候选分子fresh encoding。
+`align_train.log`、`runner.log`及`status.json`还显示alignment派发至首轮计时约75秒，
+末尾27轮完整候选重放约10分32秒；独立完成审计没有elapsed，不编造其精确成本。
+全runner约5小时41分包含排队、旧A04 baseline及其他步骤，不等于纯训练时长。
+
+A12是历史GINE/worker4、同物理GPU0的RTX4090；A33是Graphormer/worker0、新源码与
+不同时期负载，不能把这些时间直接当A33工期或把两者差异只归因模型。
+A12的RSS字段仅主进程且排除worker，不用它作为整任务RAM上界。
+新完整phase结束后按同分母对照train step、取数、完整验证、保存/重载及冷启动，
+分别列每轮与最大100轮成本及误差；不再只依据旧GPU短step决定端到端成本。
