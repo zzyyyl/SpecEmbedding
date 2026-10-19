@@ -362,3 +362,12 @@ r2错误回执已明确实际类型为`torch._C._CUuuid`，修复仅覆盖str/AS
 后续先核对本机类型元数据，按官方接口补严格转换及回归；不得对任意对象盲目str、
 跳过实际runtime身份比较或回退到仅信任配置。实现通过后再固定新源码和独立登记，
 保持原预算。完整RAM、VRAM及实际总耗时的验收条件仍未满足，正式训练未启动。
+
+`_CUuuid`适配已提交为`0b63f91`，70项受限CPU测试、Ruff、compileall、diff-check通过；
+本机类型元数据与官方接口一致，元数据检查不初始化CUDA。仅精确的该类型可读取
+16字节，验证范围、长度及bytes与字符串一致后再与准入UUID比较，保留原始hex。
+测试不代替实际设备核验。独立固定源码
+`/data1/zyl/repos/SpecEmbedding-a33-phases-20261019-r3/`，同等预算/科学参数重新登记于
+`full_phase_registration_03.json`和`full_phase_launcher_receipt_03.json`；
+新配置run名`20261019-fullphase-r3`、完整输出`full_phase_03/`、保护回执
+`phase_config_guard_03/`及`phase_gpu_guard_03/`，尚未派发。
