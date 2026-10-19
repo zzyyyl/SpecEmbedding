@@ -531,3 +531,21 @@ Numba内核累计1.713秒远小于整段取数，校验、key、clone与构图�
 字段与图增强无共享写入、避免再载5,711,753份SMILES造成RAM副本，并预算映射页RSS/AS。
 实现后先比对相同批次/三随机流和未profile耗时，再复验RAM及完整阶段；
 不据34%左右的局部累计耗时承诺端到端提速，不改变正式数据、负例或选优协议。
+
+只读来源审查已确认现有`MoleculeGraphCache`可按相同整数ID复用：训练缓存由同一
+candidate metadata原SMILES顺序生成，绑定metadata/dataset/order/graph policy和
+`graph_utils`、cache实现指纹；现有完整审计逐图比较四项张量，reader会重新流式SHA
+校验全部payload与ptr。无需修改缓存核心模块或重建原始缓存，不复制SMILES list。
+下一项实现采用显式可选负例cache路径，保留现有LRU和原增强流程；cache关闭时保留
+原路径，开启时来源/顺序不符拒绝，不静默回退RDKit。当前只允许worker0。
+
+**该改动的测量前预算：**原图映射总4,491,190,224字节（约4.18 GiB），并不等于RSS，
+文件页缓存也不等同task RSS。CPU A/B预估4–12 GiB RAM：原3.61 GiB准备峰值，加
+最多约4.18 GiB映射页及ptr/校验临时量、headers和余量；AS32 GiB仍覆盖约6–7 GiB
+旧VmSize加映射及额外临时对象。保持DATA16/RSS停止24/host321/worker0/线程1，
+不扩大保护额度，分别独立串行source相同的cache off/on；每项预计3–15分钟、限时1800秒。
+启动I/O额外完整校验约4.18 GiB，冷磁盘与共享负载不确定；比对每batch未profile
+取数时间，分开报告启动成本，不能只挑热cache结果。GPU预算暂不变，实际完整GPU
+复验须在CPU等价性/资源测量通过后另行登记，不把旧R3通过继承给新方案。
+新增实现/测试由gpt-6-luna/max负责，固定源码/新配置/精确命令待审核后绑定；
+当前尚未执行该改动的真实A/B，不宣称加速或正式可启动。
