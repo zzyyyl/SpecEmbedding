@@ -612,3 +612,42 @@ cache启动7.346秒，context70.149秒；三批fetch分别2.007/1.770/1.663秒�
 下一项仅评估相同分块下checkpoint ON/OFF短测是否值得实施：原dense与chunk结果
 同时改变两个因素，不能直接归因；关闭重计算可能加快训练但增加尾批显存，不预设收益。
 该提议尚未派发，必须先给出有界预算和受控对照，不能借此重复正式训练或完整验证。
+
+### 同分块checkpoint开关短测：派发前方案及预算
+
+本项仅作执行方式诊断，不新增模型attempt：复用现有受保护phase入口、固定完整输入及
+负例原图缓存，三case逐个生成生产128×16批次并释放；相同权重、全新AdamW初态、
+Python/NumPy/Torch CPU与目标CUDA随机状态下，仅切换activation checkpoint。
+每case一对warmup、两对计时，共18步；数值比较与hash不计入同步step时间。
+核对真实batch内容、loss、clip后梯度、参数、AdamW slots及后继随机状态；保持
+chunk128/pairs1,048,576、精度、负例与训练样本不变。不加载旧prepared payload，
+不构建完整验证runtime，不评分test、不保存可用于正式实验的模型。
+报告须使用独立文件及training-only终态，明确不是完整阶段验收。
+
+准备/短步/对照快照RAM预算8–16 GiB：R4同context完整任务采样6.74 GiB，短测省去
+完整验证embedding，但加入两边CPU参数/梯度/optimizer快照及allocator余量；只持有
+一个case，不将三份输入、三个模型或三套优化器同时保留。worker0/全部线程1。
+VRAM暂估6–18 GiB，参考旧dense canonical allocated约5.47 GiB及R4重算版本
+allocated2.68/reserved3.58 GiB，增加各chunk需保留的attention、路径偏置与FFN反传
+激活预算；大图尾部及reserved/设备实际占用不确定，不能把ON峰当OFF上限。
+保持GPU0 UUID的20,000 MiB空闲准入、利用率仅记录、30秒/120秒及共享claim；相对
+18 GiB估计约有1.5 GiB准入余量，派发前另查实际空闲。每步记录真实chunk/padding
+形状、allocated/reserved起点与峰值；reserved可能沿用前一variant的allocator高水位，
+不能用它单独比较算法占用。估计与保护均不是无OOM保证。
+
+预期准备/校验约1–5分钟，18短步及hash/对照约1–10分钟，总3–20分钟，不含GPU
+排队；未知共享负载可使范围失效。保护不扩大：生成配置AS32 GiB，GPU阶段AS64 TiB
+仅虚拟地址兼容、DATA16/task RSS停止24/host321/helper4/helper DATA8，外部限时
+10,800秒（包括准入等待）。串行执行单个高资源任务。超限、数值或来源不符即失败
+保留工件，不自动重试。仅当数值等价且成本/资源有实质收益，才考虑新配置完整复验；
+短测成功本身不代表正式可启动或通过原2倍成本线。实现审查与测试通过后才绑定新
+固定源码、命令和独立输出。
+本项工具已提交`b0a99dc`，主代理相关suite54项通过，Ruff/py_compile/diff-check通过。
+新固定源码`/data1/zyl/repos/SpecEmbedding-a33-checkpoint-ab-20261020-r1/`；
+`checkpoint_ab_registration_01.json`及`checkpoint_ab_launcher_receipt_01.json`绑定全部
+精确命令、预算及R4完整先决审计。已单次派发，配置run为
+`graphormer_recovery/20261020-checkpoint-ab-r1/`，输出`checkpoint_ab_01/`，保护回执为
+`checkpoint_ab_config_guard_01/`与`checkpoint_ab_gpu_guard_01/`，身份及日志为
+`checkpoint_ab_dispatch_01.json`、`checkpoint_ab_sequence_01.log`。派发前主机
+MemAvailable约971 GiB、GPU0空闲24,206 MiB，仍须入口连续准入和最终复查。
+既有gpt-6-luna/low等待器已复用；结果待原进程退出后核验，不将派发写成短测通过。
