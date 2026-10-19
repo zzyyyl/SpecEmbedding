@@ -346,5 +346,9 @@ guard RSS采样峰值675,659,776字节，guards/cleanup/sentinel均通过；
 `/data1/zyl/repos/SpecEmbedding-a33-phases-20261019-r2/`、commit `82b0f9b`。
 独立配置run名`20261019-fullphase-r2`，输出`full_phase_02/`，保护回执
 `phase_config_guard_02/`与`phase_gpu_guard_02/`；保持全部科学参数、预算、限时和
-共享GPU claim不变。新登记仅授权资源验收，不执行正式训练；当前为已登记、待单次派发，
-不能覆盖r1或因其失败自动重试。实际原始val为19,429，六项仅排除一次，有效val19,423。
+共享GPU claim不变。新登记仅授权资源验收，不执行正式训练；已单次派发，身份绑定于
+`full_phase_dispatch_02.json`，主机快照见`full_phase_launch_host_snapshot_02.json`，
+日志`full_phase_sequence_02.log`。派发时MemAvailable约968.35 GiB、GPU0空闲24,206 MiB，
+仍须payload自己的持续准入和最终复查；由既有gpt-6-luna/low等待原进程终态，
+尚无完整验收结果。不覆盖r1、不因失败自动重试。实际原始val为19,429，
+六项仅排除一次，有效val19,423。
