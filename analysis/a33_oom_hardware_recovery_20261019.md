@@ -581,8 +581,34 @@ host321/helper4及helper DATA8不变；串行单卡、worker0/线程1、不并�
 不能把CPU通过或旧GPU通过继承为新完整验收，也没有放宽原2倍成本线或启动正式训练。
 本次复验已按该预算单次派发：`full_phase_registration_04.json`及
 `full_phase_launcher_receipt_04.json`绑定源码、配置、输入、CPU先决审计与精确命令；
-新run为`graphormer_recovery/20261019-fullphase-r4/`，报告预期在`full_phase_04/`，
+新run为`graphormer_recovery/20261019-fullphase-r4/`，报告在`full_phase_04/`，
 保护回执为`phase_config_guard_04/`及`phase_gpu_guard_04/`。
 身份及日志为`full_phase_dispatch_04.json`、`full_phase_sequence_04.log`，
-完成仍须核验`full_phase_sequence_completed_04.json`与原始阶段报告，不把排队或派发
-当复验通过。既有gpt-6-luna/low等待器已复用。
+既有gpt-6-luna/low等待器确认退出，主代理已独立核验
+`full_phase_sequence_completed_04.json`及原始报告，复核为
+`root_full_phase_verification_04.json`；两guard均exit0、实际限额及保护/清理完整，
+固定源码干净，原进程退出且显式pane终态。完整输入计数、UUID、cache来源前后稳定。
+
+### 开启原图缓存后的完整复验结果与成本决定边界
+
+任务采样RSS峰7,232,217,088字节（6.74 GiB，761样本），PSS峰7,191,995,392字节
+（6.70 GiB，76样本）；主进程VmHWM7,191,900,160字节。CUDA allocated/reserved
+峰仍为2,873,819,648/3,841,982,464字节，不冒充设备物理峰值。三批训练步、完整
+19,423条contrastive验证、827,600分子×19,423查询检索及严格保存重载均完成，
+无模型测试或正式结果。三次参数更新后的state SHA逐项与关闭cache的R3完全一致；
+最终保存/重载同为`6d6fac734ab287d16292948c8fdf1401e6ef12de00238a94bf74374f868e235d`。
+
+cache启动7.346秒，context70.149秒；三批fetch分别2.007/1.770/1.663秒，
+训练step分别1.368/0.859/0.818秒。完整contrastive17.576秒，retrieval563.781秒，
+严格重载0.834秒。payload593.366秒、含preflight670.592秒、GPU guard803.207秒；
+整体与R3相近，不能据短资源任务总耗时宣称端到端加速。该任务只有三个训练step而
+验证完整，不能将验证占该任务的比例当正式epoch中的比例或直接据此排序优化优先级。
+
+按每批fetch+step机械乘1,517并加完整验证/重载，三case外推约72–95分钟/epoch；
+结合8批取数窗口仍只暂估1.2–2.0小时/epoch，配置最大100轮约120–200小时，
+没有实测完整训练epoch，早停不保证，冷启动/fresh parent/最终审计与GPU排队另计。
+它仍不是通过原2倍step成本线的证据，也未获用户接受该总成本，正式训练继续暂缓。
+缓存优化保留为通过等价性与RAM验收的候选执行方式，不把测试通过当模型晋升。
+下一项仅评估相同分块下checkpoint ON/OFF短测是否值得实施：原dense与chunk结果
+同时改变两个因素，不能直接归因；关闭重计算可能加快训练但增加尾批显存，不预设收益。
+该提议尚未派发，必须先给出有界预算和受控对照，不能借此重复正式训练或完整验证。
