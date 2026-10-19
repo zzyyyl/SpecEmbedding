@@ -171,3 +171,33 @@ CandidateAlignDataset/MassBlock/DataLoader(worker0)路径、有界自然batch窗
 TMPDIR=/tmp、180秒限时。Ruff、compileall、`git diff --check`及CLI帮助验证通过。
 测试包含三artifact双配置绑定、历史双字段receipt、实际配置loader、RNG额外消耗拒绝、
 worker0生产collate及保存/严格重载，使用小型合成数据；尚不能据此判断真实数据RAM通过。
+
+## 首次真实CPU阶段绑定（执行中）
+
+固定源码`/data1/zyl/repos/SpecEmbedding-a33-recovery-20261019-r1/`，commit `077e4c6`，
+配置生成与canonical复验串行，沿用上述AS32/DATA16/RSS24 GiB、主机余量321 GiB、
+最多4个短时git helper（DATA8 GiB）及单线程预算；CUDA_VISIBLE_DEVICES为空。
+不读取旧prepared_inputs.pt，不构造模型或执行forward。
+
+新配置根`/data1/zyl/SpecEmbedding/graphormer_recovery/20261019-canonical-r1/`，
+生成使用原`config/params.yaml`及显式`config/configuration_receipt.json`；
+legacy来源仅使用`rt/a33_graphormer/probe/probe_manifest.json`的schema2元数据。
+数据路径及候选输入必须与该manifest逐项匹配。canonical含一份128×16自然batch，
+保存后先释放，再严格重载释放，再恢复首轮起始RNG重建，检查内容及实际后继RNG一致；
+另测8个完整logical batch的有限窗口，不冒充整轮缓存增长或完整验证验收。
+
+外部审计根`/data1/zyl/SpecEmbedding/audits/optimization_a33_recovery_20261019/`：
+`config_generation_guard_01/`与`canonical_guard_01/`分别保存保护回执；
+配置生成的存储runtime使用独立`config_generation_runtime_01/`，避免预先创建待生成的run根。
+profile输出为新run根`runtime/recovery_ram_profile/`。单阶段墙钟上限1800秒，
+正式命令及输入SHA在独立`cpu_stage_registration_01.json`启动前冻结；
+失败保留回执，排查后再决定后续，不自动重试。
+
+参数实现提交`077e4c6`已推送；配置生成已正常退出，保护与清理回执均通过，
+elapsed 10.858秒、任务采样RSS峰值657,113,088字节（约0.61 GiB），仅覆盖配置生成。
+新`config/params.yaml` SHA为`e2dc2198a6a5ecfed10c88728183a68558834fa90632e82674fd43f5475207a5`，
+新关系实现指纹为`61660f3d57385076a5128a78c31e2091827902b1bcba23c0f66d1dc348f15463`，
+训练/验证worker0、关系LRU各64 MiB及原chunk/checkpoint参数已写入并通过实际配置loader。
+`cpu_stage_registration_01.json` SHA为`c32591ce89d6b4ac607952c227920f0e364707c220987a9185c251e1077cba12`。
+canonical已按该注册命令单次派发；身份与显式socket保存在`canonical_dispatch_01.json`，
+由gpt-6-luna/low只读等待，不重复启动；尚无本轮真实输入RAM终态结论。
