@@ -89,6 +89,7 @@ _CURRENT_SOURCE_RELATIVE_PATHS = {
     "graphormer_probe": "SpecEmbedding/utils/graphormer_probe.py",
     "datasets_align": "SpecEmbedding/data/datasets_align.py",
     "datasets_candidates": "SpecEmbedding/data/datasets_candidates.py",
+    "candidate_graph_cache": "SpecEmbedding/utils/candidate_graph_cache.py",
     "candidate_training": "SpecEmbedding/utils/candidate_training.py",
     "training_candidates": "SpecEmbedding/utils/training_candidates.py",
     "mass_batching": "SpecEmbedding/utils/mass_batching.py",
@@ -697,6 +698,7 @@ def build_candidate_context(
     legacy: Mapping[str, Any],
     relation_cache_bytes: int,
     base_graph_cache_size: int,
+    candidate_graph_cache_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build the production candidate dataset directly from lower-level APIs."""
 
@@ -738,6 +740,17 @@ def build_candidate_context(
         data_path, dict(expected_counts), list(exclusions), Tokenizer(**dict(tokenizer_config))
     )
     relation_cache = GraphormerRelationCache(relation_settings, max_bytes=relation_cache_bytes)
+    negative_graph_cache = None
+    negative_graph_cache_binding = None
+    candidate_graph_cache_load_seconds = 0.0
+    if candidate_graph_cache_path is not None:
+        from SpecEmbedding.utils.candidate_graph_cache import load_candidate_graph_cache
+
+        graph_cache_load_started = time.perf_counter()
+        negative_graph_cache, negative_graph_cache_binding = load_candidate_graph_cache(
+            candidates, candidate_graph_cache_path,
+        )
+        candidate_graph_cache_load_seconds = time.perf_counter() - graph_cache_load_started
     train_dataset = AlignGraphDataset(
         data=classified["train_data"],
         keys=classified["train_keys"],
@@ -757,6 +770,7 @@ def build_candidate_context(
         negative_count=NEGATIVE_COUNT,
         seed=MASS_SAMPLER_SEED,
         graph_cache_size=int(candidate_settings["graph_cache_size"]),
+        negative_graph_cache=negative_graph_cache,
     )
     _require(len(candidate_dataset) == FULL_TRAIN_QUERIES,
              "Candidate dataset does not cover all full-train queries")
@@ -765,7 +779,7 @@ def build_candidate_context(
         for key, offset in candidate_dataset.base._spectrum_indices
     ]
     masses = molecular_exact_masses(smiles)
-    return {
+    result = {
         "candidate_dataset": candidate_dataset,
         "candidates": candidates,
         "candidate_receipt": candidate_receipt,
@@ -786,7 +800,11 @@ def build_candidate_context(
         "candidate_settings": dict(candidate_settings),
         "base_graph_cache_size": int(base_graph_cache_size),
         "relation_cache_bytes": int(relation_cache_bytes),
+        "candidate_graph_cache_load_seconds": candidate_graph_cache_load_seconds,
     }
+    if negative_graph_cache_binding is not None:
+        result["candidate_graph_cache_binding"] = negative_graph_cache_binding
+    return result
 
 
 def _case_batch_report(

@@ -27,6 +27,8 @@ def _parser() -> argparse.ArgumentParser:
                          help="small A33 probe manifest; its prepared_inputs payload is never opened")
     profile.add_argument("--data-path", required=True, type=Path)
     profile.add_argument("--candidate-training-input", required=True, type=Path)
+    profile.add_argument("--candidate-graph-cache", type=Path,
+                         help="Optional fully audited train graph cache for negative graph-cache misses")
     profile.add_argument("--output-root", required=True, type=Path)
     profile.add_argument("--case", required=True, choices=("canonical", "tail350", "tail391"))
     profile.add_argument("--window-batches", type=int, default=8,
@@ -53,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         candidate_training_input_path=args.candidate_training_input,
         case=args.case,
         window_batches=args.window_batches,
+        candidate_graph_cache_path=args.candidate_graph_cache,
     )
     print(json.dumps({
         "state": report["state"],

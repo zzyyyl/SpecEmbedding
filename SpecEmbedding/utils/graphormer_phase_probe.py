@@ -989,6 +989,7 @@ def run_phase_profile(
     expected_source_commit: str,
     allow_test_source: bool = False,
     gpu_identity_proof: Mapping[str, Any] | None = None,
+    candidate_graph_cache_path: str | Path | None = None,
 ) -> Path:
     """Execute one claimed GPU phase, preserving all partial scratch on failure."""
 
@@ -1039,6 +1040,7 @@ def run_phase_profile(
         "formal_result": False,
         "test_used": False,
         "gpu_claim_held_by_payload": True,
+        "candidate_graph_cache_enabled": candidate_graph_cache_path is not None,
     }
     if identity_proof is not None:
         initial_progress["gpu_identity_proof"] = identity_proof
@@ -1047,6 +1049,13 @@ def run_phase_profile(
         config = inputs["config"]
         legacy = inputs["legacy"]
         data = Path(data_path).expanduser().resolve()
+        candidate_graph_cache_binding = None
+        if candidate_graph_cache_path is not None:
+            graph_path = Path(candidate_graph_cache_path).expanduser().resolve()
+            _require(graph_path == Path(train_graph_cache_path).expanduser().resolve(),
+                     "Candidate graph-cache opt-in must reuse the bound --train-graph-cache directory")
+            _require(config["train"]["align"]["num_workers"] == 0,
+                     "Candidate graph-cache phase requires train num_workers=0")
         candidate_path = Path(candidate_training_input_path).expanduser().resolve()
         dataset_manifest_before = file_receipt(data / "dataset_manifest.json")
         candidate_before = file_receipt(candidate_path)
@@ -1088,7 +1097,9 @@ def run_phase_profile(
             legacy=legacy_for_context,
             relation_cache_bytes=int(train_runtime["cache_max_bytes"]),
             base_graph_cache_size=int(config["train"]["align"]["graph_cache_size"]),
+            candidate_graph_cache_path=candidate_graph_cache_path,
         )
+        candidate_graph_cache_binding = context.get("candidate_graph_cache_binding")
         prep_seconds = time.perf_counter() - prep_started
         _require(context["relation_cache"].implementation_fingerprint
                  == relation_cache.implementation_fingerprint,
@@ -1103,6 +1114,8 @@ def run_phase_profile(
             "context_build_seconds": prep_seconds,
             "target_graph_cache_coverage": target_coverage,
             "raw_graph_cache_payload_budget_limit_bytes": POSITIVE_NEGATIVE_RAW_CACHE_BUDGET_BYTES,
+            **({"candidate_graph_cache_binding": candidate_graph_cache_binding}
+               if candidate_graph_cache_binding is not None else {}),
         })
         raw_cache_budget = _enforce_target_cache_raw_payload_budget(target_coverage)
         write_phase_progress({
@@ -1112,6 +1125,8 @@ def run_phase_profile(
             "context_build_seconds": prep_seconds,
             "target_graph_cache_coverage": target_coverage,
             "raw_graph_cache_payload_budget": raw_cache_budget,
+            **({"candidate_graph_cache_binding": candidate_graph_cache_binding}
+               if candidate_graph_cache_binding is not None else {}),
         })
         runtime = _build_validation_runtime(
             inputs, output, context["classified"], context["fulltrain_audit"],
@@ -1128,6 +1143,8 @@ def run_phase_profile(
             "validation_molecules": len(runtime["index"]["mol_smiles"]),
             "target_graph_cache_coverage": target_coverage,
             "raw_graph_cache_payload_budget": raw_cache_budget,
+            **({"candidate_graph_cache_binding": candidate_graph_cache_binding}
+               if candidate_graph_cache_binding is not None else {}),
         })
         report = run_phase_lifecycle(
             context=context,
@@ -1144,8 +1161,16 @@ def run_phase_profile(
             expected_validation_molecules=FORMAL_VALIDATION_MOLECULES,
         )
         report["context_build_seconds"] = prep_seconds
+        report["candidate_graph_cache_load_seconds"] = context.get("candidate_graph_cache_load_seconds", 0.0)
         report["target_graph_cache_coverage"] = target_coverage
         report["raw_graph_cache_payload_budget"] = raw_cache_budget
+        if candidate_graph_cache_binding is not None:
+            from SpecEmbedding.utils.candidate_graph_cache import verify_candidate_graph_cache_stable
+
+            report["candidate_graph_cache_binding"] = candidate_graph_cache_binding
+            report["candidate_graph_cache_after"] = verify_candidate_graph_cache_stable(
+                candidate_graph_cache_binding,
+            )
         report["train_graph_cache_bounds"] = {
             key: inputs["cache_bounds"]["receipt"].get(key)
             for key in ("cache_directory", "manifest_sha256", "audit_sha256", "graph_count",
@@ -1217,6 +1242,7 @@ def run_phase_profile(
                 "train_relation_cache_bytes": int(config["train"]["align"]["graphormer_relations"]["cache_max_bytes"]),
                 "validation_relation_cache_bytes": int(config["retrieval_validation"]["graphormer_relations"]["cache_max_bytes"]),
                 "positive_and_negative_raw_graph_lru_entries": 20_000,
+                "candidate_negative_graph_cache_enabled": candidate_graph_cache_binding is not None,
                 "positive_and_negative_raw_graph_lru_payload_budget_bytes": (
                     raw_cache_budget["budget_bytes"]
                 ),
@@ -1488,6 +1514,8 @@ def run_phase_cli(args: Any) -> Path:
             expected_source_root=args.phase_source_root,
             expected_source_commit=args.phase_source_commit,
             gpu_identity_proof=gpu_identity_proof,
+            candidate_graph_cache_path=(args.train_graph_cache
+                                         if getattr(args, "use_candidate_graph_cache", False) else None),
         )
         report = _read_json(path, "completed phase resource report")
         report["gpu_admission"] = {

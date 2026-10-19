@@ -31,6 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Complete audited validation graph cache")
     parser.add_argument("--train-graph-cache", required=True,
                         help="Complete audited 5,711,753-molecule train graph cache")
+    parser.add_argument("--use-candidate-graph-cache", action="store_true",
+                        help="Use --train-graph-cache for negative candidate graph-cache misses (opt-in)")
     parser.add_argument("--cache-bounds-receipt", required=True,
                         help="Separately reviewed stdlib-only full train-cache bounds receipt")
     parser.add_argument("--output-root", required=True,

@@ -72,6 +72,7 @@ _SOURCE_PATHS = (
     "SpecEmbedding/utils/graphormer_recovery_probe.py",
     "SpecEmbedding/utils/graphormer_runtime.py",
     "SpecEmbedding/utils/graphormer_chunk_probe.py",
+    "SpecEmbedding/utils/candidate_graph_cache.py",
     "SpecEmbedding/utils/graphormer_probe.py",
     "SpecEmbedding/utils/graphormer_execution.py",
     "SpecEmbedding/utils/graphormer_relations.py",
@@ -1280,7 +1281,9 @@ def _run_window(context: Mapping[str, Any], *, batches: int, epoch: int) -> dict
     records = []
     for position in range(batches):
         try:
+            fetch_started = time.perf_counter()
             batch = next(iterator)
+            fetch_seconds = time.perf_counter() - fetch_started
         except StopIteration:
             break
         counts = _batch_counts(batch)
@@ -1288,6 +1291,7 @@ def _run_window(context: Mapping[str, Any], *, batches: int, epoch: int) -> dict
                  "Full-train window contains a batch outside the registered 128x16 protocol")
         records.append({
             "position": position,
+            "fetch_seconds": fetch_seconds,
             "sampler_epoch": sampler.last_audit["epoch"],
             "counts": counts,
             "batch_sha256": batch_sha256(batch),
@@ -1317,6 +1321,7 @@ def run_ram_profile(
     candidate_training_input_path: str | Path,
     case: str,
     window_batches: int = 8,
+    candidate_graph_cache_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Profile one registered case plus a small full-train loader window on CPU."""
 
@@ -1359,6 +1364,11 @@ def run_ram_profile(
         config_sidecar=config_binding["sidecar"],
     )
     _validate_config_against_legacy(config_value, legacy)
+    if candidate_graph_cache_path is not None:
+        _require(_get(config_value, "model", "type") == "graphormer",
+                 "Candidate graph-cache profiling is restricted to the Graphormer model")
+        _require(_get(config_value, "train", "align", "num_workers") == 0,
+                 "Candidate graph-cache profiling requires train num_workers=0")
     try:
         from SpecEmbedding.utils.graphormer_relations import GraphormerRelationCache, GraphormerRelationSettings
         runtime = _get(config_value, "train", "align", "graphormer_relations")
@@ -1408,7 +1418,16 @@ def run_ram_profile(
         legacy=legacy_for_context,
         relation_cache_bytes=RELATION_CACHE_BYTES,
         base_graph_cache_size=int(legacy["base_graph_cache_size"]),
+        candidate_graph_cache_path=candidate_graph_cache_path,
     )
+    candidate_graph_cache_binding = context.get("candidate_graph_cache_binding")
+    candidate_graph_cache_load_seconds = context.get("candidate_graph_cache_load_seconds", 0.0)
+    if candidate_graph_cache_binding is not None:
+        from SpecEmbedding.utils.candidate_graph_cache import verify_candidate_graph_cache_stable
+
+        data_inputs_before["candidate_graph_cache"] = verify_candidate_graph_cache_stable(
+            candidate_graph_cache_binding,
+        )
     memory_records.append(memory_snapshot("full_train_context_ready"))
     audit = context["fulltrain_audit"]
     _require(audit.get("expected_epoch_counts") == {
@@ -1470,6 +1489,12 @@ def run_ram_profile(
     window = _run_window(context, batches=window_batches, epoch=epoch)
     memory_records.append(memory_snapshot("bounded_full_train_loader_window_complete"))
 
+    candidate_graph_cache_after = None
+    if candidate_graph_cache_binding is not None:
+        from SpecEmbedding.utils.candidate_graph_cache import verify_candidate_graph_cache_stable
+
+        candidate_graph_cache_after = verify_candidate_graph_cache_stable(candidate_graph_cache_binding)
+
     cache_final = _cache_stats(context)
     data_before_release_memory = memory_snapshot("full_train_context_held_before_cache_release")
     dataset.base._mol_cache.clear()
@@ -1487,6 +1512,11 @@ def run_ram_profile(
         "candidate_training_input": file_receipt(candidate_input),
         "candidate_metadata": file_receipt(candidate_metadata),
     }
+    if candidate_graph_cache_binding is not None:
+        from SpecEmbedding.utils.candidate_graph_cache import verify_candidate_graph_cache_stable
+
+        cache_after = verify_candidate_graph_cache_stable(candidate_graph_cache_binding)
+        data_inputs_after["candidate_graph_cache"] = cache_after
     _require(data_inputs_after == data_inputs_before,
              "One or more input receipts or source-file stats changed during the bounded RAM probe")
     current_sources_after = _current_source_bindings()
@@ -1520,6 +1550,10 @@ def run_ram_profile(
             "rng_replay": replay,
         },
         "fulltrain_audit": audit,
+        "candidate_graph_cache_load_seconds": candidate_graph_cache_load_seconds,
+        **({"candidate_graph_cache_binding": candidate_graph_cache_binding,
+            "candidate_graph_cache_after": candidate_graph_cache_after}
+           if candidate_graph_cache_binding is not None else {}),
         "bounded_full_train_loader_window": window,
         "memory_stages": memory_records,
         "cache_stats_before_release": cache_final,

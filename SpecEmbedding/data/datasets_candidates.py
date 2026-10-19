@@ -3,6 +3,7 @@
 import hashlib
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -48,7 +49,8 @@ class CandidateAlignDataset(Dataset):
     workers are unsupported unless the caller explicitly rebuilds them per epoch.
     """
 
-    def __init__(self, base, candidates, *, dataset_manifest_sha256, negative_count, seed, graph_cache_size):
+    def __init__(self, base, candidates, *, dataset_manifest_sha256, negative_count, seed, graph_cache_size,
+                 negative_graph_cache=None):
         if not isinstance(base, AlignGraphDataset) or not base.full_spectra or not isinstance(candidates, TrainingCandidateIndex):
             raise ValueError("Natural candidates require full-spectrum AlignGraphDataset and a verified candidate index")
         if candidates.provenance.get("dataset_manifest_sha256") != dataset_manifest_sha256 or not dataset_manifest_sha256:
@@ -61,6 +63,40 @@ class CandidateAlignDataset(Dataset):
         self.seed = _integer(seed, "seed")
         self.graph_cache_size = _integer(graph_cache_size, "graph_cache_size")
         self.base, self.candidates = base, candidates
+        if negative_graph_cache is not None and len(negative_graph_cache) != len(candidates.metadata["mol_smiles"]):
+            raise ValueError("Negative graph cache and candidate molecule order have different lengths")
+        self.negative_graph_cache = negative_graph_cache
+        self.negative_graph_cache_binding = None
+        if negative_graph_cache is not None:
+            binding = getattr(negative_graph_cache, "candidate_graph_cache_binding", None)
+            if not isinstance(binding, dict) or binding.get("enabled") is not True:
+                raise ValueError("Negative graph cache must be loaded through its candidate-bound verifier")
+            cache_provenance = binding.get("provenance")
+            cache_root = getattr(negative_graph_cache, "root", None)
+            cache_root = None if cache_root is None else Path(cache_root).expanduser().resolve()
+            if (not isinstance(cache_provenance, dict)
+                    or binding.get("startup_validation")
+                    != "existing load_graph_cache full payload and pointer SHA validation"
+                    or cache_provenance.get("index_sha256") != candidates.provenance.get("sha256")
+                    or cache_provenance.get("dataset_manifest_sha256") != dataset_manifest_sha256
+                    or cache_provenance.get("graph_policy") != "rdkit_sanitized"
+                    or negative_graph_cache.manifest.get("provenance") != cache_provenance
+                    or cache_root is None
+                    or Path(str(binding.get("directory", ""))).expanduser().resolve() != cache_root
+                    or set(binding.get("files", {})) != {
+                        "x", "edge_index", "edge_attr", "graph_size_features", "node_ptr", "edge_ptr",
+                    }
+                    or len(negative_graph_cache) != len(candidates.metadata["mol_smiles"])):
+                raise ValueError("Negative graph cache source/order binding differs from candidate metadata")
+            for name in ("manifest", "audit"):
+                receipt = binding.get(name)
+                if (not isinstance(receipt, dict) or not isinstance(receipt.get("sha256"), str)
+                        or len(receipt["sha256"]) != 64
+                        or any(char not in "0123456789abcdef" for char in receipt["sha256"])
+                        or receipt.get("path") != str(cache_root / f"{name}.json")
+                        or receipt.get("bytes") != (cache_root / f"{name}.json").stat().st_size):
+                    raise ValueError(f"Negative graph cache {name} receipt is incomplete")
+            self.negative_graph_cache_binding = binding
         self.epoch = None
         self._graphs = OrderedDict()
         metadata = candidates.metadata
@@ -90,6 +126,8 @@ class CandidateAlignDataset(Dataset):
                            "graph_cache_size": self.graph_cache_size,
                            "dataset_to_raw_query_sha256": hashlib.sha256(self.raw_query_indices.astype("<i8").tobytes()).hexdigest(),
                            "negative_graph_augmentation": "Same probability/node/edge settings as training positive graphs"}
+        if negative_graph_cache is not None:
+            self.provenance["negative_graph_cache"] = self.negative_graph_cache_binding
 
     def __len__(self):
         return len(self.base)
@@ -103,7 +141,8 @@ class CandidateAlignDataset(Dataset):
             self._graphs[molecule] = graph
             return graph
         smiles = self.candidates.metadata["mol_smiles"][molecule]
-        graph = smiles_to_graph(smiles, graph_policy="rdkit_sanitized")
+        graph = (self.negative_graph_cache[molecule] if self.negative_graph_cache is not None
+                 else smiles_to_graph(smiles, graph_policy="rdkit_sanitized"))
         if self.graph_cache_size:
             self._graphs[molecule] = graph
             if len(self._graphs) > self.graph_cache_size:

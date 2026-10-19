@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import random
+import time
 from pathlib import Path
 
 import numpy as np
@@ -410,6 +411,7 @@ def train_align(
     alignment_initialization=None,
     candidate_distillation: CandidateDistillation | None = None,
     graphormer_runtime=None,
+    negative_graph_cache=None,
 ):
     if seed < 0:
         raise ValueError("seed must be a non-negative integer")
@@ -786,6 +788,8 @@ def train_align(
             dataset_manifest_sha256=selection_metadata["fulltrain_audit"]["dataset_manifest_sha256"],
             negative_count=candidate_settings["negative_count"], seed=seed,
             **({} if fingerprint_model else {'graph_cache_size': candidate_settings['graph_cache_size']}),
+            **({'negative_graph_cache': negative_graph_cache}
+               if kind == 'graphormer' and negative_graph_cache is not None else {}),
         )
         if (train_dataset.provenance["dataset_to_raw_query_sha256"]
                 != candidate_input_receipt["dataset_to_raw_query_sha256"]):
@@ -1425,6 +1429,8 @@ def main():
     parser.add_argument("--validation-graph-cache", type=Path, help="Fully audited fixed input graphs; embeddings remain fresh")
     parser.add_argument("--candidate-training-input", type=Path,
                         help="Pinned full natural training-candidate receipt from the optimization runner")
+    parser.add_argument("--candidate-graph-cache", type=Path,
+                        help="Optional audited train graph cache for negative graph-cache misses")
     parser.add_argument("--alignment-parent-checkpoint", type=Path,
                         help="Explicit complete A12 alignment parent checkpoint binding")
     parser.add_argument("--alignment-parent-checkpoint-sha256", type=str,
@@ -1689,6 +1695,14 @@ def main():
     fingerprint_model = kind == 'fingerprint'
     uses_fingerprints = kind in ('fingerprint', 'gine_fingerprint')
     graphormer_model = kind == 'graphormer'
+    if args.candidate_graph_cache is not None:
+        args.candidate_graph_cache = args.candidate_graph_cache.expanduser().resolve()
+        if (not graphormer_model or not args.formal_fulltrain or not args.candidate_training_input
+                or not config.train.align.candidate_supervision.enabled
+                or config.train.align.num_workers != 0):
+            parser.error("--candidate-graph-cache requires formal Graphormer candidate training with num_workers=0")
+        if not args.candidate_graph_cache.is_dir() or args.candidate_graph_cache.is_relative_to(Path("/home")):
+            parser.error("--candidate-graph-cache must be an existing external audited graph-cache directory")
     if graphormer_model:
         try:
             formal_model_type(config.model.to_dict())
@@ -1780,6 +1794,23 @@ def main():
             args.candidate_training_input, args.data_path, candidate_settings,
             config.fulltrain.expected_counts.to_dict(), args.exclude_val_query_indices,
         )
+    negative_graph_cache = negative_graph_cache_binding = None
+    negative_graph_cache_load_seconds = 0.0
+    if args.candidate_graph_cache is not None:
+        from SpecEmbedding.utils.candidate_graph_cache import load_candidate_graph_cache
+
+        try:
+            graph_cache_load_started = time.perf_counter()
+            negative_graph_cache, negative_graph_cache_binding = load_candidate_graph_cache(
+                training_candidates, args.candidate_graph_cache,
+            )
+            negative_graph_cache_load_seconds = time.perf_counter() - graph_cache_load_started
+            logging.info(
+                "Candidate negative graph cache loaded: directory=%s load_seconds=%.6f",
+                negative_graph_cache_binding["directory"], negative_graph_cache_load_seconds,
+            )
+        except (OSError, TypeError, ValueError) as error:
+            parser.error(str(error))
     candidate_distillation = None
     candidate_distillation_manifest_fingerprint = None
     if args.candidate_distillation_manifest is not None:
@@ -1965,9 +1996,12 @@ def main():
         spectrum_targets=spectrum_targets,
         spectrum_initialization=args.spectrum_initialization,
         graphormer_runtime=graphormer_runtime,
+        negative_graph_cache=negative_graph_cache,
         selection_metadata={
             "dataset_type": args.dataset_type,
             "candidate_training_input": candidate_input_fingerprint,
+            **({'candidate_negative_graph_cache': negative_graph_cache_binding}
+               if negative_graph_cache_binding is not None else {}),
             "score_pool_training_input": score_pool_input_fingerprint,
             **({'score_pool_input_provenance': dict(score_pool_inputs.receipt)}
                if score_pool_inputs is not None else {}),
@@ -1999,6 +2033,19 @@ def main():
         alignment_initialization=parent_cli_settings,
         candidate_distillation=candidate_distillation,
     )
+
+    if negative_graph_cache_binding is not None:
+        from SpecEmbedding.utils.candidate_graph_cache import verify_candidate_graph_cache_stable
+
+        cache_after = verify_candidate_graph_cache_stable(negative_graph_cache_binding)
+        cache_receipt_path = save_path / "candidate_negative_graph_cache_receipt.json"
+        with cache_receipt_path.open("x", encoding="utf-8") as handle:
+            json.dump({
+                "state": "candidate_negative_graph_cache_stable_after_training",
+                "binding": negative_graph_cache_binding,
+                "after": cache_after,
+            }, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
 
     if candidate_distillation_manifest_fingerprint is not None:
         if sha256_file(args.candidate_distillation_manifest) != candidate_distillation_manifest_fingerprint["sha256"]:

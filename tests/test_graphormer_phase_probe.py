@@ -812,3 +812,78 @@ def test_phase_cli_has_no_synthetic_override_and_never_initializes_cuda(monkeypa
     assert caught.value.code == 2
     assert "unrecognized arguments: --test-synthetic" in capsys.readouterr().err
     assert not torch.cuda.is_initialized()
+
+
+def test_phase_cli_candidate_graph_cache_flag_is_opt_in_and_passed_to_payload(tmp_path, monkeypatch):
+    from probe_graphormer_phases import build_parser
+    from SpecEmbedding.utils import gpu, gpu_pool, gpu_stage_claim
+
+    gpu_uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+    train_cache = tmp_path / "train-cache"
+    base_argv = [
+        "--config", str(tmp_path / "params.yaml"),
+        "--legacy-manifest", str(tmp_path / "legacy.json"),
+        "--data", str(tmp_path / "data"),
+        "--candidate-training-input", str(tmp_path / "candidates.json"),
+        "--validation-index", str(tmp_path / "index.json"),
+        "--validation-graph-cache", str(tmp_path / "validation-cache"),
+        "--train-graph-cache", str(train_cache),
+        "--cache-bounds-receipt", str(tmp_path / "bounds.json"),
+        "--phase-source-root", str(tmp_path / "source"),
+        "--phase-source-commit", "0" * 40,
+        "--device", "cuda:0",
+        "--physical-gpu", "0",
+        "--gpu-uuid", gpu_uuid,
+    ]
+    parser = build_parser()
+    enabled_args = parser.parse_args([
+        *base_argv, "--output-root", str(tmp_path / "enabled-output"),
+        "--use-candidate-graph-cache",
+    ])
+    default_args = parser.parse_args([
+        *base_argv, "--output-root", str(tmp_path / "default-output"),
+    ])
+    assert enabled_args.use_candidate_graph_cache is True
+    assert default_args.use_candidate_graph_cache is False
+
+    class FakeClaim:
+        def release(self, _receipt):
+            released.append(True)
+
+    released = []
+    fake_state = {"state": "synthetic_test_admitted"}
+    monkeypatch.setattr(phase_probe, "validate_gpu_invocation", lambda **_kwargs: None)
+    monkeypatch.setattr(phase_probe, "_validate_runtime_gpu_uuid_mapping", lambda **_kwargs: {})
+    monkeypatch.setattr(phase_probe, "_phase_source_receipts", lambda *_args: {"synthetic": True})
+    monkeypatch.setattr(gpu, "gpu_snapshot", lambda *_args, **_kwargs: pytest.fail("unexpected GPU query"))
+    monkeypatch.setattr(gpu_pool, "pin_pool", lambda _indices: {"0": gpu_uuid})
+    monkeypatch.setattr(gpu_pool, "pool_environment", lambda _entry: {})
+    monkeypatch.setattr(
+        gpu_stage_claim,
+        "wait_for_stage_gpu_claim",
+        lambda *_args, **_kwargs: (FakeClaim(), fake_state),
+    )
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda _index: SimpleNamespace(uuid=gpu_uuid),
+    )
+    monkeypatch.setattr(torch.cuda, "init", lambda: pytest.fail("CLI must not initialize CUDA"))
+
+    report_path = tmp_path / "stubbed-report.json"
+    payload_calls = []
+
+    def fake_payload(**kwargs):
+        payload_calls.append(kwargs)
+        return report_path
+
+    monkeypatch.setattr(phase_probe, "run_phase_profile", fake_payload)
+    monkeypatch.setattr(phase_probe, "_read_json", lambda *_args: {})
+    monkeypatch.setattr(phase_probe, "_replace_json", lambda *_args: None)
+
+    assert phase_probe.run_phase_cli(enabled_args) == report_path
+    assert phase_probe.run_phase_cli(default_args) == report_path
+    assert [call["candidate_graph_cache_path"] for call in payload_calls] == [str(train_cache), None]
+    assert released == [True, True]
+    assert not torch.cuda.is_initialized()
