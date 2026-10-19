@@ -493,5 +493,41 @@ wall time直接外推正式训练。显存为0。预计3–15分钟，外部限�
 `timing_cpu_guard_02/`。生成配置后先核对sidecar输出路径与登记逐字相同，再启动profile；
 新登记已单次派发，`cpu_timing_dispatch_02.json`绑定原进程，主机快照为
 `cpu_timing_host_snapshot_02.json`（MemAvailable约969.30 GiB），日志
-`cpu_timing_sequence_02.log`。复用既有gpt-6-luna/low等待终态，尚无分项统计结果；
+`cpu_timing_sequence_02.log`。既有gpt-6-luna/low已确认成功退出；
 不重试旧目录，不重建监测器或扩大预算。
+
+### CPU分项结果及下一项受控改动
+
+`cpu_timing_sequence_completed_02.json`及两guard均exit0，保护/清理完整。
+profile guard113.272秒，原recovery总103.111秒；任务采样RSS峰约3.53 GiB，
+PSS峰约3.28 GiB，仍在原预算内。主代理独立复核为
+`root_cpu_timing_verification_02.json`；原进程退出、固定源码干净、实际AS/DATA正确、
+输入/source指纹稳定。8批原始query与全部batch哈希还分别匹配先前未profile的
+canonical CPU窗口，冷暖replay的Python/NumPy/Torch后继状态均一致。
+
+统计位于新run的`runtime/recovery_ram_profile/cpu_profile_receipt.json`，
+原始`cProfile`为同目录`scratch/fulltrain_window_8.prof`（SHA已核对）。
+仅8次next的profiled wall为28.310秒，含profiling开销，不是正常吞吐。
+
+| 分项 | 次数 | self秒 | cumulative秒 |
+|---|---:|---:|---:|
+| `smiles_to_graph` | 10,910 | 3.437 | 9.631 |
+| `prepare_mol_graph` | 17,408 | 0.180 | 12.953 |
+| `prepare_graph` | 17,408 | 0.276 | 11.467 |
+| `aug_mol` | 8,716 | 1.378 | 3.321 |
+| `_cache_key` | 17,408 | 0.158 | 2.245 |
+| `_build_relations_numba` | 15,073 | 0.930 | 1.713 |
+| `candidate_align_collate_fn` | 8 | 0.001 | 1.291 |
+
+cumulative相互嵌套，特别是`prepare_mol_graph`包含`prepare_graph`，不能相加作占比。
+8批关系cache相对窗口前总增量为hits2,335、misses15,073、evictions14,240；
+不能把首批后至末批的7段差分当全部8批。单看低命中率也不能推出扩大缓存最优：
+Numba内核累计1.713秒远小于整段取数，校验、key、clone与构图仍有成本。
+
+因此优先设计一项保持模型与随机过程不变的工程改动：负例raw图LRU miss时从
+已审计的训练原图磁盘缓存按candidate整数ID读取，减少重复RDKit构图；
+先不改变正例路径，不增加worker、不扩大10,000项图LRU或64 MiB关系缓存。
+这只是由局部成本支持的候选，尚未实现或证明加速；必须先核对缓存顺序/图构造来源、
+字段与图增强无共享写入、避免再载5,711,753份SMILES造成RAM副本，并预算映射页RSS/AS。
+实现后先比对相同批次/三随机流和未profile耗时，再复验RAM及完整阶段；
+不据34%左右的局部累计耗时承诺端到端提速，不改变正式数据、负例或选优协议。
