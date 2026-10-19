@@ -20,6 +20,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="explicit A33 receipt binding params.yaml, its GINE parent config and graphormer.json")
     config.add_argument("--storage-root", required=True, type=Path)
     config.add_argument("--run-name", required=True)
+    config.add_argument("--activation-checkpoint", choices=("on", "off"), default="on",
+                        help="Graphormer activation checkpointing (default: on)")
 
     profile = commands.add_parser("profile", help="run one workerless full-train CPU RAM diagnostic")
     profile.add_argument("--config", required=True, type=Path)
@@ -44,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
             configuration_receipt_path=args.configuration_receipt,
             storage_root=args.storage_root,
             run_name=args.run_name,
+            activation_checkpoint=args.activation_checkpoint == "on",
         )
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0

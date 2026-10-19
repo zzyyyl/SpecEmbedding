@@ -99,6 +99,13 @@ def _require(condition: bool, message: str) -> None:
         raise RecoveryProbeError(message)
 
 
+def _registered_execution_settings(activation_checkpoint: bool) -> dict[str, Any]:
+    _require(type(activation_checkpoint) is bool, "activation_checkpoint must be a boolean")
+    settings = copy.deepcopy(EXECUTION_SETTINGS)
+    settings["activation_checkpoint"] = activation_checkpoint
+    return settings
+
+
 def _get(mapping: Mapping[str, Any], *keys: str) -> Any:
     value: Any = mapping
     for key in keys:
@@ -201,7 +208,11 @@ def _run_name(value: str) -> str:
     return value
 
 
-def _validate_a33_recipe(config: Mapping[str, Any]) -> None:
+def _validate_a33_recipe(
+    config: Mapping[str, Any],
+    *,
+    expected_execution_settings: Mapping[str, Any] | None = None,
+) -> None:
     model = _get(config, "model")
     _require(model.get("type") == "graphormer", "Source config must select model.type=graphormer")
     graph = _get(config, "model", "graphormer")
@@ -209,8 +220,21 @@ def _validate_a33_recipe(config: Mapping[str, Any]) -> None:
     _require(all(graph.get(key) == value for key, value in expected_model.items()),
              "Source config does not contain the registered A33 Graphormer shape")
     configured_execution = model.get("graphormer_execution")
-    _require(configured_execution in (None, EXECUTION_SETTINGS),
-             "Source config execution differs from the registered chunk128/pairs1048576/checkpointed A33 settings")
+    if expected_execution_settings is None:
+        _require(configured_execution in (None, EXECUTION_SETTINGS),
+                 "Source config execution differs from the registered chunk128/pairs1048576/checkpointed A33 settings")
+    else:
+        _require(isinstance(expected_execution_settings, Mapping),
+                 "Expected Graphormer execution settings must be a mapping")
+        expected_execution = _registered_execution_settings(
+            expected_execution_settings.get("activation_checkpoint"),
+        )
+        _require(dict(expected_execution_settings) == expected_execution,
+                 "Expected execution settings differ from the registered checkpoint variant")
+        _require(isinstance(configured_execution, Mapping)
+                 and type(configured_execution.get("activation_checkpoint")) is bool
+                 and dict(configured_execution) == expected_execution,
+                 "Generated config execution differs from its strictly bound checkpoint variant")
     align = _get(config, "train", "align")
     candidates = _get(config, "train", "align", "candidate_supervision")
     _require(align.get("batch_size") == 128 and align.get("batching") == "mass_blocks"
@@ -428,11 +452,13 @@ def make_recovery_config(
     configuration_receipt_path: str | Path,
     storage_root: str | Path,
     run_name: str,
+    activation_checkpoint: bool = True,
     allow_test_source: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Copy the A33 config and change only worker/cache and isolated path fields."""
+    """Copy A33 with RAM changes and an optional registered checkpoint-off variant."""
 
     _validate_a33_recipe(source_config)
+    execution_settings = _registered_execution_settings(activation_checkpoint)
     _require(type(allow_test_source) is bool, "allow_test_source must be boolean")
     source_path = Path(source_config_path).expanduser().resolve()
     configuration_sources = _load_configuration_sources(source_path, configuration_receipt_path)
@@ -461,7 +487,7 @@ def make_recovery_config(
 
     result = copy.deepcopy(dict(source_config))
     source_execution_present = "graphormer_execution" in result["model"]
-    result["model"]["graphormer_execution"] = copy.deepcopy(EXECUTION_SETTINGS)
+    result["model"]["graphormer_execution"] = copy.deepcopy(execution_settings)
     result["storage"] = {**dict(source_storage), "root": str(root)}
     for path, resolved in ((path, preserved_inputs[".".join(path)])
                            for path in _READ_ONLY_DATA_PATHS
@@ -491,7 +517,7 @@ def make_recovery_config(
         runtime["cache_max_bytes"] = RELATION_CACHE_BYTES
         _set(result, path, runtime)
 
-    _validate_a33_recipe(result)
+    _validate_a33_recipe(result, expected_execution_settings=execution_settings)
     _require(_science_sha256(source_config) == _science_sha256(result),
              "Recovery config changed a scientific or full-data setting")
     _validate_formal_train_guard(result)
@@ -515,9 +541,11 @@ def make_recovery_config(
         "profile_source_binding": _current_source_bindings(allow_test_source=allow_test_source),
         "read_only_input_paths_preserved": preserved_inputs,
         "changes": {
-            "model.graphormer_execution": copy.deepcopy(EXECUTION_SETTINGS),
+            "model.graphormer_execution": copy.deepcopy(execution_settings),
             "execution_contract": (
-                "preserved from source config"
+                "explicit checkpoint-off resource-only variant; all other registered execution settings retained"
+                if not activation_checkpoint
+                else "preserved from source config"
                 if source_execution_present
                 else "bound from the previously registered A33 chunk128/pairs1048576/checkpoint=true contract"
             ),
@@ -583,6 +611,7 @@ def write_recovery_config(
     configuration_receipt_path: str | Path,
     storage_root: str | Path,
     run_name: str,
+    activation_checkpoint: bool = True,
     allow_test_source: bool = False,
 ) -> dict[str, Any]:
     """Write a new config and sidecar under a new run root, refusing overwrite."""
@@ -599,6 +628,7 @@ def write_recovery_config(
         configuration_receipt_path=configuration_receipt_path,
         storage_root=storage_root,
         run_name=run_name,
+        activation_checkpoint=activation_checkpoint,
         allow_test_source=allow_test_source,
     )
     run_root = Path(report["run_root"])
@@ -613,14 +643,15 @@ def write_recovery_config(
         handle.flush()
         os.fsync(handle.fileno())
     reloaded = _read_yaml(config_path)
-    _validate_a33_recipe(reloaded)
+    execution_settings = report["changes"]["model.graphormer_execution"]
+    _validate_a33_recipe(reloaded, expected_execution_settings=execution_settings)
     _require(_science_sha256(value) == _science_sha256(reloaded),
              "Strict YAML reload changed the scientific config")
     _validate_formal_train_guard(reloaded)
     from SpecEmbedding.config import load_config
 
     production_loaded = load_config(config_path).to_dict()
-    _validate_a33_recipe(production_loaded)
+    _validate_a33_recipe(production_loaded, expected_execution_settings=execution_settings)
     _validate_formal_train_guard(production_loaded)
     _require(Path(str(_get(production_loaded, "storage", "root"))).resolve() == Path(report["storage_root"])
              and Path(str(_get(production_loaded, "general", "save_dir"))).resolve()
@@ -981,8 +1012,16 @@ def _assert_generated_config_binding(
         _receipt_matches_actual(sidecar_artifacts[name], sources["artifacts"][name],
                                 name=f"Generated source artifact {name}")
     _assert_configuration_sources_match_legacy(sources, legacy)
+    changes = sidecar.get("changes")
+    _require(isinstance(changes, Mapping), "Generated config sidecar has no execution change binding")
+    recorded_execution = changes.get("model.graphormer_execution")
+    _require(isinstance(recorded_execution, Mapping),
+             "Generated config sidecar has no Graphormer execution settings")
+    execution_settings = _registered_execution_settings(recorded_execution.get("activation_checkpoint"))
+    _require(dict(recorded_execution) == execution_settings,
+             "Generated config sidecar has an unregistered Graphormer execution variant")
     value = _read_yaml(config_path)
-    _validate_a33_recipe(value)
+    _validate_a33_recipe(value, expected_execution_settings=execution_settings)
     _validate_formal_train_guard(value)
     _require(Path(str(_get(value, "storage", "root"))).expanduser().resolve() == storage_root,
              "Generated config storage root differs from its sidecar")
@@ -1003,7 +1042,8 @@ def _assert_generated_config_binding(
                  ("retrieval_validation", "graphormer_relations")):
         _require(_get(value, *path, "cache_max_bytes") == RELATION_CACHE_BYTES,
                  f"Recovery profile requires a 64 MiB relation cache at {'.'.join(path)}")
-    return {"config": value, "sidecar": sidecar, "receipt": receipt}
+    return {"config": value, "sidecar": sidecar, "receipt": receipt,
+            "execution_settings": execution_settings}
 
 
 def _verify_legacy_bindings(
@@ -1048,7 +1088,12 @@ def _verify_legacy_bindings(
     return {"inputs": dict(inputs), "legacy_source_bindings": source}
 
 
-def _validate_config_against_legacy(config: Mapping[str, Any], legacy: Mapping[str, Any]) -> None:
+def _validate_config_against_legacy(
+    config: Mapping[str, Any],
+    legacy: Mapping[str, Any],
+    *,
+    expected_execution_settings: Mapping[str, Any] = EXECUTION_SETTINGS,
+) -> None:
     from SpecEmbedding.models_graphormer import normalize_graphormer_config
 
     parent = copy.deepcopy(dict(_get(config, "model")))
@@ -1070,8 +1115,16 @@ def _validate_config_against_legacy(config: Mapping[str, Any], legacy: Mapping[s
              "Generated A33 config changed full-split counts or validation exclusions")
     _require(_get(config, "train", "align", "candidate_supervision") == legacy.get("candidate_settings"),
              "Generated A33 config changed the candidate supervision protocol")
-    _require(_get(config, "model", "graphormer_execution") == EXECUTION_SETTINGS,
-             "Generated A33 execution config changed chunk or checkpoint settings")
+    expected_execution = _registered_execution_settings(
+        expected_execution_settings.get("activation_checkpoint"),
+    )
+    _require(dict(expected_execution_settings) == expected_execution,
+             "Expected A33 execution binding is not a registered checkpoint variant")
+    actual_execution = _get(config, "model", "graphormer_execution")
+    _require(isinstance(actual_execution, Mapping)
+             and type(actual_execution.get("activation_checkpoint")) is bool
+             and dict(actual_execution) == expected_execution,
+             "Generated A33 execution config differs from its sidecar-bound checkpoint variant")
 
 
 def load_verified_recovery_bindings(
@@ -1104,7 +1157,10 @@ def load_verified_recovery_bindings(
         config_sidecar=config_binding["sidecar"],
         allow_test_source=allow_test_source,
     )
-    _validate_config_against_legacy(config_binding["config"], legacy)
+    _validate_config_against_legacy(
+        config_binding["config"], legacy,
+        expected_execution_settings=config_binding["execution_settings"],
+    )
     return {
         "config": config_binding["config"],
         "legacy": legacy,
@@ -1363,7 +1419,9 @@ def run_ram_profile(
         legacy, data_path=data, candidate_input=candidate_input,
         config_sidecar=config_binding["sidecar"],
     )
-    _validate_config_against_legacy(config_value, legacy)
+    _validate_config_against_legacy(
+        config_value, legacy, expected_execution_settings=config_binding["execution_settings"],
+    )
     if candidate_graph_cache_path is not None:
         _require(_get(config_value, "model", "type") == "graphormer",
                  "Candidate graph-cache profiling is restricted to the Graphormer model")

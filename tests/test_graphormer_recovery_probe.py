@@ -4,6 +4,7 @@ import copy
 import gc
 import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,6 +26,7 @@ from SpecEmbedding.utils.graphormer_recovery_probe import (
     _restore_cpu_rng,
     _save_batch,
     _seed_cpu_rng,
+    _validate_config_against_legacy,
     batch_sha256,
     make_recovery_config,
     write_recovery_config,
@@ -205,6 +207,123 @@ def test_recovery_config_preserves_a33_science_and_binds_new_runtime(tmp_path):
     assert report["source_config_science_sha256"] == report["recovery_config_science_sha256"]
     assert generated["general"]["save_dir"] == str(storage_root / "graphormer_recovery" / "ram-probe-test" / "output")
     assert generated["data"]["cache_path"].startswith(str(storage_root / "graphormer_recovery" / "ram-probe-test"))
+
+
+def test_checkpoint_off_config_reloads_and_binds_only_registered_execution_change(tmp_path, monkeypatch):
+    storage_root = tmp_path / "storage"
+    source = _source_config(storage_root)
+    sources = _write_configuration_sources(storage_root / "source", source)
+    report = write_recovery_config(
+        sources["source_path"], configuration_receipt_path=sources["receipt_path"],
+        storage_root=storage_root, run_name="checkpoint-off", activation_checkpoint=False,
+        allow_test_source=True,
+    )
+    config_path = storage_root / "graphormer_recovery" / "checkpoint-off" / "config" / "params.yaml"
+    generated = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    off_settings = {**EXECUTION_SETTINGS, "activation_checkpoint": False}
+
+    assert generated["model"]["graphormer_execution"] == off_settings
+    assert report["changes"]["model.graphormer_execution"] == off_settings
+    assert report["changes"]["execution_contract"].startswith("explicit checkpoint-off")
+    assert report["source_config_science_sha256"] == report["recovery_config_science_sha256"]
+    assert report["production_config_loader"] == "SpecEmbedding.config.load_config:passed"
+    legacy = _legacy_manifest_for_sources(sources, source)
+    bound = _assert_generated_config_binding(config_path, legacy, allow_test_source=True)
+    assert bound["execution_settings"] == off_settings
+
+    parent = copy.deepcopy(source["model"])
+    parent["type"] = "gine"
+    parent.pop("graphormer")
+    parent.pop("graphormer_execution", None)
+    legacy.update({
+        "parent_model_config": parent,
+        "augmentation_config": source["augmentation"],
+        "tokenizer_config": source["data"]["tokenizer"],
+        "expected_counts": source["fulltrain"]["expected_counts"],
+        "exclude_val_query_indices": source["fulltrain"]["exclude_val_query_indices"],
+        "candidate_settings": source["train"]["align"]["candidate_supervision"],
+    })
+    _validate_config_against_legacy(generated, legacy, expected_execution_settings=off_settings)
+    with pytest.raises(RecoveryProbeError, match="sidecar-bound checkpoint variant"):
+        _validate_config_against_legacy(generated, legacy)
+    from SpecEmbedding.utils import graphormer_recovery_probe as recovery_probe
+
+    legacy_path = tmp_path / "legacy.json"
+    legacy_path.write_text(json.dumps(legacy), encoding="utf-8")
+    monkeypatch.setattr(recovery_probe, "_verify_legacy_bindings", lambda *_args, **_kwargs: {})
+    loaded = recovery_probe.load_verified_recovery_bindings(
+        config_path, legacy_path, storage_root / "data", storage_root / "candidate.json",
+        allow_test_source=True,
+    )
+    assert loaded["config"]["model"]["graphormer_execution"] == off_settings
+
+
+@pytest.mark.parametrize(("field", "changed_value"), [
+    ("activation_checkpoint", True),
+    ("max_graphs", 64),
+])
+def test_checkpoint_off_receipt_rejects_yaml_execution_drift(tmp_path, field, changed_value):
+    storage_root = tmp_path / "storage"
+    source = _source_config(storage_root)
+    sources = _write_configuration_sources(storage_root / "source", source)
+    report = write_recovery_config(
+        sources["source_path"], configuration_receipt_path=sources["receipt_path"],
+        storage_root=storage_root, run_name="checkpoint-off-drift", activation_checkpoint=False,
+        allow_test_source=True,
+    )
+    config_path = Path(report["config_path"])
+    sidecar_path = config_path.parent / "recovery_config_manifest.json"
+    legacy = _legacy_manifest_for_sources(sources, source)
+    modified = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    modified["model"]["graphormer_execution"][field] = changed_value
+    serialized = yaml.safe_dump(modified, sort_keys=False, allow_unicode=True)
+    config_path.write_text(serialized, encoding="utf-8")
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    raw = config_path.read_bytes()
+    sidecar["recovery_config"] = {
+        "path": str(config_path.resolve()), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    sidecar_path.write_text(json.dumps(sidecar, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    with pytest.raises(RecoveryProbeError, match="execution differs"):
+        _assert_generated_config_binding(config_path, legacy, allow_test_source=True)
+
+
+def test_checkpoint_override_requires_a_real_boolean(tmp_path):
+    storage_root = tmp_path / "storage"
+    source = _source_config(storage_root)
+    sources = _write_configuration_sources(storage_root / "source", source)
+    with pytest.raises(RecoveryProbeError, match="activation_checkpoint must be a boolean"):
+        make_recovery_config(
+            source, source_config_path=sources["source_path"],
+            configuration_receipt_path=sources["receipt_path"], storage_root=storage_root,
+            run_name="bad-checkpoint-type", activation_checkpoint=0, allow_test_source=True,
+        )
+
+
+def test_recovery_cli_checkpoint_mode_defaults_on_and_passes_off(tmp_path, monkeypatch, capsys):
+    import probe_graphormer_recovery as cli
+
+    calls = []
+
+    def capture(source_config, **kwargs):
+        calls.append((source_config, kwargs))
+        return {"state": "prepared_configuration_only"}
+
+    monkeypatch.setattr(cli, "write_recovery_config", capture)
+    common = [
+        "generate-config", "--source-config", str(tmp_path / "params.yaml"),
+        "--configuration-receipt", str(tmp_path / "receipt.json"),
+        "--storage-root", str(tmp_path / "storage"), "--run-name", "cli-test",
+    ]
+    assert cli.main(common) == 0
+    assert calls[-1][1]["activation_checkpoint"] is True
+    assert cli.main([*common, "--activation-checkpoint", "off"]) == 0
+    assert calls[-1][1]["activation_checkpoint"] is False
+    with pytest.raises(SystemExit):
+        cli.main([*common, "--activation-checkpoint", "false"])
+    assert len(calls) == 2
+    capsys.readouterr()
 
 
 def test_config_binds_registered_chunk_contract_when_old_source_has_no_block(tmp_path):
