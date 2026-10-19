@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Mapping
@@ -1294,6 +1295,7 @@ def _validate_runtime_gpu_uuid_mapping(
 
     observed_type = f"{type(observed_gpu_uuid).__module__}.{type(observed_gpu_uuid).__qualname__}"
     observed_repr = repr(observed_gpu_uuid)
+    observed_uuid_bytes_hex = None
     if isinstance(observed_gpu_uuid, bytes):
         try:
             observed_text = observed_gpu_uuid.decode("ascii", errors="strict")
@@ -1305,10 +1307,45 @@ def _validate_runtime_gpu_uuid_mapping(
     elif isinstance(observed_gpu_uuid, str):
         observed_text = observed_gpu_uuid
     else:
-        raise PhaseProbeError(
-            "CUDA runtime physical GPU UUID has an unsupported value type: "
-            f"actual={observed_repr}, expected={expected_gpu_uuid!r}, type={observed_type}"
-        )
+        if observed_type != "torch._C._CUuuid":
+            raise PhaseProbeError(
+                "CUDA runtime physical GPU UUID has an unsupported value type: "
+                f"actual={observed_repr}, expected={expected_gpu_uuid!r}, type={observed_type}"
+            )
+        import torch
+
+        cuuuid_type = getattr(torch._C, "_CUuuid", None)
+        if cuuuid_type is None or type(observed_gpu_uuid) is not cuuuid_type:
+            raise PhaseProbeError(
+                "CUDA runtime physical GPU UUID has an unsupported value type: "
+                f"actual={observed_repr}, expected={expected_gpu_uuid!r}, type={observed_type}"
+            )
+        try:
+            raw_vector = observed_gpu_uuid.bytes
+            if isinstance(raw_vector, (bytes, bytearray)):
+                raw_bytes = bytes(raw_vector)
+            elif isinstance(raw_vector, (list, tuple)):
+                if any(type(value) is not int or value < 0 or value > 255 for value in raw_vector):
+                    raise ValueError("UUID bytes must be integer values in [0, 255]")
+                raw_bytes = bytes(raw_vector)
+            else:
+                raise ValueError(
+                    f"unexpected _CUuuid.bytes container type {type(raw_vector).__name__}"
+                )
+            if len(raw_bytes) != 16:
+                raise ValueError(f"expected 16 UUID bytes, got {len(raw_bytes)}")
+            observed_text = str(observed_gpu_uuid)
+            string_bytes = uuid.UUID(observed_text).bytes
+            if string_bytes != raw_bytes:
+                raise ValueError(
+                    "_CUuuid string and bytes expose different UUID byte sequences"
+                )
+            observed_uuid_bytes_hex = raw_bytes.hex()
+        except (AttributeError, TypeError, ValueError) as error:
+            raise PhaseProbeError(
+                "CUDA runtime _CUuuid value is malformed: "
+                f"actual={observed_repr}, expected={expected_gpu_uuid!r}, type={observed_type}: {error}"
+            ) from error
 
     try:
         proof = validate_cuda_uuid_mapping(
@@ -1328,6 +1365,7 @@ def _validate_runtime_gpu_uuid_mapping(
         "observed_gpu_uuid_original_repr": observed_repr,
         "observed_gpu_uuid_raw_type": observed_type,
         "observed_gpu_uuid_value": observed_text,
+        "observed_gpu_uuid_bytes_hex": observed_uuid_bytes_hex,
         "expected_gpu_uuid_value": expected_gpu_uuid,
     }
 

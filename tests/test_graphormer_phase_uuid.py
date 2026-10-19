@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,6 +30,82 @@ def test_runtime_uuid_mapping_accepts_prefixless_ascii_bytes_and_records_proof()
     assert proof["observed_gpu_uuid_raw_type"] == "builtins.bytes"
     assert proof["observed_gpu_uuid_canonical"] == UUID_A_BODY
     assert proof["canonical_gpu_uuid"] == UUID_A_BODY
+
+
+def test_runtime_uuid_mapping_accepts_torch_cuuuid_bytes_and_cross_checks_string(monkeypatch):
+    import torch
+
+    raw_uuid = bytes.fromhex(UUID_A_BODY.replace("-", ""))
+
+    class FakeCUuuid:
+        def __init__(self, value):
+            self.bytes = list(value)
+
+        def __str__(self):
+            return str(uuid.UUID(bytes=bytes(self.bytes)))
+
+    FakeCUuuid.__module__ = "torch._C"
+    FakeCUuuid.__qualname__ = "_CUuuid"
+    monkeypatch.setattr(torch._C, "_CUuuid", FakeCUuuid)
+    observed = FakeCUuuid(raw_uuid)
+    proof = _validate_runtime_gpu_uuid_mapping(
+        device="cuda:0",
+        expected_gpu_uuid=UUID_A,
+        observed_gpu_uuid=observed,
+        visible_devices=UUID_A,
+        visible_device_count=1,
+    )
+
+    assert proof["verified"] is True
+    assert proof["observed_gpu_uuid_value"] == UUID_A_BODY
+    assert proof["observed_gpu_uuid_bytes_hex"] == raw_uuid.hex()
+    assert proof["observed_gpu_uuid_raw_type"] == "torch._C._CUuuid"
+
+
+@pytest.mark.parametrize(
+    ("raw_bytes", "display_uuid"),
+    [
+        ([1, 2, 3], "12345678-1234-1234-1234-123456789abc"),
+        ([*range(15), 256], "00010203-0405-0607-0809-0a0b0c0d0e0f"),
+        (list(bytes.fromhex(UUID_A_BODY.replace("-", ""))), UUID_B.removeprefix("GPU-")),
+    ],
+)
+def test_runtime_uuid_mapping_rejects_malformed_or_inconsistent_cuuuid(
+    monkeypatch, raw_bytes, display_uuid
+):
+    import torch
+
+    class FakeCUuuid:
+        def __init__(self):
+            self.bytes = raw_bytes
+
+        def __str__(self):
+            return display_uuid
+
+    FakeCUuuid.__module__ = "torch._C"
+    FakeCUuuid.__qualname__ = "_CUuuid"
+    monkeypatch.setattr(torch._C, "_CUuuid", FakeCUuuid)
+    with pytest.raises(PhaseProbeError, match="_CUuuid value is malformed"):
+        _validate_runtime_gpu_uuid_mapping(
+            device="cuda:0",
+            expected_gpu_uuid=UUID_A,
+            observed_gpu_uuid=FakeCUuuid(),
+            visible_devices=UUID_A,
+            visible_device_count=1,
+        )
+
+
+def test_installed_torch_cuuuid_metadata_is_read_without_cuda_initialization():
+    import torch
+
+    cuuid_type = torch._C._CUuuid
+    bytes_descriptor = cuuid_type.__dict__["bytes"]
+
+    assert cuuid_type.__module__ == "torch._C"
+    assert cuuid_type.__qualname__ == "_CUuuid"
+    assert bytes_descriptor.fset is None
+    assert callable(cuuid_type.__dict__["__str__"])
+    assert torch.cuda.is_initialized() is False
 
 
 def test_runtime_uuid_mapping_accepts_case_and_prefix_spelling_variance():
