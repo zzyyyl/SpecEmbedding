@@ -1011,6 +1011,7 @@ def _verify_legacy_bindings(
     data_path: Path,
     candidate_input: Path,
     config_sidecar: Mapping[str, Any],
+    allow_test_source: bool = False,
 ) -> dict[str, Any]:
     from SpecEmbedding.utils.graphormer_chunk_probe import verify_legacy_source_bindings
 
@@ -1040,7 +1041,9 @@ def _verify_legacy_bindings(
                             name="A33 GINE parent config")
     _receipt_matches_actual(inputs.get("graphormer_config"), source_artifacts["graphormer.json"],
                             name="A33 Graphormer config")
-    source = verify_legacy_source_bindings(legacy, require_original_worktree=True)
+    source = verify_legacy_source_bindings(
+        legacy, require_original_worktree=not allow_test_source,
+    )
     return {"inputs": dict(inputs), "legacy_source_bindings": source}
 
 
@@ -1068,6 +1071,49 @@ def _validate_config_against_legacy(config: Mapping[str, Any], legacy: Mapping[s
              "Generated A33 config changed the candidate supervision protocol")
     _require(_get(config, "model", "graphormer_execution") == EXECUTION_SETTINGS,
              "Generated A33 execution config changed chunk or checkpoint settings")
+
+
+def load_verified_recovery_bindings(
+    config_path: str | Path,
+    legacy_manifest_path: str | Path,
+    data_path: str | Path,
+    candidate_training_input_path: str | Path,
+    *,
+    allow_test_source: bool = False,
+) -> dict[str, Any]:
+    """Load only the small bound config/manifest documents for a recovery run.
+
+    The legacy manifest's prepared tensor payload is intentionally never opened.
+    Formal use keeps the original fixed-worktree/source checks fail closed;
+    synthetic tests must opt into their test-only source binding explicitly.
+    """
+
+    config_file = Path(config_path).expanduser().resolve()
+    manifest_file = Path(legacy_manifest_path).expanduser().resolve()
+    data = Path(data_path).expanduser().resolve()
+    candidate_input = Path(candidate_training_input_path).expanduser().resolve()
+    legacy = _read_json(manifest_file)
+    config_binding = _assert_generated_config_binding(
+        config_file, legacy, allow_test_source=allow_test_source,
+    )
+    legacy_binding = _verify_legacy_bindings(
+        legacy,
+        data_path=data,
+        candidate_input=candidate_input,
+        config_sidecar=config_binding["sidecar"],
+        allow_test_source=allow_test_source,
+    )
+    _validate_config_against_legacy(config_binding["config"], legacy)
+    return {
+        "config": config_binding["config"],
+        "legacy": legacy,
+        "config_binding": config_binding,
+        "legacy_binding": legacy_binding,
+        "config_path": str(config_file),
+        "legacy_manifest_path": str(manifest_file),
+        "data_path": str(data),
+        "candidate_training_input_path": str(candidate_input),
+    }
 
 
 def _relation_settings_for_profile(legacy: Mapping[str, Any], fingerprint: str) -> dict[str, Any]:
