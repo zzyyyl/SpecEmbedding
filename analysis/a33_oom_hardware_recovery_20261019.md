@@ -474,3 +474,12 @@ wall time直接外推正式训练。显存为0。预计3–15分钟，外部限�
 临时代理在finally恢复，不修改原生产函数文件，不改变取样/RNG或额外消费batch。
 窗口仍位于原case/replay之后，报告起始缓存状态；Numba内核和RDKit C++只显示外层累计，
 不拼加嵌套cumtime或据此断言单一根因。完成synthetic等价检查前不派发真实CPU诊断。
+
+诊断工具现已提交`488266e`，主代理合并运行profiling、runtime UUID与原recovery测试，
+30项通过（9.26秒），Ruff/diff-check通过；实现阶段compileall与6项专属测试通过。
+实际保护/来源检查复用既有helper，不修改生产数据函数。固定源码
+`/data1/zyl/repos/SpecEmbedding-a33-cpu-timing-20261019-r1/`；新登记
+`cpu_timing_registration_01.json`和`cpu_timing_launcher_receipt_01.json`绑定全部精确命令，
+新配置run名`20261019-cpu-timing-r1`，profile输出为该run的
+`runtime/recovery_cpu_profile/`，两阶段保护为本恢复审计根下
+`timing_config_guard_01/`和`timing_cpu_guard_01/`。预算按上节不变，尚未派发。
