@@ -1,6 +1,6 @@
 # A33：主机OOM详细报告与硬件适配验收
 
-状态：**执行中；事故证据边界已核对，参数适配与资源验收尚未完成，正式训练未启动。**
+状态：**执行中；事故证据边界已核对，按用户补充要求优先进行RAM参数适配，资源验收尚未完成，正式训练未启动。**
 本次用户目标是提交详细OOM报告、修改参数并达到可启动标准；不是启动训练或获取模型结果。
 不新增模型attempt，不缩减完整数据/负例预算，不修改活跃源码或旧工件。
 
@@ -52,11 +52,20 @@ scatter与连续化副本同时存在约18.76 GiB，未计其他激活。这是�
 | 原子对关系展开或临时副本导致瞬时膨胀 | 已确认大图尾部；稠密路径/偏置按形状放大 | 不知道原事故是否走了该路径；当前分块case均成功 | 构造前预算、保留实际形状/张量字节、分块限额及真实尾部预检 |
 | 重算和大量小块调度造成计算退化 | 分块重算比原整批慢，源码每次forward构造块元数据 | 尚未隔离各开销，不能全部归因checkpoint | 固定分块比较重算ON/OFF，核验输出/完整loss/全部梯度及后续RNG，记录CPU与GPU成本 |
 
-本次先保留4层128维/8头/FFN512/10跳和原训练配方，只调整执行与缓存参数。
-关闭checkpoint首先是**非正式资源诊断**：当前正式模型校验器拒绝该配置，不靠改YAML绕过。
-若证据支持新执行方式，须显式修改校验与测试、重新冻结并独立验收；若仍不达标，
-继续定位实际瓶颈或登记有依据的更小Graphormer设置，不放宽旧两倍成本门槛冒充通过。
-模型容量或路径预算改变时，更新实验卡和缓存指纹，不能将其写成纯执行等价优化。
+只读代码核验进一步确认：CandidateAlignDataset/base共享全量分类谱映射，不存在已证明的
+第二份全量深拷贝；但旧准备入口同时持有legacy prepared payload与新fulltrain context。
+冷/热重放构造双batch、collate输入图与packed输出同时存活、前case局部变量延后释放，
+均是可消减的瞬时重叠，不能据此反推出987.6 GiB事故就是这些对象造成。
+单个391节点图的主要离散关系张量约`64×N²`字节，即9.33 MiB，另有Numba/NumPy临时数组；
+批关系按`sum(N_i²)`packed拼接，不等于CPU端把全部图padding到最大N。
+关系LRU现有常驻上限有效，但put先clone后容量拒绝，0容量/超大项仍会额外分配一次；
+本次将容量检查提前，正常命中和独立副本语义须回归验证。
+
+用户随后明确“只有RAM OOM，没有CUDA OOM，针对A33主要优化RAM占用”。
+据此本次保留4层128维/8头/FFN512/10跳和原训练配方，也保留既有CUDA分块与checkpoint设置，
+暂停尚未运行的checkpoint ON/OFF、GPU profiler和向量化速度诊断。优先实测CPU数据加载副本、
+关系张量构造、LRU容量与临时对象释放。RAM通过与其他启动条件分别判断；
+不把主机事故写成CUDA问题，也不把RAM下降直接写成旧两倍成本门槛已通过。
 
 ## 参数适配目标与约束
 
@@ -66,9 +75,12 @@ scatter与连续化副本同时存在约18.76 GiB，未计其他激活。这是�
 | 关系LRU | 每worker/每dataset 256 MiB | 每dataset 64 MiB | 保留相同关系算法与指纹；命中率可能降低 |
 | 预取 | 多worker默认队列 | worker0不设置prefetch | 不向worker0传不兼容参数 |
 | Graphormer编码块 | 128图、1,048,576 padded pairs | 首次诊断保留 | 不截断大图；单图超预算失败 |
-| activation checkpoint | true | 诊断ON/OFF | 比较同分块；OFF不是已获正式启动资格 |
+| activation checkpoint | true | 保留true | 本次优先优化RAM，不改原CUDA方案 |
 | 完整验证编码batch | 512 | 首次保留512，必要时降低 | parent同设置；改变后重新测量/绑定 |
 | 训练query/负例/损失 | 128/16/原目标 | 不变 | 不用普通梯度累积冒充原in-batch损失 |
+
+worker4→0会改变增强随机数的实际进程调度轨迹，不宣称与旧配置逐样本逐位相同；
+seed42、抽样规则及增强分布不变，新配置须独立核验cold/warm缓存与重建后的RNG一致。
 
 所有数据、缓存与runtime仍在`/data1/zyl/SpecEmbedding/`；固定输入只读、来源一致才复用，
 派生关系构造参数改变即停用旧缓存；不删除原工件或活跃引用，不缓存跨优化步学习embedding。
@@ -78,22 +90,22 @@ scatter与连续化副本同时存在约18.76 GiB，未计其他激活。这是�
 
 2026-10-19主机快照：RAM总量约1 TiB、MemAvailable约972 GiB，128逻辑CPU；
 两张RTX4090各24,564 MiB，空闲24,206 MiB、利用率0%。只是快照，启动前重新复查。
-本次仅单GPU阶段串行，不与其他本项目高资源准备并发，不将两卡容量相加。
+本次高资源准备串行，不与其他本项目高资源任务并发；当前先行阶段不使用GPU，不将两卡容量相加。
 
-第一项只做canonical固定输入的重算ON/OFF诊断，暂不执行尾部或完整训练。
-RAM估计8–24 GiB：参考A34同候选输入的主进程/缓存实测与旧A33准备工件，
-计入索引反序列化、两模型/优化器、CPU梯度对照、图/关系输入及临时副本；
-旧payload文件大小不是RSS估计，旧A33缺进程树RAM实测是主要不确定性。
-VRAM估计6–16 GiB：原canonical整批allocated约5.47 GiB、分块重算约1.81 GiB，
-为OFF激活、审计副本和分配器保留余量；按实际复用/释放策略核验，不能承诺所有形状。
-预计1–15分钟（模型装载/输入校验/短测/梯度及RNG审计），外部截止900秒；GPU排队未知。
+首次只做CPU完整输入核验与有界批次数据准备/关系缓存RAM诊断，不执行模型forward、GPU或正式训练。
+RAM估计8–16 GiB：参考A34同候选输入主进程准备实测与旧A33准备工件，
+计入完整train/val和候选元数据反序列化、图/关系LRU、一个完整logical batch及collate临时副本；
+旧payload文件大小不是RSS估计，旧A33缺进程树RAM实测仍是主要不确定性。
+VRAM为0，不构建两模型/优化器；预计3–30分钟、外部截止1800秒，
+包括输入核验/Numba首次编译/有界数据窗口，不将该窗口称为完整训练轮或全量图遍历。
+具体批次数和实际加载对象由实现审核绑定，未绑定前不派发。
 
-保护沿用已验收用户态等级：main AS64 TiB（仅CUDA虚拟空间兼容）、DATA32 GiB，
-任务RSS停止48 GiB，主机MemAvailable至少321 GiB；DataLoader worker0。
-准入/来源核验若需git/nvidia-smi短时子进程，最多4个，worker DATA8 GiB，
-新helper继承main限额的瞬态按最多160 GiB加系统128 GiB和控制32 GiB计；
+保护沿用已验收用户态等级，CPU收紧为main AS32 GiB、DATA16 GiB、任务RSS停止24 GiB，
+主机MemAvailable至少321 GiB；DataLoader worker0。来源核验若需短时git子进程，
+最多4个，worker DATA8 GiB，新helper继承main限额的瞬态按最多80 GiB加系统128 GiB和控制32 GiB计；
 不把“无DataLoader worker”误写成整项任务无子进程。全部线程1，有限时限，失联失败关闭。
 仍不等价于cgroup任务总RAM硬限，采样突增/文件缓存/部分驱动分配覆盖缺口保留。
+后续若需要完整训练/验证阶段RAM验收，须独立登记GPU预算并保持原CUDA参数；
 GPU显式物理0/逻辑cuda:0，按UUID绑定，空闲至少20,000 MiB、30秒轮询/连续120秒及派发前复查。
 
 CPU synthetic实现测试仅小图/小矩阵，RAM预算≤4 GiB、VRAM0、无真实数据，
@@ -129,3 +141,12 @@ AS16 GiB/DATA4 GiB、线程1、`timeout180`、临时目录`/tmp`；不以测试�
 | 既有用户态保护真实验收 | `audits/unprivileged_memory_acceptance_20261014/`；适用边界见[保护文档](../docs/unprivileged_memory_protection_zh.md) |
 
 新诊断运行根与源码路径在实现审核后绑定，未生成前不预填成功状态或结果。
+
+## 本次交付实现边界
+
+代码任务由gpt-6-luna/max子代理负责：独立RAM配置生成与CPU准备诊断入口、真实生产
+CandidateAlignDataset/MassBlock/DataLoader(worker0)路径、有界自然batch窗口及完整输入计数，
+单case摘要后释放再重建的重放验证、单batch保存/重载后释放、关系LRU复制前拒绝及对应测试。
+先行GPU profiler草稿只存档，不执行；原未跟踪profile文件继续保留。
+新关系代码指纹必须进入独立配置，不继承旧source_fingerprint或删除旧缓存。
+实际完整验证、正式训练阶段RAM、缓存长时增长与其他启动门槛在后续验收前保持未完成。
