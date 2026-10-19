@@ -237,7 +237,7 @@ CPU单线程、VRAM0、每项3–30分钟/1800秒；超限保留工件，不自�
 原2×计算成本门槛未通过。用户随后明确授权先完成完整内存验收，再按实际总耗时
 决定成本是否可接受；允许资源测量不等于成本通过或正式训练启动。目标仍未标完成。
 
-## 剩余完整阶段的资源验收方案（未派发）
+## 完整阶段的资源验收方案与执行证据
 
 小型原始收据确认完整验证含827,600个不同候选分子、19,423条query；候选索引SHA仍为
 `674de7fd04dc4ef384a9780ccbe1a538d7548a771bee7ad249ad4f4df51cf404`。
@@ -334,3 +334,17 @@ guard RSS采样峰值675,659,776字节，guards/cleanup/sentinel均通过；
 并拒绝MIG、短ID或不同UUID。先核对既有证据、复用严格规范化并补回归；
 修复后另行固定源码/配置/新输出并登记，不自动重试旧请求，不修改原worktree或失败工件。
 原CPU/ptr扫描终态均保留，正式训练未启动，完整阶段尚无通过结论。
+
+设备校验修复`82b0f9b`已提交推送；65项受限CPU测试通过，包含完整UUID有/无前缀、
+严格ASCII bytes、不同设备/MIG/短ID拒绝、CLI真实参数传递及既有生命周期测试。
+保留单可见卡和logical cuda:0断言，复用既有公共canonical helper；原始UUID、类型、
+期望值及规范化证明在新阶段progress中及时保存，后续异常也保留，不跳过身份校验。
+没有以synthetic测试宣称实际CUDA身份已经通过。
+
+修复后的完整阶段重新登记于`full_phase_registration_02.json`与
+`full_phase_launcher_receipt_02.json`，固定源码
+`/data1/zyl/repos/SpecEmbedding-a33-phases-20261019-r2/`、commit `82b0f9b`。
+独立配置run名`20261019-fullphase-r2`，输出`full_phase_02/`，保护回执
+`phase_config_guard_02/`与`phase_gpu_guard_02/`；保持全部科学参数、预算、限时和
+共享GPU claim不变。新登记仅授权资源验收，不执行正式训练；当前为已登记、待单次派发，
+不能覆盖r1或因其失败自动重试。实际原始val为19,429，六项仅排除一次，有效val19,423。
