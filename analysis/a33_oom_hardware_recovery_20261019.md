@@ -279,3 +279,14 @@ CUDA阶段不能复用CPU的32 GiB虚拟地址限额，AS使用既有CUDA保护�
 容器/header/allocator开销额外预留，不能把张量bytes冒充完整RSS硬界。
 同一小阶段的synthetic测试使用≤1 MiB fixture及同AS/DATA限制、180秒限时，
 不使用重依赖pytest插件越过预算。正式扫描路径、源码和命令在实现通过后另行冻结。
+
+该小阶段现已完成：工具提交`a52f504`，固定源码
+`/data1/zyl/repos/SpecEmbedding-a33-bounds-20261019-r1/`；9项受限stdlib测试及Ruff通过。
+实际扫描原5,711,753图，最大391节点/420条有向边，逐图最大raw tensor为35,576字节，
+两个10,000项LRU的raw tensor预算为711,520,000字节（约0.663 GiB）。
+不包含Python对象、容器、分配器或关系缓存开销，也尚需确认正图target均被此图库覆盖。
+内部6.36秒/保护7.716秒，整任务采样RSS峰值约76.05 MiB；
+node/edge ptr前后完整SHA、审计绑定与guard/清理通过，无CUDA。
+四个payload只做schema/尺寸/前后stat，声明SHA继承旧全量审计，不宣称fresh全tensor审计。
+命令与回执集中于同新审计根`bounds_registration_01.json`、`bounds_guard_01/`、
+`train_cache_bounds_01/receipt.json`；不覆盖旧图库或审计。
