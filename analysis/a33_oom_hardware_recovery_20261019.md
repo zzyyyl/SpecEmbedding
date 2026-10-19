@@ -650,4 +650,27 @@ allocated2.68/reserved3.58 GiB，增加各chunk需保留的attention、路径偏
 `checkpoint_ab_config_guard_01/`与`checkpoint_ab_gpu_guard_01/`，身份及日志为
 `checkpoint_ab_dispatch_01.json`、`checkpoint_ab_sequence_01.log`。派发前主机
 MemAvailable约971 GiB、GPU0空闲24,206 MiB，仍须入口连续准入和最终复查。
-既有gpt-6-luna/low等待器已复用；结果待原进程退出后核验，不将派发写成短测通过。
+既有gpt-6-luna/low等待器确认退出，两guard均exit0且保护/清理完整；主代理独立复核
+为`root_checkpoint_ab_verification_01.json`，终态与来源、cache、实际限额均通过。
+
+| 固定case | OFF计时均值秒/步 | ON计时均值秒/步 | OFF峰allocated GiB |
+|---|---:|---:|---:|
+| canonical | 0.392 | 0.637 | 3.98 |
+| tail350 | 0.499 | 0.751 | 7.80 |
+| tail391 | 0.479 | 0.671 | 6.20 |
+
+18步（6 warmup、12计时）的9组配对均通过，loss误差0，140项clip后梯度、
+140项更新参数、420项AdamW slots的SHA均精确匹配；Python/NumPy/Torch CPU及
+CUDA后继随机状态精确匹配，实际batch内容前后不变，唯一变量为重算开关。
+全部计时step均值ON0.686359/OFF0.456553秒，局部减少33.48%；没有完整epoch
+计时，不能当整轮提速。GPU OFF最高allocated8,378,099,200字节（7.80 GiB），
+reserved跨variant高水位约8.21 GiB，不据此比较独立算法用量。
+任务采样RSS峰4,692,844,544字节（4.37 GiB，238样本）、PSS峰4,455,108,608字节
+（4.15 GiB，24样本）；profile117.303秒含context71.376/缓存启动7.293，GPU guard
+249.222秒含准入等额外开销。未执行完整验证，不能将`full_phase_ram_gate_passed=false`
+表述成完整RAM复验失败；本短测根本不承担该验收。
+
+结论仅支持把OFF作为候选执行配置继续一次完整阶段复验，未通过原2倍成本线、
+没有正式模型结果。不再顺带扫描worker、chunk或AMP；本轮耗时优化以该完整复验收尾，
+若仍不满足成本规则，保留证据并按原成本线延后或等待用户明确的成本决定。
+新完整配置须显式登记OFF并通过生成/加载的严格绑定，不能手工改旧运行配置绕过保护。
