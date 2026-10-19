@@ -267,3 +267,15 @@ CUDA阶段不能复用CPU的32 GiB虚拟地址限额，AS使用既有CUDA保护�
 关系首次计算及GPU共享负载是主要不确定性；不能按短step线性视为可靠完成时间。
 正式每epoch/最大100epoch与最终审计时间，待此阶段获得真实完整验证/取数成本后更新。
 实现和预算闭合前不排队、不启动，失败保留工件后排查，不自动扩大额度或重试。
+
+完整训练原图LRU的剩余增长先用独立CPU小阶段约束：读取已全审计的
+`graph_cache/massspecgym_v15_train_candidates_20260912_topk256/`元数据，
+仅按≤1 MiB块扫描node_ptr/edge_ptr，各45,694,032字节、5,711,753图；
+不加载候选pickle、不读x/edge payload、不构造图或CUDA。
+预估RSS≤0.5 GiB、AS2 GiB/DATA512 MiB、task RSS停止512 MiB，
+主机余量至少160 GiB、无worker/子进程、CPU线程1，预计1–60秒、外部限时300秒。
+保护需在扫描前生效；先核验完整审计收据及两个ptr的SHA/尺寸/单调性/端点，
+计算每图原始张量`48*N+40*E+8`的真实最大值以及两个10,000项LRU的保守payload上界，
+容器/header/allocator开销额外预留，不能把张量bytes冒充完整RSS硬界。
+同一小阶段的synthetic测试使用≤1 MiB fixture及同AS/DATA限制、180秒限时，
+不使用重依赖pytest插件越过预算。正式扫描路径、源码和命令在实现通过后另行冻结。
