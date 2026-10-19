@@ -561,6 +561,28 @@ load_seconds单独记录，不进入来源指纹。未改变增强、LRU容量�
 cache关闭/开启配置与输出分别位于外部`graphormer_recovery/`下
 `20261019-candidate-cache-off-r1/`和`20261019-candidate-cache-on-r1/`，均使用sidecar
 固定的`runtime/recovery_ram_profile/`输出，串行执行，预算不变。
-等待复用既有gpt-6-luna/low子代理；成功回执应为
-`candidate_cache_ab_sequence_completed_01.json`，不能以派发代替完成。
-当前结果待独立核验，不宣称加速或正式可启动。
+等待复用既有gpt-6-luna/low子代理。sequence已成功完成，四guard均exit0且保护、
+清理及sentinel核验通过；主代理复核为`root_candidate_cache_ab_verification_01.json`。
+完整分母194,119/19,423、所选批次及8批哈希、三随机流重放均一致，输入和来源稳定。
+取数总18.969→13.075秒，局部减少31.1%；启动cache校验另需8.275秒，整个profile
+93.740→95.258秒，因此短测总耗时没有改善。串行off→on可能受系统页缓存及共享负载
+影响，不把局部结果当全epoch或端到端提速。采样RSS峰3.34→3.63 GiB，PSS约
+3.24→3.61 GiB，实际AS32/DATA16均核验，worker0/线程1，未初始化CUDA或构造模型。
+
+**开启缓存后的完整阶段复验预算：**新固定源码仍为`6329f42`，从新配置与输出开始，
+三批128×16训练资源测量、完整19,423验证及827,600候选编码、保存/严格重载均须重验。
+RAM预估8–16 GiB：旧完整峰6.54 GiB，加最多4.18 GiB映射页、ptr与allocator余量；
+该映射大小不是实际RSS保证。GPU计算路径与batch/精度不变，沿用3–9 GiB显存估计，
+设备仍需20,000 MiB空闲准入；实际峰值须重新记录。预计20–120分钟（旧完整payload
+约11分钟，额外cache启动约8秒；共享负载和冷I/O不确定），外部限时10,800秒，
+排队未知。CPU生成AS32，CUDA阶段AS64 TiB仅用于虚拟地址兼容，DATA16/task RSS停止24/
+host321/helper4及helper DATA8不变；串行单卡、worker0/线程1、不并发其他高资源阶段。
+新登记必须绑定本次CPU独立审计通过回执，再按原UUID准入及共享claim运行；
+不能把CPU通过或旧GPU通过继承为新完整验收，也没有放宽原2倍成本线或启动正式训练。
+本次复验已按该预算单次派发：`full_phase_registration_04.json`及
+`full_phase_launcher_receipt_04.json`绑定源码、配置、输入、CPU先决审计与精确命令；
+新run为`graphormer_recovery/20261019-fullphase-r4/`，报告预期在`full_phase_04/`，
+保护回执为`phase_config_guard_04/`及`phase_gpu_guard_04/`。
+身份及日志为`full_phase_dispatch_04.json`、`full_phase_sequence_04.log`，
+完成仍须核验`full_phase_sequence_completed_04.json`与原始阶段报告，不把排队或派发
+当复验通过。既有gpt-6-luna/low等待器已复用。
