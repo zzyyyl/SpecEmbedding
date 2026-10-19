@@ -527,11 +527,14 @@ class GraphormerRelationCache:
         return _clone_relations(entry.tensors)
 
     def put(self, key: str, tensors: Mapping[str, torch.Tensor]) -> None:
-        frozen = {name: value.detach().cpu().contiguous().clone() for name, value in tensors.items()}
-        nbytes = _relation_nbytes(frozen)
+        # Check the retained payload size before materializing the cache copy.
+        # In particular, a zero/small cache must not transiently duplicate one
+        # large relation tensor merely to reject it immediately afterward.
+        nbytes = _relation_nbytes(tensors)
         if self.max_bytes == 0 or nbytes > self.max_bytes:
             self.oversized += int(nbytes > self.max_bytes)
             return
+        frozen = {name: value.detach().cpu().contiguous().clone() for name, value in tensors.items()}
         old = self._entries.pop(key, None)
         if old is not None:
             self._bytes -= old.nbytes

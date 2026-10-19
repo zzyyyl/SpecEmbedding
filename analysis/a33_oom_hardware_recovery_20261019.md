@@ -156,3 +156,18 @@ CandidateAlignDataset/MassBlock/DataLoader(worker0)路径、有界自然batch窗
 先行GPU profiler草稿只存档，不执行；原未跟踪profile文件继续保留。
 新关系代码指纹必须进入独立配置，不继承旧source_fingerprint或删除旧缓存。
 实际完整验证、正式训练阶段RAM、缓存长时增长与其他启动门槛在后续验收前保持未完成。
+
+配置来源复核发现旧CPU资源manifest的`inputs.config`是GINE对照`probe_params.yaml`，
+而A33源配置为同目录的Graphormer `params.yaml`；不能把二者的收据直接视作相等。
+原`configuration_receipt.json`分别绑定两份YAML及`graphormer.json`。两份YAML逐字段差异
+仅为`model.type`、新增`model.graphormer`和训练/验证两处`graphormer_relations`。
+新配置生成须显式绑定该原始收据，分别核对三份工件的路径及SHA，并验证上述精确差异；
+不改写旧manifest、不用其另一个`params_sha256`字段替代实际YAML指纹。
+同worker0配置的冷/热重放同时检查batch哈希与Python/NumPy/Torch CPU实际后继RNG状态，
+不能通过强行恢复随机状态来冒充缓存路径没有改变随机数消耗。CPU seed固定42，禁止初始化CUDA。
+
+实现审核后46项Graphormer integration/chunk-probe/relations及新增缓存/RAM测试通过，
+耗时13.97秒，有一条上游PyG弃用警告；AS16 GiB/DATA4 GiB、线程1、CUDA隐藏、
+TMPDIR=/tmp、180秒限时。Ruff、compileall、`git diff --check`及CLI帮助验证通过。
+测试包含三artifact双配置绑定、历史双字段receipt、实际配置loader、RNG额外消耗拒绝、
+worker0生产collate及保存/严格重载，使用小型合成数据；尚不能据此判断真实数据RAM通过。
