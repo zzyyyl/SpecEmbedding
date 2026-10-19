@@ -1,6 +1,6 @@
 # A33：主机OOM详细报告与硬件适配验收
 
-状态：**执行中；事故报告与RAM适配已完成，完整资源阶段及独立复核通过；训练成本决定与正式启动绑定尚未完成，正式训练未启动。**
+状态：**执行中；事故报告与RAM适配已完成，完整资源阶段及独立复核通过；用户选择先优化耗时再复验，正式启动绑定尚未完成，正式训练未启动。**
 本次用户目标是提交详细OOM报告、修改参数并达到可启动标准；不是启动训练或获取模型结果。
 不新增模型attempt，不缩减完整数据/负例预算，不修改活跃源码或旧工件。
 
@@ -408,8 +408,8 @@ test文件仅可能由共享输入审计读取bytes计算hash，没有编码、�
 考虑全量图形状/缓存命中及共享负载，启动预算建议1.5–2.5小时/轮；
 最大100轮约150–250小时（6.3–10.4天），另计准备/parent重编码/最终评价审计，排队未知，
 不保证提前停止。与A12历史每轮约12分钟相比成本仍明显增加，旧2×线没有被推翻。
-在用户据实测选择接受成本或继续优化前，不派发正式训练、不完成本目标。
-若接受，还需绑定新的正式source/config/output及受保护的direct leaf启动命令，
+用户现已据实测选择“先优化耗时，再复验”，未接受现有成本；不派发正式训练、不完成本目标。
+后续通过成本验收时，还需绑定新的正式source/config/output及受保护的direct leaf启动命令，
 分别保护CPU输入/parent重编码/训练阶段并持共享claim；不能把整个runner外包一层guard
 却漏掉未注册子进程。当前资源测量命令不是正式训练启动命令。
 
@@ -425,8 +425,52 @@ test文件仅可能由共享输入审计读取bytes计算hash，没有编码、�
 末尾27轮完整候选重放约10分32秒；独立完成审计没有elapsed，不编造其精确成本。
 全runner约5小时41分包含排队、旧A04 baseline及其他步骤，不等于纯训练时长。
 
-A12是历史GINE/worker4、同物理GPU0的RTX4090；A33是Graphormer/worker0、新源码与
-不同时期负载，不能把这些时间直接当A33工期或把两者差异只归因模型。
+A12是历史GINE/worker4、候选编码batch1024、同物理GPU0的RTX4090；A33是
+Graphormer/worker0、候选编码batch512、新源码与不同时期负载，不能把这些时间直接当
+A33工期或把两者差异只归因模型。本轮fresh A12也须用batch512，与本轮A33同设置比较。
 A12的RSS字段仅主进程且排除worker，不用它作为整任务RAM上界。
-新完整phase结束后按同分母对照train step、取数、完整验证、保存/重载及冷启动，
-分别列每轮与最大100轮成本及误差；不再只依据旧GPU短step决定端到端成本。
+完整phase的train step、取数、完整验证、保存/重载及冷启动已按同分母核对，
+每轮与最大100轮外推及误差见上节，不把旧GPU短step作为唯一的端到端成本依据。
+
+### 正式启动与耗时优化的只读审查
+
+现有`runtime.resolve_device`在strict模式核验显式CUDA及索引，但未读取
+`SPECEMBEDDING_EXPECTED_CUDA_UUID`；不能仅设置该环境变量就宣称正式leaf内部已复核
+实际UUID。正式入口还须用薄adapter把共享claim FD设为exec-inheritable，再同PID
+exec训练/parent评价leaf；现有storage/memory wrapper本身都不是GPU claim入口。
+后续最小补齐为opt-in runtime UUID校验及阶段命令/收据绑定，不改训练业务或整个runner；
+新source的startup-only差异须单列审核，不能冒称与资源测量源码完全相同。
+当前仅补小范围opt-in身份检查及准备CPU诊断，不生成可执行的正式派发或自动重试任务。
+opt-in身份检查现已提交`a68a47a`，86项受限测试通过、1项跳过，Ruff/compileall/diff-check
+通过；未设置expected UUID时保留旧路径。正式leaf设置时要求strict CUDA、cuda:0、
+单可见完整UUID，并在现有设备解析位置核对PyTorch实际UUID，不在admission父进程
+提前构造CUDA模型。该启动代码与R3的source SHA不同，后续固定源码须记录此差异。
+
+另发现可进一步诊断的CPU路径：`CandidateAlignDataset._graph`在10,000项LRU miss时
+仍调用RDKit `smiles_to_graph`，不会自动读取已审计的全训练原图磁盘缓存。
+当前全训练缓存扫描约束的是图大小和RAM预算，不等于生产训练已使用该缓存。
+复用原图缓存可能省去部分重复构图，但尚无构图/增强/关系BFS分项计时，不能声称它
+就是2.5秒取数的主因或承诺加速。若后续选择优化耗时，应先在有界诊断中分离这些成本，
+再决定是否接入原图磁盘缓存，并重新核验图/随机状态、RAM与完整阶段预算。
+
+### 耗时诊断启动前预算（尚未派发）
+
+用户已选择先优化耗时。第一项只做CPU分项诊断，优先复用已有完整context与
+8个连续production logical batch窗口，分离RDKit构图、增强、关系/cache及collate，
+不把输入hash/context构建、保存重放或GPU时间混进窗口占比。完整输入仍为
+train194,119/有效val19,423；窗口不是正式训练，也不称全epoch代表样本。
+不改变增强或采样，不读取test进行建模，不扩大原图/关系缓存，不启动GPU。
+
+RAM预估4–8 GiB：已有相同worker0/64 MiB CPU阶段峰值约3.61 GiB，另为profiler
+统计表暂留0.5 GiB，并计入有界LRU额外增长余量；测量可能改变速度，不以profiled
+wall time直接外推正式训练。显存为0。预计3–15分钟，外部限时1800秒，排队不涉及GPU。
+保护保持CPU AS32 GiB、DATA16 GiB、task RSS停止24 GiB、MemAvailable至少321 GiB，
+最多4个短helper（DATA8 GiB）、DataLoader worker0、全部CPU线程1，独立runtime与输出；
+计入helper初始继承main预算的瞬态，仍只串行执行一个本项目高资源阶段。
+先完成方法审查与synthetic状态一致性检查，再绑定固定源码/输入SHA/精确命令及新路径。
+缺项或超限则停止并保留工件，不自行扩大额度、自动重试或派发正式训练。
+方法已选为只在现有`_run_window`的8次DataLoader `next`期间累计cProfile；
+原函数其余记录/哈希/快照/GC不计入profile。包装器自身作为新增固定源码绑定SHA，
+临时代理在finally恢复，不修改原生产函数文件，不改变取样/RNG或额外消费batch。
+窗口仍位于原case/replay之后，报告起始缓存状态；Numba内核和RDKit C++只显示外层累计，
+不拼加嵌套cumtime或据此断言单一根因。完成synthetic等价检查前不派发真实CPU诊断。
