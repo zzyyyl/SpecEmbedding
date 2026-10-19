@@ -172,7 +172,7 @@ TMPDIR=/tmp、180秒限时。Ruff、compileall、`git diff --check`及CLI帮助�
 测试包含三artifact双配置绑定、历史双字段receipt、实际配置loader、RNG额外消耗拒绝、
 worker0生产collate及保存/严格重载，使用小型合成数据；尚不能据此判断真实数据RAM通过。
 
-## 首次真实CPU阶段绑定（执行中）
+## 首次真实CPU阶段绑定与结果
 
 固定源码`/data1/zyl/repos/SpecEmbedding-a33-recovery-20261019-r1/`，commit `077e4c6`，
 配置生成与canonical复验串行，沿用上述AS32/DATA16/RSS24 GiB、主机余量321 GiB、
@@ -199,5 +199,39 @@ elapsed 10.858秒、任务采样RSS峰值657,113,088字节（约0.61 GiB），�
 新关系实现指纹为`61660f3d57385076a5128a78c31e2091827902b1bcba23c0f66d1dc348f15463`，
 训练/验证worker0、关系LRU各64 MiB及原chunk/checkpoint参数已写入并通过实际配置loader。
 `cpu_stage_registration_01.json` SHA为`c32591ce89d6b4ac607952c227920f0e364707c220987a9185c251e1077cba12`。
-canonical已按该注册命令单次派发；身份与显式socket保存在`canonical_dispatch_01.json`，
-由gpt-6-luna/low只读等待，不重复启动；尚无本轮真实输入RAM终态结论。
+canonical已正常退出；身份与显式socket保存在`canonical_dispatch_01.json`，
+由gpt-6-luna/low只读等待后，主代理复核原始manifest和保护回执。
+完整train194,119/有效val19,423计数通过；128 query/2,048负图、缓存冷暖batch哈希及
+Python/NumPy/Torch CPU实际后继RNG均一致，单batch保存/严格重载通过，未初始化CUDA。
+保护阶段105.718秒，内部诊断95.770秒；整项任务采样RSS峰值3,770,564,608字节
+（约3.51 GiB），主进程VmHWM至少约3.61 GiB，采样RSS可能遗漏瞬间峰值。
+guard正常退出0、guards/全部清理通过，未触发限额。
+8batch窗口末候选图LRU达到10,000项，关系缓存67,087,680字节、上限64 MiB，
+发生14,240次淘汰；正图缓存仅224项，不能据此宣称全epoch缓存已覆盖或已经降低整轮RAM。
+本次无旧同配置RAM对照，不报告相对事故987.6 GiB的“节省倍率”。
+
+### 后续CPU尾部预算与结果
+
+canonical实际峰值低于原8–16 GiB估计，尾部保持该估计及原保护限额，不扩大预算。
+tail350、tail391分别独立配置/输出、串行执行，每项一份完整128×16自然batch与8batch窗口；
+大图增强视图随新worker0 RNG重建，报告实际节点数，不冒充旧测量的350/361视图。
+最大输入来自既有完整训练尾部审计：原始350/391节点；估计额外临时关系/序列化开销计入16 GiB，
+CPU单线程、VRAM0、每项3–30分钟/1800秒；超限保留工件，不自动扩大或重复派发。
+固定源码仍`077e4c6`，run名分别`20261019-tail350-r1`与`20261019-tail391-r1`，
+新guard/runtime/命令登记均在同审计根独立目录，配置生成与profile逐项串行、失败即停止后续派发。
+
+三个CPU case现已完成并经主代理独立核验；终态汇总为同审计根
+`root_cpu_verification_01.json`，完整原始轨迹仍在各guard及profile目录。
+
+| Case | 实际负图最大节点 | 保护阶段秒 | 任务采样RSS峰值GiB | 低频PSS峰值GiB（样本数） |
+|---|---:|---:|---:|---:|
+| canonical | 32 | 105.718 | 3.512 | 3.242（11） |
+| tail350 | 350 | 106.061 | 3.531 | 3.253（11） |
+| tail391 | 361 | 104.845 | 3.323 | 3.138（10） |
+
+三者主进程VmHWM均约3.61 GiB，完整194,119/19,423计数、输入/源码前后绑定、
+冷暖batch及实际RNG、保存/严格重载、guard/身份限定清理均通过，退出0，CUDA未初始化。
+候选图LRU均达到10,000项，关系缓存均在64 MiB以内且已淘汰；正图缓存仅224–262项。
+这支持worker0/64 MiB关系LRU和逐batch释放方案的CPU准备可行性，不证明旧事故唯一原因，
+也不替代正式模型step、完整验证编码/排名与checkpoint保存重载的RAM验收。
+原2×计算成本门槛仍未通过，正式训练保持未启动，目标仍未标完成。
