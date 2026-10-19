@@ -1,0 +1,131 @@
+# A33：主机OOM详细报告与硬件适配验收
+
+状态：**执行中；事故证据边界已核对，参数适配与资源验收尚未完成，正式训练未启动。**
+本次用户目标是提交详细OOM报告、修改参数并达到可启动标准；不是启动训练或获取模型结果。
+不新增模型attempt，不缩减完整数据/负例预算，不修改活跃源码或旧工件。
+
+## 事故性质与证据边界
+
+此前2026-10-01的主机只读核验记录表明，2026-09-18 03:46:41 +08:00发生
+`constraint=CONSTRAINT_NONE`、`global_oom`。被杀Python PID2272106、UID1010，所属组为
+`/user.slice/user-1010.slice/session-36730.scope`；匿名驻留内存记录为1,035,554,740 kB，
+约987.6 GiB，总虚拟空间1,099,141,076 kB。详细旧核验与保护路线见
+[事故恢复记录](host_oom_recovery_20261001.md)。这是主机RAM事件，不是CUDA显存报错。
+
+**不能确认的部分：**原记录没有argv、Python分配栈、checkpoint/source绑定或完整子进程树。
+A33审计根未找到该PID；后续canonical准备请求绑定的是PID2319950/starttime1516684872、
+源码`93ce2e1`，时间在事故之后，不能将其当被杀任务身份。不能将Graphormer、关系缓存、
+多worker或某个N×N张量写成已确定唯一根因。
+
+本轮2026-10-19再次尝试恢复原始证据：当前dmesg缓冲已无该PID/匿名RSS匹配；
+可访问journal只列出2026-09-20以后的两个boot，并提示不具备系统日志组访问范围；
+`/var/log/kern.log*`读取均被文件权限拒绝。未申请sudo、未修改日志权限、未重现大内存分配。
+因此上述事故数字是先前核验记录，**本轮无法独立重新读取原始事故日志**；不会伪造新原始回执。
+原进程早已终止，无法事后补取其/proc堆或栈。
+
+## A33自身已有资源结果
+
+原资源报告与独立复核分别在外部A33 runtime和审计根，工件入口见文末。
+已记录的首批及两组尾部CUDA资源case均成功，无CUDA OOM；正式训练目录尚不存在。
+它们与上述主机事故的因果关系没有被证实。A33暂停的直接依据是计算成本超门槛。
+
+| 固定输入/执行方式 | A12秒/步 | A33秒/步 | 倍率 | A33峰值allocated MiB |
+|---|---:|---:|---:|---:|
+| 原整批canonical | 0.05859 | 0.19048 | 3.25 | 5,598 |
+| 分块+重算canonical | 0.05544 | 0.61682 | 11.13 | 1,854 |
+| 分块+重算tail391（增强后361原子） | 0.05802 | 0.75554 | 13.02 | 2,307 |
+| 分块+重算tail350 | 0.06188 | 0.78975 | 12.76 | 2,723 |
+
+每case保留128 query、128张正图、2,048张自然负图。计算列是两次重置优化步骤的短测均值，
+包含forward/backward/clip/optimizer及Python调度/同步，**不包含CPU数据准备**，不能当整轮速度。
+原准入时实际空闲显存24,203 MiB，未验证仅10,000 MiB余量；尾部只覆盖实际测到的增强视图。
+
+静态风险与事故区别：2,048负图若全部按391原子padding，单份FP32八头bias约9.38 GiB；
+scatter与连续化副本同时存在约18.76 GiB，未计其他激活。这是代码形状估算，
+不是测到的主机RAM峰值，也不是发生过的CUDA OOM。
+
+## 竞争解释与本次处置
+
+| 解释/风险 | 支持依据 | 反证或缺口 | 可区分动作 |
+|---|---|---|---|
+| CPU数据副本、预取与缓存叠加造成RAM增长 | 原配置4 worker，关系LRU每worker/每dataset各256 MiB；另有图/候选缓存 | 这些容量远不能单独解释987.6 GiB，事故argv/栈缺失 | 新正式候选配置先设worker0、关系LRU64 MiB，测进程树RSS/PSS和完整阶段 |
+| 原子对关系展开或临时副本导致瞬时膨胀 | 已确认大图尾部；稠密路径/偏置按形状放大 | 不知道原事故是否走了该路径；当前分块case均成功 | 构造前预算、保留实际形状/张量字节、分块限额及真实尾部预检 |
+| 重算和大量小块调度造成计算退化 | 分块重算比原整批慢，源码每次forward构造块元数据 | 尚未隔离各开销，不能全部归因checkpoint | 固定分块比较重算ON/OFF，核验输出/完整loss/全部梯度及后续RNG，记录CPU与GPU成本 |
+
+本次先保留4层128维/8头/FFN512/10跳和原训练配方，只调整执行与缓存参数。
+关闭checkpoint首先是**非正式资源诊断**：当前正式模型校验器拒绝该配置，不靠改YAML绕过。
+若证据支持新执行方式，须显式修改校验与测试、重新冻结并独立验收；若仍不达标，
+继续定位实际瓶颈或登记有依据的更小Graphormer设置，不放宽旧两倍成本门槛冒充通过。
+模型容量或路径预算改变时，更新实验卡和缓存指纹，不能将其写成纯执行等价优化。
+
+## 参数适配目标与约束
+
+| 项目 | 原设置 | 本次优先候选 | 语义/风险 |
+|---|---|---|---|
+| train/validation DataLoader worker | 4 | 0 | 无worker复制/预取；吞吐须实测，不能预设加速 |
+| 关系LRU | 每worker/每dataset 256 MiB | 每dataset 64 MiB | 保留相同关系算法与指纹；命中率可能降低 |
+| 预取 | 多worker默认队列 | worker0不设置prefetch | 不向worker0传不兼容参数 |
+| Graphormer编码块 | 128图、1,048,576 padded pairs | 首次诊断保留 | 不截断大图；单图超预算失败 |
+| activation checkpoint | true | 诊断ON/OFF | 比较同分块；OFF不是已获正式启动资格 |
+| 完整验证编码batch | 512 | 首次保留512，必要时降低 | parent同设置；改变后重新测量/绑定 |
+| 训练query/负例/损失 | 128/16/原目标 | 不变 | 不用普通梯度累积冒充原in-batch损失 |
+
+所有数据、缓存与runtime仍在`/data1/zyl/SpecEmbedding/`；固定输入只读、来源一致才复用，
+派生关系构造参数改变即停用旧缓存；不删除原工件或活跃引用，不缓存跨优化步学习embedding。
+当前未跟踪`SpecEmbedding/utils/graphormer_execution_profile.py`保留，不修改、提交或执行。
+
+## 先行诊断资源预算（执行前登记）
+
+2026-10-19主机快照：RAM总量约1 TiB、MemAvailable约972 GiB，128逻辑CPU；
+两张RTX4090各24,564 MiB，空闲24,206 MiB、利用率0%。只是快照，启动前重新复查。
+本次仅单GPU阶段串行，不与其他本项目高资源准备并发，不将两卡容量相加。
+
+第一项只做canonical固定输入的重算ON/OFF诊断，暂不执行尾部或完整训练。
+RAM估计8–24 GiB：参考A34同候选输入的主进程/缓存实测与旧A33准备工件，
+计入索引反序列化、两模型/优化器、CPU梯度对照、图/关系输入及临时副本；
+旧payload文件大小不是RSS估计，旧A33缺进程树RAM实测是主要不确定性。
+VRAM估计6–16 GiB：原canonical整批allocated约5.47 GiB、分块重算约1.81 GiB，
+为OFF激活、审计副本和分配器保留余量；按实际复用/释放策略核验，不能承诺所有形状。
+预计1–15分钟（模型装载/输入校验/短测/梯度及RNG审计），外部截止900秒；GPU排队未知。
+
+保护沿用已验收用户态等级：main AS64 TiB（仅CUDA虚拟空间兼容）、DATA32 GiB，
+任务RSS停止48 GiB，主机MemAvailable至少321 GiB；DataLoader worker0。
+准入/来源核验若需git/nvidia-smi短时子进程，最多4个，worker DATA8 GiB，
+新helper继承main限额的瞬态按最多160 GiB加系统128 GiB和控制32 GiB计；
+不把“无DataLoader worker”误写成整项任务无子进程。全部线程1，有限时限，失联失败关闭。
+仍不等价于cgroup任务总RAM硬限，采样突增/文件缓存/部分驱动分配覆盖缺口保留。
+GPU显式物理0/逻辑cuda:0，按UUID绑定，空闲至少20,000 MiB、30秒轮询/连续120秒及派发前复查。
+
+CPU synthetic实现测试仅小图/小矩阵，RAM预算≤4 GiB、VRAM0、无真实数据，
+AS16 GiB/DATA4 GiB、线程1、`timeout180`、临时目录`/tmp`；不以测试替代真实资源验收。
+尾部、完整数据准备、完整验证和保存/重载必须依据首项实测重新登记RAM/VRAM/时间预算，
+缺项不启动，OOM/超限保留证据后排查，不自动重试。
+
+## 达到可启动标准的完成清单
+
+- [x] 详细事故报告核对已知事实、身份时间线、缺失证据和RAM/VRAM区分，引用可追溯工件；旧内核原始日志本轮不可重读的边界已明确。
+- [ ] 执行参数实际写入独立配置，代码/loader/正式校验器确实使用，并完成必要实现回归。
+- [ ] 固定新源码/commit、配置、输入SHA、独立输出/runtime，保留旧源码/锁/队列/工件。
+- [ ] 数据准备和缓存路径通过完整train194,119/有效val19,423输入与形状预检；不使用test调参。
+- [ ] canonical与真实大图尾部完整logical batch测量通过，受保护且输出/loss/梯度/RNG检查有效。
+- [ ] A12交错测量下满足原两倍计算成本门槛；同样报告CPU取数/关系准备及端到端成本。
+- [ ] 完整验证编码、保存/严格重载、全部子进程保护及终态清理通过，容量/时间预算覆盖全程。
+- [ ] 启动命令与当前设备/资源复查可用；审计结论有工件支撑，更新A33卡/attempts并提交。
+
+本目标完成不等于模型有收益、训练已启动或SOTA达成。尚不满足清单时保持执行中，不标完成。
+
+## 原始工件入口
+
+共同根为`/data1/zyl/SpecEmbedding/`：
+
+| 证据 | 实际位置 |
+|---|---|
+| 原A33配置与输入来源 | `audits/optimization_a33_graphormer_20260916/config/` |
+| 非事故PID的准备回执 | 同审计根`cpu_probe_prepare/start.json` |
+| 完整训练候选尾部 | 同审计根`train_graph_tail/receipt.json` |
+| 旧整批资源报告/复核 | `rt/a33_graphormer/probe/resource_report.json`；同审计根`gpu_probe_result/root_verification.json` |
+| 旧分块准备manifest及尾部 | `rt/a33_graphormer/chunk_probe/run1/probe_manifest.json`、`tail350.pt`、`tail391.pt` |
+| 旧分块报告与独立复核 | `rt/a33_graphormer/chunk_probe/measure1/resource_report.json`；同审计根`chunk_probe/gpu_result1/{start.json,exit.json,root_verification.json}` |
+| 既有用户态保护真实验收 | `audits/unprivileged_memory_acceptance_20261014/`；适用边界见[保护文档](../docs/unprivileged_memory_protection_zh.md) |
+
+新诊断运行根与源码路径在实现审核后绑定，未生成前不预填成功状态或结果。
