@@ -292,3 +292,36 @@ node/edge ptr前后完整SHA、审计绑定与guard/清理通过，无CUDA。
 四个payload只做schema/尺寸/前后stat，声明SHA继承旧全量审计，不宣称fresh全tensor审计。
 命令与回执集中于同新审计根`bounds_registration_01.json`、`bounds_guard_01/`、
 `train_cache_bounds_01/receipt.json`；不覆盖旧图库或审计。
+
+### 完整阶段执行绑定与预算决定
+
+完整阶段实现`3d4ef85`已提交推送，固定源码为
+`/data1/zyl/repos/SpecEmbedding-a33-phases-20261019-r1/`；合并56项受限测试通过，
+18.68秒，唯一警告为上游PyG弃用提示，Ruff/compileall/diff-check及CLI帮助通过。
+新增小型真实builder测试覆盖旧manifest字段、完整图cache加载、seed42验证排列与
+contrastive/retrieval共用同一validation关系cache；新raw LRU预算超限反例在构造模型前拒绝。
+
+本阶段预算判断：8–16 GiB RAM预估保持；raw正/负两个训练LRU合计预留1 GiB，
+在真实target覆盖及缺失target逐图计数后强制检查该界，超出即停止，不抬限/截断数据。
+另为PyG/header/容器/allocator留2 GiB，计入验证原图LRU、完整embedding1.58 GiB、
+映射页约0.79 GiB、索引/排序/单batch/模型保存临时量；这是带余量估计，不是整组硬界。
+正式trainer的Pareto列表只持epoch/路径/指标，权重写磁盘；best state仅保留一份模型副本，
+不把100epoch当作100份常驻权重。未模拟完整epoch的对象增长仍由有界缓存与保护监测限制。
+预计磁盘工件少于1 GiB，当前/data1可用约2.1 TiB；/home不存新实验数据。
+
+配置run名`20261019-fullphase-r1`，生成保护回执`phase_config_guard_01/`、
+独立生成runtime `phase_config_runtime_01/`（位于本恢复审计根）；
+phase存储runtime为新run根`runtime/`，scratch输出为本审计根`full_phase_01/`，
+GPU保护回执`phase_gpu_guard_01/`。每项目录均新建，不复用任何旧完成/失败目录。
+配置生成沿用CPU AS32/DATA16/RSS24/host321预算；完整阶段使用前述CUDA AS64 TiB
+及DATA16/RSS24/host321，helper最多4个、DATA8 GiB，CPU线程1，外部10800秒截止。
+GPU0 UUID固定`GPU-3a8a9017-988b-89b5-996c-9b353bb953f8`、逻辑cuda:0，
+仅显露该UUID；由payload持共享claim，复用既有显存准入及连续120秒/最终复查。
+此处是实现/预算派发条件通过，完整阶段实际验收与成本决定仍未完成。
+
+已按`full_phase_registration_01.json`及`full_phase_launcher_receipt_01.json`的固定命令
+单次派发；身份/socket/source绑定存于`full_phase_dispatch_01.json`。
+派发前主机MemAvailable约971.55 GiB，两GPU各空闲24,206 MiB、利用率0%，
+仅计划GPU0且仍由payload完成120秒准入和最后复查，快照不代表后续独占。
+gpt-6-luna/low只读等待原sequence退出并核验guard/report，不重复启动监测器。
+当前未有完整阶段通过结论；原CPU/ptr扫描终态均保留，正式训练未启动。
