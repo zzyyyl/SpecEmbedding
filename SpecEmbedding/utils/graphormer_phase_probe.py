@@ -987,6 +987,7 @@ def run_phase_profile(
     expected_source_root: str | Path,
     expected_source_commit: str,
     allow_test_source: bool = False,
+    gpu_identity_proof: Mapping[str, Any] | None = None,
 ) -> Path:
     """Execute one claimed GPU phase, preserving all partial scratch on failure."""
 
@@ -1023,13 +1024,24 @@ def run_phase_profile(
     output.mkdir(parents=True, exist_ok=False)
     (output / "scratch").mkdir()
     progress = output / "phase_progress.json"
-    _write_json_new(progress, {
+    identity_proof = None if gpu_identity_proof is None else dict(gpu_identity_proof)
+
+    def write_phase_progress(payload: Mapping[str, Any]) -> None:
+        record = dict(payload)
+        if identity_proof is not None:
+            record["gpu_identity_proof"] = identity_proof
+        _replace_json(progress, record)
+
+    initial_progress = {
         "schema_version": PHASE_SCHEMA_VERSION,
         "state": "phase_started_nonformal_resource_only",
         "formal_result": False,
         "test_used": False,
         "gpu_claim_held_by_payload": True,
-    })
+    }
+    if identity_proof is not None:
+        initial_progress["gpu_identity_proof"] = identity_proof
+    _write_json_new(progress, initial_progress)
     try:
         config = inputs["config"]
         legacy = inputs["legacy"]
@@ -1083,7 +1095,7 @@ def run_phase_profile(
         target_coverage = _target_cache_coverage(
             context, inputs["cache_bounds"]["receipt"],
         )
-        _replace_json(progress, {
+        write_phase_progress({
             "schema_version": PHASE_SCHEMA_VERSION,
             "state": "complete_target_graph_coverage_raw_cache_budget_check_pending_nonformal",
             "formal_result": False,
@@ -1092,7 +1104,7 @@ def run_phase_profile(
             "raw_graph_cache_payload_budget_limit_bytes": POSITIVE_NEGATIVE_RAW_CACHE_BUDGET_BYTES,
         })
         raw_cache_budget = _enforce_target_cache_raw_payload_budget(target_coverage)
-        _replace_json(progress, {
+        write_phase_progress({
             "schema_version": PHASE_SCHEMA_VERSION,
             "state": "complete_target_graph_coverage_within_raw_cache_budget_nonformal",
             "formal_result": False,
@@ -1105,7 +1117,7 @@ def run_phase_profile(
         )
         val_loader = runtime["val_loader"]
 
-        _replace_json(progress, {
+        write_phase_progress({
             "schema_version": PHASE_SCHEMA_VERSION,
             "state": "complete_context_and_validation_inputs_nonformal",
             "formal_result": False,
@@ -1245,7 +1257,7 @@ def run_phase_profile(
         report["memory_stages"].append(_runtime_snapshot("formal_caller_contexts_released", device))
         report_path = output / "graphormer_phase_resource_manifest.json"
         _write_json_new(report_path, report)
-        _replace_json(progress, {
+        write_phase_progress({
             "schema_version": PHASE_SCHEMA_VERSION,
             "state": "complete_graphormer_full_phase_resource_measurement_nonformal",
             "formal_result": False,
@@ -1263,15 +1275,73 @@ def run_phase_profile(
                 "error_type": type(error).__name__,
                 "error": str(error),
                 "partial_output_preserved": True,
+                **({"gpu_identity_proof": identity_proof} if identity_proof is not None else {}),
             })
         raise
+
+
+def _validate_runtime_gpu_uuid_mapping(
+    *,
+    device: str,
+    expected_gpu_uuid: str,
+    observed_gpu_uuid: Any,
+    visible_devices: str | None,
+    visible_device_count: int,
+) -> dict[str, Any]:
+    """Validate runtime UUID spellings through the already-tested shared helper."""
+
+    from SpecEmbedding.utils.pairwise_resource_probe import validate_cuda_uuid_mapping
+
+    observed_type = f"{type(observed_gpu_uuid).__module__}.{type(observed_gpu_uuid).__qualname__}"
+    observed_repr = repr(observed_gpu_uuid)
+    if isinstance(observed_gpu_uuid, bytes):
+        try:
+            observed_text = observed_gpu_uuid.decode("ascii", errors="strict")
+        except UnicodeDecodeError as error:
+            raise PhaseProbeError(
+                "CUDA runtime physical GPU UUID is not strict ASCII: "
+                f"actual={observed_repr}, expected={expected_gpu_uuid!r}, type={observed_type}"
+            ) from error
+    elif isinstance(observed_gpu_uuid, str):
+        observed_text = observed_gpu_uuid
+    else:
+        raise PhaseProbeError(
+            "CUDA runtime physical GPU UUID has an unsupported value type: "
+            f"actual={observed_repr}, expected={expected_gpu_uuid!r}, type={observed_type}"
+        )
+
+    try:
+        proof = validate_cuda_uuid_mapping(
+            device_name=device,
+            expected_gpu_uuid=expected_gpu_uuid,
+            observed_gpu_uuid=observed_text,
+            visible_devices=visible_devices,
+            visible_device_count=visible_device_count,
+        )
+    except (TypeError, ValueError) as error:
+        raise PhaseProbeError(
+            "CUDA runtime physical GPU UUID validation failed: "
+            f"actual={observed_repr}, expected={expected_gpu_uuid!r}, type={observed_type}: {error}"
+        ) from error
+    return {
+        **proof,
+        "observed_gpu_uuid_original_repr": observed_repr,
+        "observed_gpu_uuid_raw_type": observed_type,
+        "observed_gpu_uuid_value": observed_text,
+        "expected_gpu_uuid_value": expected_gpu_uuid,
+    }
 
 
 def validate_gpu_invocation(*, device: str, physical_gpu: int, gpu_uuid: str) -> None:
     _require(device == "cuda:0" and physical_gpu == GPU_INDEX,
              "A33 phase requires explicit physical GPU 0 bound as logical cuda:0")
-    _require(isinstance(gpu_uuid, str) and gpu_uuid.startswith("GPU-") and len(gpu_uuid) >= 10,
-             "A33 phase requires the pinned physical GPU UUID")
+    _validate_runtime_gpu_uuid_mapping(
+        device=device,
+        expected_gpu_uuid=gpu_uuid,
+        observed_gpu_uuid=gpu_uuid,
+        visible_devices=None,
+        visible_device_count=1,
+    )
 
 
 def run_phase_cli(args: Any) -> Path:
@@ -1285,9 +1355,15 @@ def run_phase_cli(args: Any) -> Path:
     from SpecEmbedding.utils.gpu_stage_claim import wait_for_stage_gpu_claim
 
     pinned = pin_pool([GPU_INDEX])
-    _require(pinned[str(GPU_INDEX)] == args.gpu_uuid,
-             "Supplied GPU UUID does not match the nvidia-smi physical inventory")
-    environment = pool_environment({"uuid": args.gpu_uuid})
+    pinned_uuid = pinned[str(GPU_INDEX)]
+    inventory_uuid_proof = _validate_runtime_gpu_uuid_mapping(
+        device="cuda:0",
+        expected_gpu_uuid=args.gpu_uuid,
+        observed_gpu_uuid=pinned_uuid,
+        visible_devices=None,
+        visible_device_count=1,
+    )
+    environment = pool_environment({"uuid": pinned_uuid})
     os.environ.update(environment)
     settings = SimpleNamespace(
         min_free_mib=GPU_MIN_FREE_MIB,
@@ -1299,7 +1375,7 @@ def run_phase_cli(args: Any) -> Path:
         "kind": "a33_graphormer_phase_resource_probe",
         "state": "waiting_for_gpu",
         "gpu_index": GPU_INDEX,
-        "gpu_uuid": args.gpu_uuid,
+        "gpu_uuid": pinned_uuid,
         "pid": os.getpid(),
         "output_root": str(Path(args.output_root).expanduser().resolve()),
     }
@@ -1334,12 +1410,27 @@ def run_phase_cli(args: Any) -> Path:
         _require(torch.cuda.current_device() == 0, "Pinned GPU payload did not resolve as cuda:0")
         properties = torch.cuda.get_device_properties(0)
         runtime_uuid = getattr(properties, "uuid", None)
-        if isinstance(runtime_uuid, bytes):
-            runtime_uuid = runtime_uuid.decode("ascii", errors="strict")
+        runtime_uuid_source = "torch.cuda.get_device_properties.uuid"
         if runtime_uuid is None:
             runtime_uuid = gpu_snapshot("cuda:0", timeout=10, include_table=False)[0]["uuid"]
-        _require(str(runtime_uuid) == args.gpu_uuid,
-                 "PyTorch runtime GPU UUID differs from the admitted physical UUID")
+            runtime_uuid_source = "nvidia-smi fallback"
+        runtime_uuid_proof = _validate_runtime_gpu_uuid_mapping(
+            device="cuda:0",
+            expected_gpu_uuid=pinned_uuid,
+            observed_gpu_uuid=runtime_uuid,
+            visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
+            visible_device_count=torch.cuda.device_count(),
+        )
+        runtime_uuid_proof["runtime_uuid_source"] = runtime_uuid_source
+        gpu_identity_proof = {
+            "physical_gpu": GPU_INDEX,
+            "logical_device": "cuda:0",
+            "gpu_uuid": pinned_uuid,
+            "device_count_exactly_one": torch.cuda.device_count() == 1,
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
+            "inventory_uuid_proof": inventory_uuid_proof,
+            "runtime_uuid_proof": runtime_uuid_proof,
+        }
         torch.set_num_threads(1)
         try:
             torch.set_num_interop_threads(1)
@@ -1358,12 +1449,15 @@ def run_phase_cli(args: Any) -> Path:
             device="cuda:0",
             expected_source_root=args.phase_source_root,
             expected_source_commit=args.phase_source_commit,
+            gpu_identity_proof=gpu_identity_proof,
         )
         report = _read_json(path, "completed phase resource report")
         report["gpu_admission"] = {
             "physical_gpu": GPU_INDEX,
             "logical_device": "cuda:0",
-            "gpu_uuid": args.gpu_uuid,
+            "gpu_uuid": pinned_uuid,
+            "inventory_uuid_proof": inventory_uuid_proof,
+            "runtime_uuid_proof": runtime_uuid_proof,
             "claim_root": str(GPU_CLAIM_ROOT),
             "claim_retained_by_payload_until_exit": True,
             "settings": {
@@ -1379,7 +1473,7 @@ def run_phase_cli(args: Any) -> Path:
             "kind": "a33_graphormer_phase_resource_probe",
             "state": "released_after_payload",
             "gpu_index": GPU_INDEX,
-            "gpu_uuid": args.gpu_uuid,
+            "gpu_uuid": pinned_uuid,
             "pid": os.getpid(),
         })
 

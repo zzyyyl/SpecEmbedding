@@ -777,11 +777,12 @@ def test_phase_entry_import_and_public_binding_api_fail_closed(tmp_path):
 
 
 def test_gpu_invocation_requires_registered_physical_and_logical_zero():
-    validate_gpu_invocation(device="cuda:0", physical_gpu=0, gpu_uuid="GPU-0123456789")
+    valid_uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+    validate_gpu_invocation(device="cuda:0", physical_gpu=0, gpu_uuid=valid_uuid)
     with pytest.raises(PhaseProbeError, match="cuda:0"):
-        validate_gpu_invocation(device="cpu", physical_gpu=0, gpu_uuid="GPU-1234")
+        validate_gpu_invocation(device="cpu", physical_gpu=0, gpu_uuid=valid_uuid)
     with pytest.raises(PhaseProbeError, match="physical GPU 0"):
-        validate_gpu_invocation(device="cuda:0", physical_gpu=1, gpu_uuid="GPU-0123456789")
+        validate_gpu_invocation(device="cuda:0", physical_gpu=1, gpu_uuid=valid_uuid)
     with pytest.raises(PhaseProbeError, match="GPU UUID"):
         validate_gpu_invocation(device="cuda:0", physical_gpu=0, gpu_uuid="GPU-bad")
 
