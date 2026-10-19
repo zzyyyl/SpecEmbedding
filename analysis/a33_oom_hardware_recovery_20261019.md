@@ -491,4 +491,7 @@ wall time直接外推正式训练。显存为0。预计3–15分钟，外部限�
 继续复用未改动的固定源码`488266e`；新run名`20261019-cpu-timing-r2`，输出严格使用
 新run的`runtime/recovery_ram_profile/`，两guard改为`timing_config_guard_02/`、
 `timing_cpu_guard_02/`。生成配置后先核对sidecar输出路径与登记逐字相同，再启动profile；
-新登记尚未派发，不重试旧目录，不重建监测器或扩大预算。
+新登记已单次派发，`cpu_timing_dispatch_02.json`绑定原进程，主机快照为
+`cpu_timing_host_snapshot_02.json`（MemAvailable约969.30 GiB），日志
+`cpu_timing_sequence_02.log`。复用既有gpt-6-luna/low等待终态，尚无分项统计结果；
+不重试旧目录，不重建监测器或扩大预算。
