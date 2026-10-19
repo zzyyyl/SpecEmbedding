@@ -700,4 +700,13 @@ OFF必须与sidecar完整执行字典、YAML、配置SHA及legacy科学配置一
 `full_phase_host_snapshot_05.json`；session自身无限额但祖先user组实际700 GiB、
 当时usage约15 GiB，主机MemAvailable约971 GiB、GPU0空闲24,206 MiB。
 这些是共享组和派发前观察，不当独立任务硬限制；用户态保护仍按既定范围执行。
-既有gpt-6-luna/low等待器已复用，结果待终态独立核验，未正式训练。
+既有gpt-6-luna/low等待器确认本次失败退出，未正式训练。配置guard9.793秒exit0，
+GPU guard208.689秒exit1，保护与清理均通过；失败位于`full_phase_05/phase_failure.json`，
+原日志及工件保留，没有在原目录重试。错误明确来自
+`SpecEmbedding/utils/formal_alignment.py:formal_model_type`，模型构建仍要求
+`activation_checkpoint=True`；配置生成/loader已接受OFF，但遗漏了实际builder保护链。
+先前OFF synthetic只验证共享loader，未覆盖真实OFF模型构建及严格重载，是测试缺口。
+已完成context与验证输入绑定，尚未进入训练步、完整验证/检索或保存重载；本次
+不是OOM、模型退步或完整资源通过。GPU guard采样RSS峰约3.48 GiB，PSS约3.28 GiB。
+下一步仅补齐注册ON/OFF模型构建及construction_config严格重载路径，保留其余执行
+字段校验、来源绑定与全部预算；新源码/新配置/新输出重新登记后才复验，不绕过旧保护。
