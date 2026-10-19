@@ -482,4 +482,13 @@ wall time直接外推正式训练。显存为0。预计3–15分钟，外部限�
 `cpu_timing_registration_01.json`和`cpu_timing_launcher_receipt_01.json`绑定全部精确命令，
 新配置run名`20261019-cpu-timing-r1`，profile输出为该run的
 `runtime/recovery_cpu_profile/`，两阶段保护为本恢复审计根下
-`timing_config_guard_01/`和`timing_cpu_guard_01/`。预算按上节不变，尚未派发。
+`timing_config_guard_01/`和`timing_cpu_guard_01/`。预算按上节不变。
+首轮单次派发后已退出：配置生成9.826秒成功，profile在读取数据前因派发指定的
+`recovery_cpu_profile`不符合配置sidecar固定`recovery_ram_profile`路径而退出1，
+9.839秒；两guard的完整性/清理均通过，无OOM。原因是派发登记路径错误，不放宽入口。
+身份/日志见`cpu_timing_dispatch_01.json`、`cpu_timing_sequence_01.log`，失败工件保留。
+修正后新登记`cpu_timing_registration_02.json`及`cpu_timing_launcher_receipt_02.json`，
+继续复用未改动的固定源码`488266e`；新run名`20261019-cpu-timing-r2`，输出严格使用
+新run的`runtime/recovery_ram_profile/`，两guard改为`timing_config_guard_02/`、
+`timing_cpu_guard_02/`。生成配置后先核对sidecar输出路径与登记逐字相同，再启动profile；
+新登记尚未派发，不重试旧目录，不重建监测器或扩大预算。
