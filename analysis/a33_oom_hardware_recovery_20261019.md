@@ -674,3 +674,30 @@ reserved跨variant高水位约8.21 GiB，不据此比较独立算法用量。
 没有正式模型结果。不再顺带扫描worker、chunk或AMP；本轮耗时优化以该完整复验收尾，
 若仍不满足成本规则，保留证据并按原成本线延后或等待用户明确的成本决定。
 新完整配置须显式登记OFF并通过生成/加载的严格绑定，不能手工改旧运行配置绕过保护。
+
+**OFF完整复验启动前预算：**同一cache-on/worker0/64 MiB关系配置，唯一新增执行设置
+为activation checkpoint=false；新配置生成器必须默认仍为true，只允许该字段的
+显式变体，并在sidecar、YAML及SHA中一致绑定。复验仍覆盖三批生产训练步、完整
+19,423验证、827,600候选及严格保存重载，不使用test模型推理。
+RAM仍预算8–16 GiB：R4完整峰6.74 GiB，新增GPU激活不等于等量主机RAM，仍为
+驱动/allocator及保存重载余量留空间；GPU预算9–14 GiB，依据短测OFF最大allocated
+7.80 GiB、allocator reserved约8.21 GiB，加完整验证及设备实际占用/形状不确定性余量。
+该三case不是全epoch显存保证。仍要求20,000 MiB准入，约比14 GiB预算高5.5 GiB，
+记录真实allocated/reserved及进程树RAM。AS64 TiB/DATA16/RSS停止24/host321/helper4/
+helper DATA8、worker0/线程1、串行单卡及30秒/120秒/UUID/共享claim不变；生成阶段
+AS32 GiB。完整阶段预估20–120分钟（R4约11分钟payload），外部限时10,800秒，
+排队未知，旧工件保留、不自动重试。正式整轮成本尚待复验后的外推与用户既定成本规则，
+不会因为关闭重算短测更快便默认获准正式训练。
+配置变体实现已提交`0d0f9f0`，主代理相关suite54项通过，Ruff/py_compile/diff-check通过；
+OFF必须与sidecar完整执行字典、YAML、配置SHA及legacy科学配置一致，其余执行字段
+变化仍拒绝，默认ON未改变。新固定源码
+`/data1/zyl/repos/SpecEmbedding-a33-fullphase-off-20261020-r1/`，新run为
+`graphormer_recovery/20261020-fullphase-off-r1/`；登记及launcher回执为
+`full_phase_registration_05.json`、`full_phase_launcher_receipt_05.json`，明确绑定AB独立
+审计和R4完整基线。已单次派发，输出`full_phase_05/`，两guard为
+`phase_config_guard_05/`、`phase_gpu_guard_05/`，身份/日志为
+`full_phase_dispatch_05.json`、`full_phase_sequence_05.log`。派发前快照为
+`full_phase_host_snapshot_05.json`；session自身无限额但祖先user组实际700 GiB、
+当时usage约15 GiB，主机MemAvailable约971 GiB、GPU0空闲24,206 MiB。
+这些是共享组和派发前观察，不当独立任务硬限制；用户态保护仍按既定范围执行。
+既有gpt-6-luna/low等待器已复用，结果待终态独立核验，未正式训练。
