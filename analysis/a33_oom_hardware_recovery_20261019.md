@@ -370,4 +370,8 @@ r2错误回执已明确实际类型为`torch._C._CUuuid`，修复仅覆盖str/AS
 `/data1/zyl/repos/SpecEmbedding-a33-phases-20261019-r3/`，同等预算/科学参数重新登记于
 `full_phase_registration_03.json`和`full_phase_launcher_receipt_03.json`；
 新配置run名`20261019-fullphase-r3`、完整输出`full_phase_03/`、保护回执
-`phase_config_guard_03/`及`phase_gpu_guard_03/`，尚未派发。
+`phase_config_guard_03/`及`phase_gpu_guard_03/`。现已单次派发，身份与主机快照见
+`full_phase_dispatch_03.json`和`full_phase_launch_host_snapshot_03.json`，
+日志`full_phase_sequence_03.log`。派发时MemAvailable约969.41 GiB，GPU0空闲24,206 MiB，
+原claim只读flock核验未持有；不删除锁，新payload仍须获取共享claim并严格持续准入。
+复用既有gpt-6-luna/low等待原进程终态，尚无完整资源通过结论。
