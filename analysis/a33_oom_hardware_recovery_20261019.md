@@ -324,4 +324,13 @@ GPU0 UUID固定`GPU-3a8a9017-988b-89b5-996c-9b353bb953f8`、逻辑cuda:0，
 派发前主机MemAvailable约971.55 GiB，两GPU各空闲24,206 MiB、利用率0%，
 仅计划GPU0且仍由payload完成120秒准入和最后复查，快照不代表后续独占。
 gpt-6-luna/low只读等待原sequence退出并核验guard/report，不重复启动监测器。
-当前未有完整阶段通过结论；原CPU/ptr扫描终态均保留，正式训练未启动。
+该次sequence已失败退出：CPU配置生成完成，GPU保护阶段131.465秒、退出1，
+报`PyTorch runtime GPU UUID differs from the admitted physical UUID`。
+完整phase输出目录尚未创建，模型/训练/验证/检索/重载阶段没有执行；不是新OOM证据。
+错误没有保存PyTorch原始UUID，故不能仅凭此日志断言真实设备不同或已确定格式原因。
+guard RSS采样峰值675,659,776字节，guards/cleanup/sentinel均通过；
+根代理另以只读flock探测确认GPU0共享claim在核验时未持有，未删除/改写锁。
+当前代码使用原始字符串直接比较，已有A34公共校验函数支持完整UUID的有/无`GPU-`前缀
+并拒绝MIG、短ID或不同UUID。先核对既有证据、复用严格规范化并补回归；
+修复后另行固定源码/配置/新输出并登记，不自动重试旧请求，不修改原worktree或失败工件。
+原CPU/ptr扫描终态均保留，正式训练未启动，完整阶段尚无通过结论。
