@@ -330,7 +330,7 @@ gpt-6-luna/low只读等待原sequence退出并核验guard/report，不重复启�
 错误没有保存PyTorch原始UUID，故不能仅凭此日志断言真实设备不同或已确定格式原因。
 guard RSS采样峰值675,659,776字节，guards/cleanup/sentinel均通过；
 根代理另以只读flock探测确认GPU0共享claim在核验时未持有，未删除/改写锁。
-当前代码使用原始字符串直接比较，已有A34公共校验函数支持完整UUID的有/无`GPU-`前缀
+首轮固定源码使用原始字符串直接比较，已有A34公共校验函数支持完整UUID的有/无`GPU-`前缀
 并拒绝MIG、短ID或不同UUID。先核对既有证据、复用严格规范化并补回归；
 修复后另行固定源码/配置/新输出并登记，不自动重试旧请求，不修改原worktree或失败工件。
 原CPU/ptr扫描终态均保留，正式训练未启动，完整阶段尚无通过结论。
@@ -349,6 +349,16 @@ guard RSS采样峰值675,659,776字节，guards/cleanup/sentinel均通过；
 共享GPU claim不变。新登记仅授权资源验收，不执行正式训练；已单次派发，身份绑定于
 `full_phase_dispatch_02.json`，主机快照见`full_phase_launch_host_snapshot_02.json`，
 日志`full_phase_sequence_02.log`。派发时MemAvailable约968.35 GiB、GPU0空闲24,206 MiB，
-仍须payload自己的持续准入和最终复查；由既有gpt-6-luna/low等待原进程终态，
-尚无完整验收结果。不覆盖r1、不因失败自动重试。实际原始val为19,429，
-六项仅排除一次，有效val19,423。
+payload仍执行持续准入和最终复查。既有gpt-6-luna/low已确认原进程退出；
+配置guard完成，GPU guard运行130.909秒后退出1，guards/cleanup/sentinel均通过，
+任务RSS采样峰值661,778,432字节。完整phase输出未创建，未进入训练、完整验证或重载，
+不是OOM，也没有完整内存验收结论。不覆盖r1/r2、不因失败自动重试。
+实际原始val为19,429，六项仅排除一次，有效val19,423。
+
+r2错误回执已明确实际类型为`torch._C._CUuuid`，修复仅覆盖str/ASCII bytes而遗漏
+本机真实接口；此前synthetic测试未覆盖它，不能把测试通过当作CUDA验收通过。
+已联网核验[PyTorch v2.5.1官方绑定源码](https://github.com/pytorch/pytorch/blob/v2.5.1/torch/csrc/cuda/Module.cpp#L868-L913)：
+该类型的只读`bytes`返回16个uint8，`__str__`按这些字节顺序输出标准UUID格式。
+后续先核对本机类型元数据，按官方接口补严格转换及回归；不得对任意对象盲目str、
+跳过实际runtime身份比较或回退到仅信任配置。实现通过后再固定新源码和独立登记，
+保持原预算。完整RAM、VRAM及实际总耗时的验收条件仍未满足，正式训练未启动。
