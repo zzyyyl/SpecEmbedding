@@ -62,10 +62,12 @@ def formal_model_type(model_config):
             if (not normalized_execution['enabled']
                     or normalized_execution['max_graphs'] != 128
                     or normalized_execution['max_padded_pairs'] != 1048576
-                    or not normalized_execution['activation_checkpoint']):
+                    or type(normalized_execution['activation_checkpoint']) is not bool
+                    or normalized_execution['preserve_rng_state'] is not True):
                 raise ValueError(
                     'Formal A33 Graphormer execution requires enabled chunking with '
-                    'max_graphs=128, max_padded_pairs=1048576 and activation_checkpoint=True'
+                    'max_graphs=128, max_padded_pairs=1048576, a boolean '
+                    'activation_checkpoint setting and preserve_rng_state=True'
                 )
             fields.add('graphormer_execution')
         if set(model_config) != fields:

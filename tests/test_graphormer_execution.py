@@ -293,11 +293,14 @@ def test_nonzero_dropout_checkpoint_replay_matches_same_chunk_reference_rng_and_
         torch.testing.assert_close(actual[5][name], expected[5][name], rtol=0, atol=0)
 
 
-def test_execution_metadata_is_strict_and_formal_checkpoint_reloads(tmp_path):
+@pytest.mark.parametrize("checkpoint_enabled", [True, False], ids=["checkpoint-on", "checkpoint-off"])
+def test_execution_metadata_is_strict_and_formal_checkpoint_reloads(tmp_path, checkpoint_enabled):
     definition = _parent_config()
     definition["type"] = "graphormer"
     definition["graphormer"] = _graphormer_config()
-    definition["graphormer_execution"] = _execution(checkpoint=True, max_graphs=128, max_padded_pairs=1048576)
+    definition["graphormer_execution"] = _execution(
+        checkpoint=checkpoint_enabled, max_graphs=128, max_padded_pairs=1048576
+    )
     model = build_formal_alignment(definition).eval()
     assert model.construction_config() == definition
     checkpoint = tmp_path / "best_model_stage2.pth"
@@ -338,6 +341,15 @@ def test_execution_metadata_is_strict_and_formal_checkpoint_reloads(tmp_path):
     invalid = copy.deepcopy(definition)
     invalid["graphormer_execution"]["max_graphs"] = 2
     with pytest.raises(ValueError, match="max_graphs=128"):
+        formal_model_type(invalid)
+    invalid = copy.deepcopy(definition)
+    invalid["graphormer_execution"]["activation_checkpoint"] = 0
+    with pytest.raises(ValueError, match="activation_checkpoint must be a boolean"):
+        formal_model_type(invalid)
+    invalid = copy.deepcopy(definition)
+    invalid["graphormer_execution"]["activation_checkpoint"] = False
+    invalid["graphormer_execution"]["preserve_rng_state"] = False
+    with pytest.raises(ValueError, match="preserve_rng_state=True"):
         formal_model_type(invalid)
 
 
