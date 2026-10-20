@@ -177,6 +177,59 @@ def test_queue_completion_audits_actual_batching_and_unique_coverage(tmp_path, s
             runner.audit_alignment(args, settings, config.augmentation.to_dict())
 
 
+def test_score_pool_completion_audit_forwards_context_once(tmp_path):
+    data = tmp_path / 'data' / 'MassSpecGym'
+    data.mkdir(parents=True)
+    (data / 'dataset_manifest.json').write_text('{}')
+    alignment = tmp_path / 'alignment42_topk256'
+    alignment.mkdir()
+    checkpoint = alignment / 'best_model_stage2.pth'
+    checkpoint.write_text('weights')
+    score_pool_input = tmp_path / 'score_pool_training_input.json'
+    score_pool_input.write_text('{}')
+    manifest = {'synthetic': True}
+    (tmp_path / 'inputs_and_commands.json').write_text(json.dumps(manifest))
+    status = {'runtime_config_sha256': 'a' * 64}
+    (tmp_path / 'status.json').write_text(json.dumps(status))
+
+    settings = config.train.align.to_dict()
+    settings['score_pool_training'] = {'enabled': True}
+    selection = {
+        'graph_policy': 'rdkit_sanitized', 'seed': 42, 'device': 'cuda:0',
+        'model_config': config.model.to_dict(), 'checkpoint_sha256': sha256_file(checkpoint),
+        'exclude_val_query_indices': [], 'training_config': settings,
+        'config_snapshot': {'augmentation': config.augmentation.to_dict()},
+        'stages': {'stage2': {'stop_epoch': 1, 'best_epoch': 1}},
+        'fulltrain_audit': {
+            'formal_fulltrain': True, 'dataset_version': '1.5',
+            'expected_epoch_counts': {'train': 3, 'val': 3},
+            'dataset_manifest_sha256': sha256_file(data / 'dataset_manifest.json'),
+            'training_batching': settings['batching'],
+            'epochs': [{'stage': 'stage2', 'epoch': 1, 'train': 3, 'val': 3}],
+        },
+    }
+    (alignment / 'alignment_selection.json').write_text(json.dumps(selection))
+    received = {}
+
+    def capture_candidate_audit(*args, **kwargs):
+        received.update(kwargs)
+        return {'candidate_training': {'state': 'synthetic-score-pool-audit'}}, {}
+
+    args = SimpleNamespace(output_root=tmp_path, device='cuda:0')
+    with patch.object(runner, 'verify_dataset'), \
+         patch.object(config.fulltrain, 'expected_counts', ConfigObject({'train': 3, 'val': 3, 'test': 1})), \
+         patch.object(config.fulltrain, 'exclude_val_query_indices', []), \
+         patch.object(runner, 'audit_candidate_training', side_effect=capture_candidate_audit), \
+         patch.object(runner, 'audit_spectrum_auxiliary_training', return_value=(None, {})):
+        report = runner.audit_alignment(args, settings, config.augmentation.to_dict())
+
+    assert received['selection'] == selection
+    assert received['manifest'] == manifest
+    assert received['score_pool_settings'] == {'enabled': True}
+    assert received['score_pool_input_path'] == score_pool_input
+    assert report['candidate_training']['state'] == 'synthetic-score-pool-audit'
+
+
 def test_molecular_augmentation_override_cannot_enter_default_queue(tmp_path):
     with patch.object(runner, 'preflight') as preflight:
         with pytest.raises(SystemExit):

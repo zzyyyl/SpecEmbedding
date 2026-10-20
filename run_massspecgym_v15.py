@@ -1282,8 +1282,10 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
     score_pool_settings = alignment_settings.get("score_pool_training")
     score_pool_enabled = isinstance(score_pool_settings, dict) and score_pool_settings.get("enabled")
     manifest = status = None
+    manifest_path = args.output_root / "inputs_and_commands.json"
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text())
     if score_pool_enabled:
-        manifest = json.loads((args.output_root / "inputs_and_commands.json").read_text())
         status = json.loads((args.output_root / "status.json").read_text())
     score_pool_report = None
     score_pool_input = args.output_root / "score_pool_training_input.json"
@@ -1321,11 +1323,11 @@ def audit_alignment(args, alignment_settings, augmentation_settings):
         graph_fingerprint=selection['model_config'].get('type', 'gine') == 'gine_fingerprint',
         **({} if metadata is None else {'spectrum_metadata': metadata['train']}),
         **({} if condition_metadata is None else {'spectrum_condition_metadata': condition_metadata['train']}),
+        selection=selection,
+        manifest=manifest,
         **({
             "score_pool_settings": score_pool_settings,
             "score_pool_input_path": score_pool_input,
-            "selection": selection,
-            "manifest": manifest,
             "status": status,
             "runtime_config_path": args.output_root / "runtime_params.yaml",
             "runtime_config_sha256": None if status is None else status.get("runtime_config_sha256"),

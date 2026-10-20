@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import random
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,6 +17,7 @@ from SpecEmbedding.config import config
 from SpecEmbedding.data import datasets_candidates as candidate_data
 from SpecEmbedding.data.datasets_align import AlignGraphDataset
 from SpecEmbedding.data.datasets_candidates import CandidateAlignDataset, candidate_align_collate_fn
+from SpecEmbedding.utils import candidate_training as candidate_training_audit
 from SpecEmbedding.utils.candidate_graph_cache import (
     CandidateGraphCacheError,
     load_candidate_graph_cache,
@@ -415,3 +418,201 @@ def test_candidate_graph_cache_stability_rejects_manifest_change(audited_cache):
 
     with pytest.raises(CandidateGraphCacheError, match="manifest or audit changed"):
         verify_candidate_graph_cache_stable(binding)
+
+
+def _cache_audit_bundle(tmp_path, monkeypatch, store, candidates, binding, *, model_type="graphormer"):
+    settings = {
+        "enabled": True, "negative_count": 16, "loss_weight": 2.0,
+        "pool_cache_size": 1, "graph_cache_size": 2,
+    }
+    cached = model_type == "graphormer"
+    dataset = _candidate_dataset(
+        monkeypatch, candidates=candidates, negative_graph_cache=store if cached else None,
+    )
+    input_path = tmp_path / "candidate_training_input.json"
+    input_path.write_text("synthetic candidate input\n", encoding="utf-8")
+    input_receipt = {
+        "settings": settings,
+        "provenance": candidates.provenance,
+        "dataset_to_raw_query_sha256": dataset.provenance["dataset_to_raw_query_sha256"],
+    }
+    input_fingerprint = {"path": str(input_path.resolve()),
+                         "sha256": candidate_training_audit.sha256_file(input_path)}
+    monkeypatch.setattr(
+        candidate_training_audit, "read_candidate_training_input",
+        lambda *_args, **_kwargs: (candidates, input_receipt, input_fingerprint),
+    )
+    monkeypatch.setattr(candidate_training_audit, "candidate_source_inputs", lambda _receipt: {})
+
+    order = np.arange(len(candidates), dtype=np.int64)
+    observed = hashlib.sha256()
+    negative_counts = np.zeros(len(candidates), dtype=np.int64)
+    pointers = [0]
+    molecules, positions = [], []
+    batch_sizes = []
+    for start in range(0, len(order), len(order)):
+        queries = order[start:start + len(order)]
+        batch_sizes.append(len(queries))
+        for query in queries:
+            sample = candidates.sample(int(query), negative_count=16, seed=42, epoch=1)
+            negative_counts[query] = len(sample.molecule_indices)
+            molecules.extend(sample.molecule_indices)
+            positions.extend(sample.source_positions)
+            pointers.append(len(molecules))
+        for values in (queries, pointers, molecules, positions):
+            observed.update(len(values).to_bytes(8, "little"))
+            observed.update(np.asarray(values, dtype="<i8").tobytes())
+
+    stage_directory = tmp_path / "alignment42_topk256"
+    epoch_directory = stage_directory / "candidate_training"
+    epoch_directory.mkdir(parents=True)
+    order_path = epoch_directory / "stage2_epoch001.npy"
+    np.save(order_path, order, allow_pickle=False)
+    epoch = {
+        "stage": "stage2", "epoch": 1, "seed": 42,
+        "queries": len(candidates), "unique_queries": len(candidates),
+        "negative_samples": int(negative_counts.sum()),
+        "minimum_negatives": int(negative_counts.min()),
+        "maximum_negatives": int(negative_counts.max()),
+        "queries_without_negatives": int((negative_counts == 0).sum()),
+        "candidate_loss_query_mean": 0.25,
+        "observed_query_sample_order_sha256": observed.hexdigest(),
+        "batch_sizes": batch_sizes,
+        "query_order_file": order_path.name,
+        "query_order_sha256": candidate_training_audit.sha256_file(order_path),
+    }
+    (epoch_directory / "stage2_epoch001.json").write_text(
+        json.dumps(epoch, sort_keys=True) + "\n", encoding="utf-8",
+    )
+    stage = {
+        "stop_epoch": 1,
+        "candidate_training": {
+            "loss": candidate_training_audit.LOSS_NAME,
+            "candidate_loss_weight": 2.0,
+            "data": dataset.provenance,
+            "epochs": [epoch],
+        },
+    }
+    model_config = {"type": model_type}
+    manifest = {
+        "runtime_config": {
+            "model": model_config,
+            "train": {"align": {"num_workers": 0, "candidate_supervision": settings}},
+        },
+        "inputs": {},
+        "stages": [{
+            "name": "alignment42",
+            "command": ["python", "train_align.py", "--candidate-graph-cache", binding["directory"]]
+            if cached else ["python", "train_align.py"],
+        }],
+    }
+    selection = {"model_config": model_config}
+    if cached:
+        manifest["candidate_graph_cache"] = binding
+        selection["candidate_negative_graph_cache"] = binding
+        names = {
+            "candidate_graph_cache_manifest": binding["manifest"],
+            "candidate_graph_cache_audit": binding["audit"],
+        }
+        root = Path(binding["directory"])
+        for name, entry in binding["files"].items():
+            names[f"candidate_graph_cache_payload_{name}"] = {
+                "path": str(root / entry["filename"]),
+                "bytes": entry["bytes"],
+                "sha256": entry["sha256"],
+            }
+        manifest["inputs"] = names
+        receipt_path = stage_directory / "candidate_negative_graph_cache_receipt.json"
+        receipt_path.write_text(json.dumps({
+            "state": "candidate_negative_graph_cache_stable_after_training",
+            "binding": binding,
+            "after": verify_candidate_graph_cache_stable(binding),
+        }, sort_keys=True) + "\n", encoding="utf-8")
+    return settings, stage_directory, input_path, stage, selection, manifest
+
+
+def _run_candidate_cache_audit(bundle, candidates, *, selection=None):
+    settings, stage_directory, input_path, stage, original_selection, manifest = bundle
+    return candidate_training_audit.audit_candidate_training(
+        stage_directory, stage, input_path, settings, 42, len(candidates), Path("."),
+        {"train": len(candidates)}, [], selection=original_selection if selection is None else selection,
+        manifest=manifest,
+    )
+
+
+def test_candidate_graph_cache_binding_round_trips_through_full_candidate_audit(
+    audited_cache, tmp_path, monkeypatch,
+):
+    store, candidates, _smiles, _root, _provenance, binding = audited_cache
+    bundle = _cache_audit_bundle(tmp_path, monkeypatch, store, candidates, binding)
+
+    report, hashes = _run_candidate_cache_audit(bundle, candidates)
+
+    assert report["state"] == "verified_full_candidate_replay"
+    assert report["input_provenance"]["negative_graph_cache"] == binding
+    assert str(Path(binding["manifest"]["path"]).resolve()) in hashes
+    assert str(Path(binding["audit"]["path"]).resolve()) in hashes
+    for entry in binding["files"].values():
+        assert str((Path(binding["directory"]) / entry["filename"]).resolve()) in hashes
+    receipt_path = bundle[1] / "candidate_negative_graph_cache_receipt.json"
+    assert str(receipt_path.resolve()) in hashes
+
+    receipt_bytes = receipt_path.read_bytes()
+    changed_receipt = json.loads(receipt_bytes)
+    changed_receipt["after"]["payload_stats"]["x"]["mtime_ns"] += 1
+    receipt_path.write_text(json.dumps(changed_receipt) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="post-training inputs"):
+        _run_candidate_cache_audit(bundle, candidates)
+    receipt_path.write_bytes(receipt_bytes)
+
+    _settings, _directory, _input_path, _stage, selection, _manifest = bundle
+    selection.pop("candidate_negative_graph_cache")
+    with pytest.raises(ValueError, match="binding is missing"):
+        _run_candidate_cache_audit(bundle, candidates, selection=selection)
+
+
+def test_candidate_graph_cache_audit_rejects_payload_order_and_postreceipt_changes(
+    audited_cache, tmp_path, monkeypatch,
+):
+    store, candidates, _smiles, root, _provenance, binding = audited_cache
+    bundle = _cache_audit_bundle(tmp_path, monkeypatch, store, candidates, binding)
+
+    payload_path = root / binding["files"]["x"]["filename"]
+    original_bytes = payload_path.read_bytes()
+    original_stat = payload_path.stat()
+    payload_path.write_bytes(original_bytes + b"x")
+    with pytest.raises(ValueError, match="(Cannot load candidate-bound|graph cache)"):
+        _run_candidate_cache_audit(bundle, candidates)
+    payload_path.write_bytes(original_bytes)
+    os.utime(payload_path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+    reordered_metadata = copy.deepcopy(candidates.metadata)
+    reordered_metadata["mol_smiles"][0], reordered_metadata["mol_smiles"][1] = (
+        reordered_metadata["mol_smiles"][1], reordered_metadata["mol_smiles"][0],
+    )
+    reordered = TrainingCandidateIndex(
+        reordered_metadata, candidates.provenance, pool_cache_size=1,
+    )
+    monkeypatch.setattr(
+        candidate_training_audit, "read_candidate_training_input",
+        lambda *_args, **_kwargs: (
+            reordered,
+            {"settings": bundle[0], "provenance": reordered.provenance,
+             "dataset_to_raw_query_sha256": bundle[3]["candidate_training"]["data"]["dataset_to_raw_query_sha256"]},
+            {"path": str(bundle[2].resolve()), "sha256": candidate_training_audit.sha256_file(bundle[2])},
+        ),
+    )
+    with pytest.raises(ValueError, match="(Cannot load candidate-bound|graph cache)"):
+        _run_candidate_cache_audit(bundle, candidates)
+
+
+def test_legacy_gine_candidate_audit_does_not_invent_graph_cache_provenance(
+    tmp_path, monkeypatch,
+):
+    candidates = _candidate_index()
+    bundle = _cache_audit_bundle(tmp_path, monkeypatch, None, candidates, {}, model_type="gine")
+
+    report, _hashes = _run_candidate_cache_audit(bundle, candidates)
+
+    assert report["state"] == "verified_full_candidate_replay"
+    assert "negative_graph_cache" not in report["input_provenance"]

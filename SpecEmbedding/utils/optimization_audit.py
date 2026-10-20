@@ -637,11 +637,11 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         graph_fingerprint=selection['model_config'].get('type', 'gine') == 'gine_fingerprint',
         **({} if metadata is None else {'spectrum_metadata': metadata['train']}),
         **({} if condition_metadata is None else {'spectrum_condition_metadata': condition_metadata['train']}),
+        selection=selection,
+        manifest=manifest,
         **({
             "score_pool_settings": score_pool_settings,
             "score_pool_input_path": run / "score_pool_training_input.json",
-            "selection": selection,
-            "manifest": manifest,
             "status": status,
             "runtime_config_path": runtime_path,
             "runtime_config_sha256": status["runtime_config_sha256"],

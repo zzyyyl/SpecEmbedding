@@ -6,6 +6,7 @@ import pytest
 import torch
 import yaml
 
+import SpecEmbedding.utils.candidate_training as candidate_training
 import SpecEmbedding.utils.optimization_audit as audit
 from SpecEmbedding.utils.fulltrain import sha256_file
 from SpecEmbedding.utils.retrieval_validation import PROTOCOL, retrieval_metrics
@@ -104,6 +105,41 @@ def test_complete_audit_preserves_full_denominator_and_reports_topk_tradeoff(com
     assert report["selected_vs_baseline"]["outcome"] == "tradeoff"
     assert "top5" in report["selected_vs_baseline"]["material_regressions"]
     assert len(report["pareto_candidates"]) == 2 and not report["test_evaluated_by_this_audit"]
+
+
+def test_score_pool_optimization_audit_forwards_context_once(completed_run, monkeypatch):
+    run, _, selection = completed_run
+    runtime_path = run / 'runtime_params.yaml'
+    manifest_path = run / 'inputs_and_commands.json'
+    status_path = run / 'status.json'
+    runtime = yaml.safe_load(runtime_path.read_text())
+    score_pool_settings = {'enabled': True}
+    runtime['train']['align']['score_pool_training'] = score_pool_settings
+    selection['training_config'] = runtime['train']['align']
+    runtime_path.write_text(yaml.safe_dump(runtime))
+    write_json(run / 'score_pool_training_input.json', {'synthetic': True})
+    manifest = json.loads(manifest_path.read_text())
+    manifest['runtime_config'] = runtime
+    write_json(manifest_path, manifest)
+    status = json.loads(status_path.read_text())
+    status['runtime_config_sha256'] = sha256_file(runtime_path)
+    write_json(status_path, status)
+    write_json(run / 'alignment42_topk256' / 'alignment_selection.json', selection)
+    received = {}
+
+    def capture_candidate_audit(*args, **kwargs):
+        received.update(kwargs)
+        return {'candidate_training': {'state': 'synthetic-score-pool-audit'}}, {}
+
+    monkeypatch.setattr(candidate_training, 'audit_candidate_training', capture_candidate_audit)
+    report = audit.audit_optimization_run(run)
+
+    assert received['selection'] == selection
+    assert received['manifest'] == manifest
+    assert received['score_pool_settings'] == score_pool_settings
+    assert received['score_pool_input_path'] == run / 'score_pool_training_input.json'
+    assert report['candidate_training']['state'] == 'synthetic-score-pool-audit'
+    assert report['score_pool_training']['candidate_training']['state'] == 'synthetic-score-pool-audit'
 
 
 def test_completion_rejects_undeclared_auxiliary_weights_even_with_consistent_hashes(completed_run):
