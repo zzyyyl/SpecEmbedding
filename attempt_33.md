@@ -2,7 +2,7 @@
 
 ## 状态与预期决定
 
-状态：**RAM适配、两项耗时优化与完整资源复验通过；用户接受当前成本，正式启动准备中，未启动，暂无最终结果**。
+状态：**RAM适配、两项耗时优化与完整资源复验通过；用户接受当前成本，受保护CPU准备中，正式训练未启动，暂无最终结果**。
 2026-10-19开始的详细OOM报告、参数候选、分阶段预算及可启动验收清单集中于
 [硬件恢复报告](analysis/a33_oom_hardware_recovery_20261019.md)。旧主机RAM事故具体分配路径
 没有确定，旧A33 CUDA测量成功不能替代新配置验收；原两倍成本筛选线未通过的证据保留，
@@ -227,7 +227,7 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 
 | 工件 | 位置与生成状态 |
 | --- | --- |
-| 固定源码 | 原整批预检：`/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/`；分块CPU准备：`/data1/zyl/repos/SpecEmbedding-a33-chunk-prepare-20260918/`；分块测量：`/data1/zyl/repos/SpecEmbedding-a33-chunk-measure-20260918/`；正式源码另行绑定 |
+| 正式固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-formal-20261020-r1/`，commit `e9130a84536ce029e05b5c16d062dafa1d984182`；`source_equivalence_01.json`核验208个既有运行时文件与R6相同，新增编排入口单独验收 |
 | 当前完整资源复验 | 源码`/data1/zyl/repos/SpecEmbedding-a33-fullphase-off-20261020-r2/`（`45164ba`）；配置及runtime `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-fullphase-off-r2/` |
 | 当前资源审计 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_recovery_20261019/full_phase_06/graphormer_phase_resource_manifest.json`、同审计根`root_full_phase_verification_06.json`；完整路径地图见恢复报告 |
 | 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，准备中；旧20260916位置不复用 |
@@ -235,14 +235,15 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
 | 历史输入/资源预检 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
-| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；成本接受回执已生成，其余准备中 |
-| runtime与新增关系缓存 | `/data1/zyl/SpecEmbedding/rt/a33_graphormer/`；`probe/`已生成资源输入，正式训练runtime另行绑定 |
+| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；`cpu_registration_01.json`、`cpu_dispatch_01.json`、`cpu_sequence_01.log`及各阶段guard；最终决定尚未生成 |
+| 正式配置与可写缓存 | `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-a33-formal-r1/`；CPU/runtime及GPU各阶段runtime独立绑定于正式审计根，不复用资源测量runtime |
 
 当前决定：用户已在当前目标中接受上述估计成本，继续受保护的正式启动绑定；
 不继续扩展本轮扫描。正式运行根预登记为
 `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，
 独立审计根为`/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；
-这两个新位置尚未派发，不复用旧资源测量输出。正式runner已实现
+已单次派发新配置生成、完整CPU输入预检/导入与baseline派发前检查；GPU阶段尚未派发，
+不复用旧资源测量输出。正式runner已实现
 可选共享GPU claim及子进程继承锁，合成子进程测试覆盖异常与互斥；用法见
 [GPU入口说明](docs/gpu_tmux_monitor_zh.md)。正式启动须使用包含此实现的新固定源码并
 显式启用共享锁；已退出预检的源码、锁、请求和工件保留，不复用原运行目录。
