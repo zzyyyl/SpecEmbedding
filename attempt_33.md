@@ -233,7 +233,8 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 新请求、预检回执、控制器日志及退出码为审计根下`chunk_probe/launch_request1.json`、
 `validate1_*`、`gpu_controller1*`，测量子进程日志为`chunk_probe/gpu_logs1/`，终态及独立复核
 为`chunk_probe/gpu_result1/`；原始资源报告为runtime下`chunk_probe/measure1/resource_report.json`。
-正式运行根、权重、fresh parent及完成决定尚未生成，正式训练仍须单独完成启动预检。
+上述为已结束的历史资源预检；本次正式运行根与fresh parent已生成，正式训练已启动，
+最终选优权重与完成决定仍待训练及审计。
 本轮验证候选编码batch固定为512（A12原运行是1024），本轮fresh parent也使用512；
 这是已登记的评价资源设置，不改变候选集合、训练batch或选优规则。
 
@@ -242,7 +243,7 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | 正式固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-formal-20261020-r1/`，commit `e9130a84536ce029e05b5c16d062dafa1d984182`；`source_equivalence_01.json`核验208个既有运行时文件与R6相同，新增编排入口单独验收 |
 | 当前完整资源复验 | 源码`/data1/zyl/repos/SpecEmbedding-a33-fullphase-off-20261020-r2/`（`45164ba`）；配置及runtime `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-fullphase-off-r2/` |
 | 当前资源审计 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_recovery_20261019/full_phase_06/graphormer_phase_resource_manifest.json`、同审计根`root_full_phase_verification_06.json`；完整路径地图见恢复报告 |
-| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，准备中；旧20260916位置不复用 |
+| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，正式训练中；旧20260916位置不复用 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
 | fresh parent | 运行根下`baseline_validation/metrics.json`、`baseline_epoch000.pt`；CPU审计与训练前复查已完成，独立核验为正式审计根`root_pretrain_verification_01.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
@@ -263,3 +264,14 @@ CUDA UUID、完整train/val计数、runtime与继承共享锁均已独立确认�
 完成审计另需严格核对新增原图缓存来源与完成回执；旧审计器尚不接受该字段，正于独立
 审计源码适配，不修改活跃训练源码或放宽采样/身份校验。当前无A33最终模型指标、
 正式训练完成审计或晋升决定。
+
+训练后CPU完成审计预登记：采用独立固定审计源码，明确区分生产commit与审计commit，
+逐文件核验非审计运行时代码等价；不修改活跃源码，不绕过原入口的版本绑定。
+先核验原训练进程终态、保护回执与缓存训练后回执，再完整回放训练采样和验证选优。
+预算RAM 8–16 GiB、CUDA禁用、CPU线程1、无worker/预取；AS32 GiB、DATA16 GiB、
+任务RSS停止线24 GiB、主机余量至少321 GiB、helper最多4个且DATA8 GiB。
+完成叶与独立完整审计各暂估10–180分钟：依据既有A34约27轮完整采样回放约10.5分钟，
+本项最多100轮，另计全输入SHA、排名与轨迹核验及共享负载余量；不是实测承诺。
+实际终止轮数明确后复核预算，单阶段超时上限3小时，超限保留工件且不自动重试。
+这些审计不与本项训练同时运行；启动前仍复查主机/共享cgroup余量及实际保护，
+输入、限额或来源不符即暂缓。审计通过不直接代表晋升，冻结验证决定后再补测完整test。
