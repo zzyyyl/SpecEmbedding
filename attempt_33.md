@@ -230,11 +230,12 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | 固定源码 | 原整批预检：`/data1/zyl/repos/SpecEmbedding-a33-graphormer-20260916/`；分块CPU准备：`/data1/zyl/repos/SpecEmbedding-a33-chunk-prepare-20260918/`；分块测量：`/data1/zyl/repos/SpecEmbedding-a33-chunk-measure-20260918/`；正式源码另行绑定 |
 | 当前完整资源复验 | 源码`/data1/zyl/repos/SpecEmbedding-a33-fullphase-off-20261020-r2/`（`45164ba`）；配置及runtime `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-fullphase-off-r2/` |
 | 当前资源审计 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_recovery_20261019/full_phase_06/graphormer_phase_resource_manifest.json`、同审计根`root_full_phase_verification_06.json`；完整路径地图见恢复报告 |
-| 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20260916_topk256/`，计划位置 |
+| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，准备中；旧20260916位置不复用 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
 | fresh parent | 运行根下`baseline_validation/metrics.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
-| 输入/资源预检与完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
+| 历史输入/资源预检 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
+| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；成本接受回执已生成，其余准备中 |
 | runtime与新增关系缓存 | `/data1/zyl/SpecEmbedding/rt/a33_graphormer/`；`probe/`已生成资源输入，正式训练runtime另行绑定 |
 
 当前决定：用户已在当前目标中接受上述估计成本，继续受保护的正式启动绑定；

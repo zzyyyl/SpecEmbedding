@@ -97,11 +97,22 @@ _CPU_LEAF_PHASES = (
 )
 _CPU_LEAF_MAIN_AS_BYTES = 64 * 1024**4
 _CPU_LEAF_MAIN_DATA_BYTES = 32 * 1024**3
+_CPU_LEAF_A33_MAIN_AS_BYTES = 32 * 1024**3
+_CPU_LEAF_A33_MAIN_DATA_BYTES = 16 * 1024**3
 _CPU_LEAF_SOURCE_FILES = (
     "run_massspecgym_v15.py",
     "SpecEmbedding/utils/massspecgym_v15.py",
     "SpecEmbedding/utils/retrieval_validation.py",
     "SpecEmbedding/utils/candidate_training.py",
+    "SpecEmbedding/utils/candidate_graph_cache.py",
+    "SpecEmbedding/utils/molecule_graph_cache.py",
+    "SpecEmbedding/utils/graphormer_execution.py",
+    "SpecEmbedding/utils/graphormer_runtime.py",
+    "SpecEmbedding/utils/graphormer_relations.py",
+    "SpecEmbedding/models_graphormer.py",
+    "SpecEmbedding/data/datasets_align.py",
+    "SpecEmbedding/data/datasets_candidates.py",
+    "SpecEmbedding/data/graph_utils.py",
     "SpecEmbedding/utils/optimization_audit.py",
     "SpecEmbedding/utils/formal_alignment.py",
     "train_align.py",
@@ -670,6 +681,8 @@ def commands(args, *, baseline_model_type='gine'):
         result[1]["command"] += ["--validation-index", str(index)]
         if getattr(args, "alignment_training_candidates", None) is not None:
             result[1]["command"] += ["--candidate-training-input", str(args.output_root / "candidate_training_input.json")]
+        if getattr(args, "candidate_graph_cache", None) is not None:
+            result[1]["command"] += ["--candidate-graph-cache", str(args.candidate_graph_cache)]
         if (getattr(args, "score_pool_training", False)
                 or getattr(args, "score_pool_training_input", None) is not None):
             result[1]["command"] += [
@@ -727,6 +740,46 @@ def commands(args, *, baseline_model_type='gine'):
             raise ValueError("Continuation bindings require an alignment42 command")
         alignment_stage["command"].extend(continuation_args)
     return result
+
+
+def _bind_candidate_graph_cache(candidate_index, candidate_receipt, cache_root):
+    """Fully audit and fingerprint a read-only cache against the existing candidate index."""
+
+    from SpecEmbedding.utils.candidate_graph_cache import load_candidate_graph_cache
+
+    store, binding = load_candidate_graph_cache(candidate_index, cache_root)
+    del store
+    index_provenance = getattr(candidate_index, "provenance", None)
+    receipt_provenance = candidate_receipt.get("provenance") if isinstance(candidate_receipt, dict) else None
+    graph_provenance = binding.get("provenance") if isinstance(binding, dict) else None
+    if (not isinstance(index_provenance, dict) or not isinstance(receipt_provenance, dict)
+            or not isinstance(graph_provenance, dict)
+            or graph_provenance.get("index_sha256") != index_provenance.get("sha256")
+            or graph_provenance.get("dataset_manifest_sha256") != index_provenance.get("dataset_manifest_sha256")
+            or receipt_provenance.get("sha256") != index_provenance.get("sha256")
+            or receipt_provenance.get("dataset_manifest_sha256") != index_provenance.get("dataset_manifest_sha256")):
+        raise ValueError("Candidate graph cache is not bound to the verified natural candidate input")
+    if (binding.get("enabled") is not True
+            or not isinstance(binding.get("manifest"), dict)
+            or not isinstance(binding.get("audit"), dict)
+            or not isinstance(binding.get("files"), dict)
+            or not isinstance(binding.get("payload_stats"), dict)
+            or set(binding.get("files", {})) != set(binding.get("payload_stats", {}))
+            or binding.get("directory") != str(Path(cache_root).expanduser().resolve())):
+        raise ValueError("Candidate graph cache helper returned an incomplete full-audit binding")
+
+    root = Path(binding["directory"])
+    inputs = {
+        "candidate_graph_cache_manifest": binding["manifest"],
+        "candidate_graph_cache_audit": binding["audit"],
+    }
+    for name, entry in binding["files"].items():
+        inputs[f"candidate_graph_cache_payload_{name}"] = {
+            "path": str(root / str(entry["filename"])),
+            "bytes": entry["bytes"],
+            "sha256": entry["sha256"],
+        }
+    return binding, inputs
 
 
 def preflight(args):
@@ -834,6 +887,24 @@ def preflight(args):
                 or uses_fingerprints):
             raise ValueError('Graphormer requires fresh formal training, natural candidates and an audited graph cache')
         formal_model_type(config.model.to_dict())
+    candidate_graph_cache_path = getattr(args, "candidate_graph_cache", None)
+    if candidate_graph_cache_path is not None:
+        candidate_graph_cache_path = Path(candidate_graph_cache_path).expanduser().resolve()
+        args.candidate_graph_cache = candidate_graph_cache_path
+        if (not candidate_graph_cache_path.is_dir()
+                or candidate_graph_cache_path.is_relative_to(Path("/home"))):
+            raise ValueError("Candidate graph cache must be an existing directory outside /home")
+    if candidate_graph_cache_path is not None and (
+            not graphormer_model or not getattr(args, "optimize_alignment", False)
+            or getattr(args, "prepared_data", None) is None
+            or getattr(args, "prepared_validation_index", None) is None
+            or getattr(args, "alignment_training_candidates", None) is None
+            or not getattr(args, "checkpoint_model_config", False)
+            or getattr(config.train.align, "num_workers", None) != 0
+            or getattr(args, "baseline_checkpoint", None) is None):
+        raise ValueError(
+            "--candidate-graph-cache requires the strict fresh A33 Graphormer candidate worker0 scope"
+        )
     if config.fulltrain.v15.audit_workers < 1:
         raise ValueError("Candidate audit requires at least one CPU worker")
     validate_baseline_scope(config.fulltrain)
@@ -1102,6 +1173,14 @@ def preflight(args):
         candidate_settings=candidate_settings,
         score_pool_settings=score_pool_settings,
     )
+    if candidate_graph_cache_path is not None:
+        if candidate_index is None or candidate_receipt is None:
+            raise ValueError("--candidate-graph-cache requires the audited natural candidate input")
+        graph_binding, graph_inputs = _bind_candidate_graph_cache(
+            candidate_index, candidate_receipt, candidate_graph_cache_path,
+        )
+        extra["candidate_graph_cache"] = graph_binding
+        inputs.update(graph_inputs)
     if metadata_path is not None:
         _, receipts = load_spectrum_metadata(args.prepared_data, metadata_path,
             counts=config.fulltrain.expected_counts.to_dict(), exclusions=config.fulltrain.exclude_val_query_indices,
@@ -1358,29 +1437,60 @@ def _json_normalized(value):
     return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
 
 
-def _cpu_leaf_guard_report():
+def _cpu_leaf_memory_profile(args=None):
+    """Choose the exact protection profile from parsed model/cache selectors."""
+
+    graphormer_requested = getattr(args, "molecule_input", "gine") == "graphormer"
+    cache_requested = getattr(args, "candidate_graph_cache", None) is not None
+    if graphormer_requested or cache_requested:
+        return {
+            "name": "A33_graphormer_candidate_worker0",
+            "rlimit_as_bytes": _CPU_LEAF_A33_MAIN_AS_BYTES,
+            "rlimit_data_bytes": _CPU_LEAF_A33_MAIN_DATA_BYTES,
+        }
+    return {
+        "name": "A34_gine_candidate_supervision",
+        "rlimit_as_bytes": _CPU_LEAF_MAIN_AS_BYTES,
+        "rlimit_data_bytes": _CPU_LEAF_MAIN_DATA_BYTES,
+    }
+
+
+def _cpu_leaf_guard_report(args=None):
     from SpecEmbedding.utils.pairwise_resource_probe import _require_protected_launch
     from SpecEmbedding.utils.task_memory_budget import MAIN_STARTTIME_ENV
 
+    profile = _cpu_leaf_memory_profile(args)
     report = _require_protected_launch()
     starttime = os.environ.get(MAIN_STARTTIME_ENV, "")
     identity = process_identity(os.getpid())
     if (report.get("limits_verified") is not True
-            or report.get("rlimit_as_bytes", {}).get("registered") != _CPU_LEAF_MAIN_AS_BYTES
-            or report.get("rlimit_data_bytes", {}).get("registered") != _CPU_LEAF_MAIN_DATA_BYTES
+            or report.get("rlimit_as_bytes", {}).get("registered") != profile["rlimit_as_bytes"]
+            or report.get("rlimit_data_bytes", {}).get("registered") != profile["rlimit_data_bytes"]
             or not starttime.isdigit() or int(starttime) <= 0
             or identity.get("starttime") != starttime or identity.get("state") in (None, "Z")):
-        raise RuntimeError("CPU leaf phase requires the accepted 64 TiB AS / 32 GiB DATA main-process budget")
-    return report
+        as_bytes = profile["rlimit_as_bytes"]
+        if as_bytes >= 1024**4 and as_bytes % 1024**4 == 0:
+            as_limit = f"{as_bytes // 1024**4} TiB"
+        else:
+            as_limit = f"{as_bytes // 1024**3} GiB"
+        raise RuntimeError(
+            "CPU leaf phase requires the registered %s AS / %s GiB DATA main-process budget"
+            % (as_limit, profile["rlimit_data_bytes"] // 1024**3)
+        )
+    return {**report, "verified_cpu_leaf_profile": profile["name"]}
 
 
 def _validate_cpu_leaf_cli_scope(args):
+    molecule_input = getattr(args, "molecule_input", "gine")
+    graphormer_scope = molecule_input == "graphormer"
     if (not getattr(args, "optimize_alignment", False)
             or getattr(args, "prepared_data", None) is None
             or getattr(args, "prepared_validation_index", None) is None
             or getattr(args, "alignment_training_candidates", None) is None
-            or getattr(args, "molecule_input", "gine") != "gine"):
-        raise ValueError("CPU leaf phases are limited to prepared-data, prepared-validation, GINE candidate-supervision optimization")
+            or molecule_input not in ("gine", "graphormer")):
+        raise ValueError(
+            "CPU leaf phases require prepared data, prepared validation, and fresh GINE/A33 candidate optimization"
+        )
     if (getattr(args, "gpus", None) is not None or getattr(args, "gpu", None) not in (0, 1)
             or getattr(args, "device", None) != f"cuda:{getattr(args, 'gpu', None)}"
             or getattr(args, "gpu_claim_root", None) is not None):
@@ -1403,6 +1513,31 @@ def _validate_cpu_leaf_cli_scope(args):
     )
     if any(getattr(args, name, None) is not None for name in unsupported_inputs):
         raise ValueError("CPU leaf phases reject fingerprint, conditioned-spectrum, and pretraining inputs")
+    runtime_config = config.to_dict()
+    runtime_config.setdefault("model", {})["type"] = molecule_input
+    align_settings = runtime_config.setdefault("train", {}).setdefault("align", {})
+    candidate_settings = align_settings.get("candidate_supervision", {})
+    if isinstance(candidate_settings, dict):
+        candidate_settings = dict(candidate_settings)
+        candidate_settings["enabled"] = True
+    score_pool_settings = align_settings.get("score_pool_training", DEFAULT_SCORE_POOL_SETTINGS)
+    _validate_graphormer_scope(
+        runtime_config,
+        molecule_input=molecule_input,
+        candidate_settings=candidate_settings,
+        score_pool_settings=score_pool_settings,
+    )
+    cache_path = getattr(args, "candidate_graph_cache", None)
+    if graphormer_scope:
+        if (cache_path is None or not getattr(args, "checkpoint_model_config", False)
+                or getattr(args, "baseline_checkpoint", None) is None
+                or getattr(args, "validation_graph_cache", None) is None
+                or getattr(config.train.align, "num_workers", None) != 0):
+            raise ValueError(
+                "A33 CPU leaf requires candidate graph cache, worker0, checkpoint-model-config, and a bound baseline"
+            )
+    elif cache_path is not None:
+        raise ValueError("--candidate-graph-cache is restricted to the A33 Graphormer worker0 profile")
 
 
 def _validate_cpu_leaf_manifest_scope(manifest):
@@ -1413,13 +1548,87 @@ def _validate_cpu_leaf_manifest_scope(manifest):
     score_pool = align.get("score_pool_training", {})
     stages = manifest.get("stages", [])
     stage_names = [stage.get("name") for stage in stages if isinstance(stage, dict)]
-    if (model.get("type", "gine") != "gine" or candidate.get("enabled") is not True
+    model_type = model.get("type", "gine")
+    if (model_type not in ("gine", "graphormer") or candidate.get("enabled") is not True
             or score_pool.get("enabled", False)
             or not isinstance(manifest.get("candidate_training_input"), dict)
             or align.get("metric_for_best") != "validation_top1_then_mrr"
             or stage_names != ["import_v15", "import_validation", "baseline_validation", "alignment42"]
             or "spectrum_pretraining" in manifest):
-        raise ValueError("Preflight manifest is outside the prepared GINE candidate-supervision/A34 scope")
+        raise ValueError(
+            "Preflight manifest is outside the prepared GINE candidate-supervision/A34 scope or strict A33 scope"
+        )
+    _validate_graphormer_scope(
+        runtime,
+        molecule_input=model_type,
+        candidate_settings=candidate,
+        score_pool_settings=score_pool,
+    )
+    graph_binding = manifest.get("candidate_graph_cache")
+    alignment_stage = next((stage for stage in stages if stage.get("name") == "alignment42"), {})
+    alignment_command = alignment_stage.get("command", [])
+    if not isinstance(alignment_command, list):
+        alignment_command = []
+    cache_flag_positions = [index for index, value in enumerate(alignment_command)
+                            if value == "--candidate-graph-cache"]
+    other_cache_flags = [stage for stage in stages if stage.get("name") != "alignment42"
+                         and isinstance(stage.get("command"), list)
+                         and any(value == "--candidate-graph-cache" for value in stage["command"])]
+    if model_type == "graphormer":
+        provenance = graph_binding.get("provenance", {}) if isinstance(graph_binding, dict) else {}
+        if not isinstance(provenance, dict):
+            provenance = {}
+        raw_inputs = manifest.get("inputs")
+        inputs = raw_inputs if isinstance(raw_inputs, dict) else {}
+        candidate_input = manifest.get("candidate_training_input", {})
+        candidate_provenance = candidate_input.get("provenance", {}) if isinstance(candidate_input, dict) else {}
+        if not isinstance(candidate_provenance, dict):
+            candidate_provenance = {}
+        baseline_stage = next((stage for stage in stages if stage.get("name") == "baseline_validation"), {})
+        baseline_command = baseline_stage.get("command", [])
+        if not isinstance(baseline_command, list):
+            baseline_command = []
+        baseline_checkpoint = inputs.get("baseline_checkpoint", {})
+        baseline_selection = inputs.get("baseline_selection", {})
+        checkpoint_position = baseline_command.index("--checkpoint") if "--checkpoint" in baseline_command else -1
+        forbidden_init_args = {
+            "--initweights", "--alignment-continuation", "--alignment-parent-checkpoint",
+            "--alignment-parent-selection", "--spectrum-initialization",
+        }
+        if (align.get("num_workers") != 0 or not isinstance(graph_binding, dict)
+                or graph_binding.get("enabled") is not True
+                or not graph_binding.get("directory")
+                or graph_binding.get("startup_validation")
+                != "existing load_graph_cache full payload and pointer SHA validation"
+                or raw_inputs is not inputs
+                or inputs.get("candidate_graph_cache_manifest") != graph_binding.get("manifest")
+                or inputs.get("candidate_graph_cache_audit") != graph_binding.get("audit")
+                or provenance.get("index_sha256") != candidate_provenance.get("sha256")
+                or provenance.get("dataset_manifest_sha256") != candidate_provenance.get("dataset_manifest_sha256")
+                or set(graph_binding.get("files", {})) != set(graph_binding.get("payload_stats", {}))
+                or len(cache_flag_positions) != 1
+                or cache_flag_positions[0] + 1 >= len(alignment_command)
+                or alignment_command[cache_flag_positions[0] + 1] != graph_binding.get("directory")
+                or other_cache_flags
+                or not isinstance(baseline_checkpoint, dict)
+                or not baseline_checkpoint.get("path") or not baseline_checkpoint.get("sha256")
+                or not isinstance(baseline_selection, dict)
+                or not baseline_selection.get("path") or not baseline_selection.get("sha256")
+                or "--checkpoint-model-config" not in baseline_command
+                or checkpoint_position < 0 or checkpoint_position + 1 >= len(baseline_command)
+                or baseline_command[checkpoint_position + 1] != baseline_checkpoint["path"]
+                or any(value in forbidden_init_args for value in alignment_command)):
+            raise ValueError("A33 manifest is missing its worker0 candidate graph-cache and input bindings")
+        cache_root = Path(graph_binding["directory"])
+        for name, entry in graph_binding.get("files", {}).items():
+            receipt = inputs.get(f"candidate_graph_cache_payload_{name}")
+            if (not isinstance(entry, dict) or not isinstance(receipt, dict)
+                    or receipt.get("path") != str(cache_root / str(entry.get("filename", "")))
+                    or receipt.get("bytes") != entry.get("bytes")
+                    or receipt.get("sha256") != entry.get("sha256")):
+                raise ValueError("A33 manifest candidate graph-cache payload fingerprint is incomplete")
+    elif graph_binding is not None or cache_flag_positions or other_cache_flags:
+        raise ValueError("A34 manifest cannot bind an A33 candidate graph cache")
 
 
 def _cpu_leaf_source_binding(manifest=None):
@@ -1625,7 +1834,7 @@ def _run_cpu_leaf_phase(args):
 
     # This is deliberately the first phase operation: no preflight, import, or audit runs
     # unless the direct payload has the accepted finite main-process limits and identity.
-    guard_before = _cpu_leaf_guard_report()
+    guard_before = _cpu_leaf_guard_report(args)
     args.output_root.mkdir(parents=True, exist_ok=True)
     lock_path = args.output_root / ".runner.lock"
     with lock_path.open("a") as lock:
@@ -1699,7 +1908,7 @@ def _run_cpu_leaf_phase(args):
             source_after = _cpu_leaf_source_binding(manifest)
             if source_after != source_before:
                 raise ValueError("Source/config fingerprints changed during the CPU leaf phase")
-            guard_after = _cpu_leaf_guard_report()
+            guard_after = _cpu_leaf_guard_report(args)
             receipt = {
                 "schema_version": 1,
                 "state": "complete",
@@ -1967,6 +2176,8 @@ def main(argv=None):
     parser.add_argument("--prepared-validation-index", type=Path,
                         help="Reuse verified CPU validation index bytes; all model embeddings are still freshly encoded")
     parser.add_argument("--validation-graph-cache", type=Path, help="Reuse fully audited fixed validation molecule graphs")
+    parser.add_argument("--candidate-graph-cache", type=Path,
+                        help="Reuse a fully audited read-only training graph cache bound to A33 natural candidates")
     parser.add_argument("--optimize-alignment", action="store_true", help="Full validation baseline then one alignment seed42 selected by retrieval; no test/rerank matrix")
     parser.add_argument("--alignment-continuation", choices=("a31", "a32"),
                         help="Explicit parent-continuation opt-in; required when the runtime enables A31/A32")
@@ -2043,7 +2254,7 @@ def main(argv=None):
                 'baseline_fingerprint_cache', 'spectrum_metadata_cache', 'spectrum_condition_cache',
                 'baseline_spectrum_metadata_cache', 'baseline_spectrum_condition_cache', 'spectrum_target_cache',
                 'spectrum_pretraining_input', 'prepared_spectrum_pretraining', 'score_pool_training_input',
-                'score_pool_graph_cache', 'alignment_parent_checkpoint', 'alignment_parent_selection',
+                'score_pool_graph_cache', 'candidate_graph_cache', 'alignment_parent_checkpoint', 'alignment_parent_selection',
                 'candidate_distillation_manifest'):
         if getattr(args, key) is not None:
             setattr(args, key, getattr(args, key).expanduser().resolve())
@@ -2078,6 +2289,11 @@ def main(argv=None):
         args.validation_graph_cache = args.validation_graph_cache.expanduser().resolve()
         if args.prepared_validation_index is None:
             parser.error("--validation-graph-cache requires --prepared-validation-index")
+    if args.candidate_graph_cache is not None:
+        args.candidate_graph_cache = args.candidate_graph_cache.expanduser().resolve()
+        if (not args.candidate_graph_cache.is_dir()
+                or args.candidate_graph_cache.is_relative_to(Path("/home"))):
+            parser.error("--candidate-graph-cache must be an existing read-only cache directory outside /home")
     if args.alignment_training_candidates is not None:
         args.alignment_training_candidates = args.alignment_training_candidates.expanduser().resolve()
         if not args.optimize_alignment or args.prepared_data is None:

@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 from types import SimpleNamespace
@@ -114,9 +115,137 @@ def _cli_args(tmp_path, phase, manifest_sha256=None, *, prepared_data=None, vali
 
 
 def _install_synthetic_bindings(monkeypatch, manifest):
-    monkeypatch.setattr(runner, "_cpu_leaf_guard_report", lambda: dict(_GUARD))
+    monkeypatch.setattr(runner, "_cpu_leaf_guard_report", lambda _args=None: dict(_GUARD))
     monkeypatch.setattr(runner, "_cpu_leaf_source_binding", lambda _manifest=None: dict(_SOURCE))
     monkeypatch.setattr(runner, "preflight", lambda _args: manifest)
+
+
+def _graphormer_runtime_config(*, workers=0):
+    runtime = config.to_dict()
+    runtime["model"]["type"] = "graphormer"
+    align = runtime["train"]["align"]
+    align.update({"batching": "mass_blocks", "mass_block_size": 32, "batch_size": 128, "num_workers": workers})
+    align["metric_for_best"] = "validation_top1_then_mrr"
+    align["candidate_supervision"] = {
+        "enabled": True, "negative_count": 16, "loss_weight": 2.0,
+        "pool_cache_size": 128, "graph_cache_size": 10000,
+    }
+    align.setdefault("score_pool_training", {})["enabled"] = False
+    align.setdefault("weight_averaging", {})["enabled"] = False
+    align.setdefault("parent_initialization", {"enabled": False})["enabled"] = False
+    align.setdefault("candidate_distillation", {"enabled": False})["enabled"] = False
+    align["spectrum_initialization"] = None
+    runtime["augmentation"].update({
+        "edge_mask_mode": "independent_rows", "node_drop_rate": 0.1, "edge_mask_rate": 0.1,
+    })
+    relation = {
+        "backend": "python", "source_fingerprint": "f" * 64,
+        "schema_version": "graphormer-relations-v1", "cache_max_bytes": 1024,
+    }
+    align["graphormer_relations"] = dict(relation)
+    runtime["retrieval_validation"]["graphormer_relations"] = dict(relation)
+    return runtime
+
+
+def _a33_args(tmp_path, *, workers=0, cache=True, checkpoint_model_config=True):
+    return SimpleNamespace(
+        optimize_alignment=True,
+        prepared_data=tmp_path / "prepared",
+        prepared_validation_index=tmp_path / "validation.pt",
+        alignment_training_candidates=tmp_path / "candidates.json",
+        molecule_input="graphormer",
+        gpus=None,
+        gpu=0,
+        device="cuda:0",
+        gpu_claim_root=None,
+        alignment_continuation=None,
+        alignment_parent_checkpoint=None,
+        alignment_parent_checkpoint_sha256=None,
+        alignment_parent_selection=None,
+        alignment_parent_selection_sha256=None,
+        candidate_distillation_manifest=None,
+        candidate_partition_correction=False,
+        score_pool_training=False,
+        score_pool_training_input=None,
+        score_pool_graph_cache=None,
+        alignment_batching=None,
+        alignment_mol_augmentation=None,
+        fingerprint_training_index=None,
+        training_fingerprint_cache=None,
+        validation_fingerprint_cache=None,
+        baseline_fingerprint_cache=None,
+        spectrum_metadata_cache=None,
+        spectrum_condition_cache=None,
+        spectrum_target_cache=None,
+        spectrum_pretraining_input=None,
+        prepared_spectrum_pretraining=None,
+        baseline_spectrum_metadata_cache=None,
+        baseline_spectrum_condition_cache=None,
+        candidate_graph_cache=(tmp_path / "candidate_graph_cache") if cache else None,
+        checkpoint_model_config=checkpoint_model_config,
+        baseline_checkpoint=tmp_path / "baseline.pth",
+        validation_graph_cache=tmp_path / "validation_graph_cache",
+        num_workers=workers,
+    )
+
+
+def _a33_manifest(tmp_path, *, workers=0):
+    manifest = _manifest()
+    runtime = _graphormer_runtime_config(workers=workers)
+    manifest["runtime_config"] = runtime
+    index_sha = "d" * 64
+    dataset_sha = "e" * 64
+    manifest["candidate_training_input"]["provenance"].update({
+        "sha256": index_sha, "dataset_manifest_sha256": dataset_sha,
+    })
+    cache_root = (tmp_path / "candidate_graph_cache").resolve()
+    cache_binding = {
+        "enabled": True,
+        "directory": str(cache_root),
+        "manifest": {"path": str(cache_root / "manifest.json"), "bytes": 20, "sha256": "a" * 64},
+        "audit": {"path": str(cache_root / "audit.json"), "bytes": 21, "sha256": "b" * 64},
+        "payload_stats": {"x": {"path": str(cache_root / "x.bin"), "bytes": 22,
+                                  "device": 1, "inode": 2, "mtime_ns": 3}},
+        "files": {"x": {"filename": "x.bin", "bytes": 22, "sha256": "c" * 64}},
+        "provenance": {
+            "index_sha256": index_sha,
+            "dataset_manifest_sha256": dataset_sha,
+            "molecule_order_sha256": "f" * 64,
+        },
+        "startup_validation": "existing load_graph_cache full payload and pointer SHA validation",
+        "post_run_validation": "manifest/audit SHA plus payload file stat receipts; not a second payload SHA pass",
+    }
+    args = SimpleNamespace(
+        output_root=tmp_path / "run",
+        source_dir=tmp_path / "source",
+        legacy_tsv=tmp_path / "legacy.tsv",
+        gpu=0,
+        gpus=None,
+        device="cuda:0",
+        optimize_alignment=True,
+        prepared_data=tmp_path / "prepared",
+        prepared_validation_index=tmp_path / "validation.pt",
+        alignment_training_candidates=tmp_path / "candidates.json",
+        baseline_checkpoint=tmp_path / "baseline.pth",
+        validation_graph_cache=tmp_path / "validation_graph_cache",
+        checkpoint_model_config=True,
+        molecule_input="graphormer",
+        candidate_graph_cache=cache_root,
+    )
+    manifest["candidate_graph_cache"] = cache_binding
+    manifest["inputs"].update({
+        "baseline_checkpoint": {"path": str(args.baseline_checkpoint), "sha256": "b" * 64},
+        "baseline_selection": {
+            "path": str(args.baseline_checkpoint.parent / "alignment_selection.json"), "sha256": "9" * 64,
+        },
+        "candidate_graph_cache_manifest": cache_binding["manifest"],
+        "candidate_graph_cache_audit": cache_binding["audit"],
+        "candidate_graph_cache_payload_x": {
+            "path": str(cache_root / "x.bin"), "bytes": 22, "sha256": "c" * 64,
+        },
+    })
+    manifest["stages"] = runner.commands(args)
+    return manifest, args
 
 
 def _small_counts_config(monkeypatch, expected, exclusions):
@@ -276,7 +405,9 @@ def test_cpu_leaf_guard_and_manifest_bindings_fail_closed_without_gpu_dispatch(t
 
     monkeypatch.setenv(MAIN_STARTTIME_ENV, runner.process_identity(os.getpid())["starttime"])
     monkeypatch.setattr(pairwise_resource_probe, "_require_protected_launch", lambda: dict(_GUARD))
-    assert runner._cpu_leaf_guard_report() == _GUARD
+    assert runner._cpu_leaf_guard_report() == {
+        **_GUARD, "verified_cpu_leaf_profile": "A34_gine_candidate_supervision",
+    }
     monkeypatch.setattr(pairwise_resource_probe, "_require_protected_launch", lambda: {
         "limits_verified": True,
         "rlimit_as_bytes": {"registered": 16 * 1024**3},
@@ -414,3 +545,163 @@ def test_pre_dispatch_checks_revalidate_generated_artifacts_and_imports_without_
         assert receipt["result"]["prepared_validation"]["sha256"] == validation_binding["sha256"]
     alignment_check = json.loads((output_root / "cpu_leaf_receipts/check_before_alignment.json").read_text())
     assert alignment_check["result"]["baseline_validation"]["checkpoint_sha256"] == "b" * 64
+
+
+def test_cpu_leaf_profiles_bind_a33_limits_before_scope_validation(monkeypatch, tmp_path):
+    from SpecEmbedding.utils.task_memory_budget import MAIN_STARTTIME_ENV
+
+    gine = runner._cpu_leaf_memory_profile(SimpleNamespace(molecule_input="gine", candidate_graph_cache=None))
+    graphormer = runner._cpu_leaf_memory_profile(_a33_args(tmp_path))
+    cache_only = runner._cpu_leaf_memory_profile(
+        SimpleNamespace(molecule_input="gine", candidate_graph_cache=tmp_path / "cache")
+    )
+    assert gine["name"] == "A34_gine_candidate_supervision"
+    assert gine["rlimit_as_bytes"] == 64 * 1024**4
+    assert gine["rlimit_data_bytes"] == 32 * 1024**3
+    assert graphormer["name"] == "A33_graphormer_candidate_worker0"
+    assert graphormer["rlimit_as_bytes"] == cache_only["rlimit_as_bytes"] == 32 * 1024**3
+    assert graphormer["rlimit_data_bytes"] == cache_only["rlimit_data_bytes"] == 16 * 1024**3
+
+    monkeypatch.setenv(MAIN_STARTTIME_ENV, "12345")
+    monkeypatch.setattr(runner, "process_identity", lambda _pid: {"starttime": "12345", "state": "R"})
+    a33_limits = {
+        "limits_verified": True,
+        "rlimit_as_bytes": {"registered": 32 * 1024**3},
+        "rlimit_data_bytes": {"registered": 16 * 1024**3},
+    }
+    with patch("SpecEmbedding.utils.pairwise_resource_probe._require_protected_launch", return_value=a33_limits):
+        report = runner._cpu_leaf_guard_report(_a33_args(tmp_path))
+    assert report["verified_cpu_leaf_profile"] == "A33_graphormer_candidate_worker0"
+
+    with patch("SpecEmbedding.utils.pairwise_resource_probe._require_protected_launch", return_value=_GUARD):
+        with pytest.raises(RuntimeError, match="32 GiB AS / 16 GiB DATA"):
+            runner._cpu_leaf_guard_report(_a33_args(tmp_path))
+
+
+def test_a33_cpu_leaf_cli_scope_requires_worker0_fresh_checkpoint_and_cache(tmp_path, monkeypatch):
+    valid_args = _a33_args(tmp_path)
+    monkeypatch.setattr(runner, "config", ConfigObject(_graphormer_runtime_config()))
+    with patch.object(runner, "_validate_graphormer_scope", wraps=runner._validate_graphormer_scope) as scope:
+        runner._validate_cpu_leaf_cli_scope(valid_args)
+    scope.assert_called_once()
+
+    for changes, message in (
+        ({"candidate_graph_cache": None}, "candidate graph cache"),
+        ({"checkpoint_model_config": False}, "checkpoint-model-config"),
+        ({"baseline_checkpoint": None}, "checkpoint-model-config"),
+        ({"alignment_continuation": "a31"}, "reject continuation"),
+    ):
+        args = copy.copy(valid_args)
+        for name, value in changes.items():
+            setattr(args, name, value)
+        with pytest.raises(ValueError, match=message):
+            runner._validate_cpu_leaf_cli_scope(args)
+
+    monkeypatch.setattr(runner, "config", ConfigObject(_graphormer_runtime_config(workers=1)))
+    with pytest.raises(ValueError, match="worker0"):
+        runner._validate_cpu_leaf_cli_scope(valid_args)
+
+    monkeypatch.setattr(runner, "config", ConfigObject(_graphormer_runtime_config()))
+    gine_args = copy.copy(valid_args)
+    gine_args.molecule_input = "gine"
+    with pytest.raises(ValueError, match="restricted to the A33 Graphormer"):
+        runner._validate_cpu_leaf_cli_scope(gine_args)
+
+
+def test_a33_candidate_cache_binding_uses_existing_index_and_receipts(tmp_path):
+    smiles = ["CCO", "CCN"]
+    provenance = {"sha256": "d" * 64, "dataset_manifest_sha256": "e" * 64}
+    candidate_index = SimpleNamespace(metadata={"mol_smiles": smiles}, provenance=provenance)
+    candidate_receipt = {"provenance": dict(provenance)}
+    cache_root = tmp_path / "cache"
+    binding = {
+        "enabled": True,
+        "directory": str(cache_root.resolve()),
+        "manifest": {"path": str(cache_root / "manifest.json"), "bytes": 10, "sha256": "a" * 64},
+        "audit": {"path": str(cache_root / "audit.json"), "bytes": 11, "sha256": "b" * 64},
+        "payload_stats": {"x": {"path": str(cache_root / "x.bin"), "bytes": 12}},
+        "files": {"x": {"filename": "x.bin", "bytes": 12, "sha256": "c" * 64}},
+        "provenance": {
+            "index_sha256": provenance["sha256"],
+            "dataset_manifest_sha256": provenance["dataset_manifest_sha256"],
+            "molecule_order_sha256": "f" * 64,
+        },
+    }
+    with patch("SpecEmbedding.utils.candidate_graph_cache.load_candidate_graph_cache",
+               return_value=(object(), binding)) as load_cache:
+        observed, inputs = runner._bind_candidate_graph_cache(candidate_index, candidate_receipt, cache_root)
+    load_cache.assert_called_once()
+    assert load_cache.call_args.args[0] is candidate_index
+    assert candidate_index.metadata["mol_smiles"] is smiles
+    assert observed is binding
+    assert observed["provenance"] == {
+        "index_sha256": provenance["sha256"],
+        "dataset_manifest_sha256": provenance["dataset_manifest_sha256"],
+        "molecule_order_sha256": "f" * 64,
+    }
+    assert inputs["candidate_graph_cache_manifest"] == binding["manifest"]
+    assert inputs["candidate_graph_cache_audit"] == binding["audit"]
+    assert "candidate_graph_cache_input_fingerprint" not in inputs
+    assert inputs["candidate_graph_cache_payload_x"] == {
+        "path": str(cache_root.resolve() / "x.bin"), "bytes": 12, "sha256": "c" * 64,
+    }
+
+
+def test_a33_cpu_leaf_manifest_binds_graph_cache_checkpoint_and_alignment_argv(tmp_path):
+    manifest, _args = _a33_manifest(tmp_path)
+    with patch.object(runner, "_validate_graphormer_scope", wraps=runner._validate_graphormer_scope) as scope:
+        runner._validate_cpu_leaf_manifest_scope(manifest)
+    scope.assert_called_once()
+
+    stages = manifest["stages"]
+    alignment = next(stage for stage in stages if stage["name"] == "alignment42")["command"]
+    baseline = next(stage for stage in stages if stage["name"] == "baseline_validation")["command"]
+    assert alignment.count("--candidate-graph-cache") == 1
+    assert alignment[alignment.index("--candidate-graph-cache") + 1] == manifest["candidate_graph_cache"]["directory"]
+    assert "--checkpoint-model-config" in baseline
+    assert "--initweights" not in alignment
+    assert all("--candidate-graph-cache" not in stage.get("command", [])
+               for stage in stages if stage["name"] != "alignment42")
+
+    wrong_cache = copy.deepcopy(manifest)
+    wrong_cache["inputs"]["candidate_graph_cache_audit"] = {"sha256": "0" * 64}
+    with pytest.raises(ValueError, match="candidate graph-cache and input bindings"):
+        runner._validate_cpu_leaf_manifest_scope(wrong_cache)
+
+    wrong_provenance = copy.deepcopy(manifest)
+    wrong_provenance["candidate_graph_cache"]["provenance"]["index_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="candidate graph-cache and input bindings"):
+        runner._validate_cpu_leaf_manifest_scope(wrong_provenance)
+
+    wrong_worker = copy.deepcopy(manifest)
+    wrong_worker["runtime_config"]["train"]["align"]["num_workers"] = 1
+    with pytest.raises(ValueError, match="candidate graph-cache and input bindings"):
+        runner._validate_cpu_leaf_manifest_scope(wrong_worker)
+
+    missing_cache = copy.deepcopy(manifest)
+    del missing_cache["candidate_graph_cache"]
+    with pytest.raises(ValueError, match="candidate graph-cache and input bindings"):
+        runner._validate_cpu_leaf_manifest_scope(missing_cache)
+
+    with_initweights = copy.deepcopy(manifest)
+    alignment = next(stage for stage in with_initweights["stages"] if stage["name"] == "alignment42")["command"]
+    alignment.append("--initweights")
+    with pytest.raises(ValueError, match="candidate graph-cache and input bindings"):
+        runner._validate_cpu_leaf_manifest_scope(with_initweights)
+
+
+def test_candidate_graph_cache_argv_is_opt_in_and_only_targets_alignment42(tmp_path):
+    _, graphormer_args = _a33_manifest(tmp_path)
+    stages = runner.commands(graphormer_args)
+    cache_commands = [stage for stage in stages if "--candidate-graph-cache" in stage.get("command", [])]
+    assert len(cache_commands) == 1
+    assert cache_commands[0]["name"] == "alignment42"
+    command = cache_commands[0]["command"]
+    assert command[command.index("--candidate-graph-cache") + 1] == str(graphormer_args.candidate_graph_cache)
+
+    gine_args = SimpleNamespace(
+        output_root=tmp_path / "gine", source_dir=tmp_path / "source", legacy_tsv=tmp_path / "legacy.tsv",
+        gpu=0, device="cuda:0", molecule_input="gine", optimize_alignment=False,
+    )
+    assert all("--candidate-graph-cache" not in stage.get("command", [])
+               for stage in runner.commands(gine_args))
