@@ -2,7 +2,7 @@
 
 ## 状态与预期决定
 
-状态：**RAM适配、两项耗时优化与完整资源复验通过；用户接受当前成本，完整CPU输入预检及导入已核验，fresh A12等待GPU，正式训练未启动，暂无最终结果**。
+状态：**正式训练中；完整输入、fresh A12及训练前CPU检查已核验，尚未完成最终选优与审计，暂无最终结果**。
 2026-10-19开始的详细OOM报告、参数候选、分阶段预算及可启动验收清单集中于
 [硬件恢复报告](analysis/a33_oom_hardware_recovery_20261019.md)。旧主机RAM事故具体分配路径
 没有确定，旧A33 CUDA测量成功不能替代新配置验收；原两倍成本筛选线未通过的证据保留，
@@ -56,7 +56,13 @@ worker0、训练/验证关系LRU各64 MiB已写入独立配置；真实CPU复验
 固定已完成审计并晋升的A12 epoch22，路径与来源见[A12卡](attempt_12.md)。
 parent checkpoint SHA-256为`dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`；
 已重新核验该权重SHA、原选择文件SHA及A12完成审计—独立复核—晋升决定的绑定；
-正式派发前再次绑定到本次输入清单，不能只核对文件存在。
+已再次绑定到本次输入清单，不能只核对文件存在。
+
+本轮fresh A12使用同一epoch22权重、seed42、完整19,423条Mass验证query及候选编码
+batch512重新评价，Top-1/5/10/20分别为17.3557%/40.7558%/55.6866%/67.5900%，
+MRR为0.292742。以上均来自同一checkpoint的本轮评价，后续比较使用这些fresh指标；
+不是A33成绩或测试成绩。来源为正式运行根`baseline_validation/metrics.json`与
+`baseline_epoch000.pt`，CPU审计和独立核验为正式审计根`root_pretrain_verification_01.json`。
 
 从随机初始化训练两塔，seed42；A12权重只用于本轮fresh parent完整重编码比较。
 构造时先复现fresh A12的初始化顺序，在隔离随机状态中构造新分子塔，保留谱图塔、
@@ -238,19 +244,22 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | 当前资源审计 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_recovery_20261019/full_phase_06/graphormer_phase_resource_manifest.json`、同审计根`root_full_phase_verification_06.json`；完整路径地图见恢复报告 |
 | 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，准备中；旧20260916位置不复用 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
-| fresh parent | 运行根下`baseline_validation/metrics.json`，尚未生成；派发绑定见正式审计根`baseline_registration_01.json`、`baseline_dispatch_01.json`及`baseline_guard_01/` |
+| fresh parent | 运行根下`baseline_validation/metrics.json`、`baseline_epoch000.pt`；CPU审计与训练前复查已完成，独立核验为正式审计根`root_pretrain_verification_01.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
 | 历史输入/资源预检 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
-| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；`cpu_registration_01.json`、`cpu_dispatch_01.json`、`cpu_sequence_01.log`及各阶段guard；最终决定尚未生成 |
+| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；`alignment_registration_01.json`、`alignment_dispatch_01.json`、`alignment_guard_01/`、`root_alignment_start_verification_01.json`；CPU/fresh parent回执同根，最终决定尚未生成 |
 | 正式配置与可写缓存 | `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-a33-formal-r1/`；CPU/runtime及GPU各阶段runtime独立绑定于正式审计根，不复用资源测量runtime |
 
-当前决定：用户已在当前目标中接受上述估计成本，继续受保护的正式启动绑定；
+当前决定：用户已在当前目标中接受上述估计成本，已进入受保护的正式Stage2训练；
 不继续扩展本轮扫描。正式运行根预登记为
 `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，
 独立审计根为`/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；
-新配置生成、完整CPU输入预检/导入与baseline派发前检查均已完成并独立复核；已单次
-派发fresh A12 GPU验证入口，按既定准入等待，不复用旧资源测量输出。正式runner已实现
+新配置、完整CPU输入、fresh A12和训练前复查均已完成并核验；正式入口的固定argv、
+CUDA UUID、完整train/val计数、runtime与继承共享锁均已独立确认，不复用旧资源输出。
+当前尚无完整epoch/最终选优审计，不以启动证据代替模型结果。正式runner已实现
 可选共享GPU claim及子进程继承锁，合成子进程测试覆盖异常与互斥；用法见
 [GPU入口说明](docs/gpu_tmux_monitor_zh.md)。正式启动须使用包含此实现的新固定源码并
 显式启用共享锁；已退出预检的源码、锁、请求和工件保留，不复用原运行目录。
-当前只有资源完成审计，无模型指标、正式训练完成审计或晋升决定。
+完成审计另需严格核对新增原图缓存来源与完成回执；旧审计器尚不接受该字段，正于独立
+审计源码适配，不修改活跃训练源码或放宽采样/身份校验。当前无A33最终模型指标、
+正式训练完成审计或晋升决定。
