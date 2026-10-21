@@ -17,15 +17,20 @@ from typing import Any, Mapping
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCER_COMMIT = "e9130a84536ce029e05b5c16d062dafa1d984182"
 RESTART_PRODUCER_COMMIT = "829e6aa06eb2a44d5d4d1cd8915af99b0bc13d3b"
+PIDFD_RESTART_PRODUCER_COMMIT = "7412b7def52e9f7887a2eba380b342e5f6ca81bd"
 R6_COMMIT = "45164baba1918f084d5568393d0a202f89232713"
 GPU_UUID = "GPU-3a8a9017-988b-89b5-996c-9b353bb953f8"
 AUDIT_DIRECTORY = Path("audits/optimization_a33_formal_20261020")
 RESTART_AUDIT_DIRECTORY = AUDIT_DIRECTORY / "restart_after_proc_fix_20261021"
+PIDFD_RESTART_AUDIT_DIRECTORY = AUDIT_DIRECTORY / "restart_after_pidfd_fix_20261022"
 GUARD_FIX_FILE = "SpecEmbedding/utils/task_memory_budget.py"
 OLD_GUARD_SHA256 = "8f82465af579c91887548be7ec094bdec7011215029e4888904340ed5cf4bcf6"
 RESTART_GUARD_SHA256 = "09c3d572318bd2fe97f939944723ce4c292871ea132bd78964b3a0d0e9360f6c"
+PIDFD_RESTART_GUARD_SHA256 = "d694a440a0d4252af99269b0611dffe47c70dbd8f08594f832263b2cd3be7e49"
 RESTART_GUARD_FIX_SHA256 = "683a84b3210ebf2ca305172d552d7c39355b2625f5c29f10c6fcbb0ac4503b6e"
 RESTART_R6_EQUIVALENCE_SHA256 = "d085a519b4afe1561d27fa58058160265ffede3941e0bbbac61e4f82c267e425"
+PIDFD_RESTART_GUARD_FIX_SHA256 = "8bd25b03549958a71f8a93a0fc2ea5dd27f19fdfb67a2389d26655e666710abe"
+PIDFD_RESTART_R6_EQUIVALENCE_SHA256 = "fa39c8c0bdc439dcbf03682a2980ad1b6f52a746d498a1891adc1840483cdfbc"
 RESTART_R6_PURPOSE = (
     "reuse R6 model resource evidence for unchanged forward, backward, graph, sampling and evaluation code; "
     "actual guard separately repaired"
@@ -35,6 +40,11 @@ RESTART_R6_EXCEPTIONS = (
     "new protected GPU admission entry/helper: unchanged from original e913 producer",
     "task_memory_budget.py: explicit separately validated ESRCH guard-only repair; not a forward dependency",
 )
+PIDFD_RESTART_R6_EXCEPTIONS = (
+    "run_massspecgym_v15.py: same reviewed formal orchestration/cache binding as original e913 producer",
+    "new protected GPU admission entry/helper: unchanged from original e913 producer",
+    "task_memory_budget.py: explicit separately validated stat/pidfd disappearance race repair; not a forward dependency",
+)
 ORIGINAL_R6_EXCEPTIONS = (
     "run_massspecgym_v15.py: reviewed formal orchestration/cache binding only",
     "new protected GPU admission entry and helper: reviewed separately",
@@ -43,6 +53,13 @@ GUARD_FIX_SEMANTIC_CHANGE = (
     "Map ESRCH while reading proc stat to ProcessGone; no other errors, budgets, topology or cleanup changed"
 )
 GUARD_FIX_ROOT_VALIDATION = "44 tests/test_task_memory_budget.py passed; Ruff and git diff --check passed"
+PIDFD_GUARD_FIX_SEMANTIC_CHANGE = (
+    "Reverify original identity on pidfd open/probe/signal ESRCH; only proven exited/reused/zombie identities "
+    "are gone; permissions and I/O errors still fail closed"
+)
+PIDFD_GUARD_FIX_ROOT_VALIDATION = (
+    "59 tests/test_task_memory_budget.py passed; Ruff and git diff --check passed"
+)
 CPU_CHECK_PHASES = (
     "preflight", "import_v15", "import_validation", "check_before_baseline",
     "audit_baseline", "check_before_alignment",
@@ -85,19 +102,83 @@ def _require(condition: bool, message: str) -> None:
 def _producer_profile(commit: str) -> dict[str, Any]:
     if commit == PRODUCER_COMMIT:
         return {
+            "name": "original_formal_run",
             "commit": PRODUCER_COMMIT,
             "audit_directory": AUDIT_DIRECTORY,
             "r6_current_commit": PRODUCER_COMMIT,
+            "r6_receipt_sha256": None,
+            "r6_purpose": None,
+            "r6_exceptions": ORIGINAL_R6_EXCEPTIONS,
+            "r6_file_count": None,
+            "guard_fix": None,
+            "live_start_states": ("R",),
             "guard_fix_exception": False,
         }
-    if commit == RESTART_PRODUCER_COMMIT:
-        return {
-            "commit": RESTART_PRODUCER_COMMIT,
+    restarted_profiles = {
+        RESTART_PRODUCER_COMMIT: {
+            "name": "restart_after_proc_fix_20261021",
             "audit_directory": RESTART_AUDIT_DIRECTORY,
-            "r6_current_commit": RESTART_PRODUCER_COMMIT,
-            "guard_fix_exception": True,
-        }
-    raise CompletionLeafError("producer commit is not an explicitly supported A33 source")
+            "live_start_states": ("R",),
+            "r6_receipt_sha256": RESTART_R6_EQUIVALENCE_SHA256,
+            "r6_exceptions": RESTART_R6_EXCEPTIONS,
+            "guard_fix": {
+                "receipt_sha256": RESTART_GUARD_FIX_SHA256,
+                "receipt_state": "verified_exact_esrch_guard_fix_only",
+                "parent_commit": PRODUCER_COMMIT,
+                "main_fix_commit": "6a67516",
+                "before_sha256": OLD_GUARD_SHA256,
+                "after_sha256": RESTART_GUARD_SHA256,
+                "semantic_change": GUARD_FIX_SEMANTIC_CHANGE,
+                "root_validation": GUARD_FIX_ROOT_VALIDATION,
+                "prior_failure": AUDIT_DIRECTORY / "root_alignment_failure_verification_01.json",
+                "history": (
+                    ("r6_sha256", R6_COMMIT, OLD_GUARD_SHA256),
+                    ("original_producer_sha256", PRODUCER_COMMIT, OLD_GUARD_SHA256),
+                    ("restart_producer_sha256", RESTART_PRODUCER_COMMIT, RESTART_GUARD_SHA256),
+                ),
+            },
+        },
+        PIDFD_RESTART_PRODUCER_COMMIT: {
+            "name": "restart_after_pidfd_fix_20261022",
+            "audit_directory": PIDFD_RESTART_AUDIT_DIRECTORY,
+            "live_start_states": ("R", "S", "D"),
+            "r6_receipt_sha256": PIDFD_RESTART_R6_EQUIVALENCE_SHA256,
+            "r6_exceptions": PIDFD_RESTART_R6_EXCEPTIONS,
+            "guard_fix": {
+                "receipt_sha256": PIDFD_RESTART_GUARD_FIX_SHA256,
+                "receipt_state": "verified_exact_pidfd_guard_fix_only",
+                "parent_commit": RESTART_PRODUCER_COMMIT,
+                "main_fix_commit": "edb9f43",
+                "before_sha256": RESTART_GUARD_SHA256,
+                "after_sha256": PIDFD_RESTART_GUARD_SHA256,
+                "semantic_change": PIDFD_GUARD_FIX_SEMANTIC_CHANGE,
+                "root_validation": PIDFD_GUARD_FIX_ROOT_VALIDATION,
+                "prior_failure": RESTART_AUDIT_DIRECTORY / "baseline_root_failure_verification_01.json",
+                "history": (
+                    ("r6_sha256", R6_COMMIT, OLD_GUARD_SHA256),
+                    ("original_producer_sha256", PRODUCER_COMMIT, OLD_GUARD_SHA256),
+                    ("parent_producer_sha256", RESTART_PRODUCER_COMMIT, RESTART_GUARD_SHA256),
+                    ("restart_producer_sha256", PIDFD_RESTART_PRODUCER_COMMIT, PIDFD_RESTART_GUARD_SHA256),
+                ),
+            },
+        },
+    }
+    profile = restarted_profiles.get(commit)
+    if profile is None:
+        raise CompletionLeafError("producer commit is not an explicitly supported A33 source")
+    return {
+        "commit": commit,
+        "audit_directory": profile["audit_directory"],
+        "r6_current_commit": commit,
+        "r6_receipt_sha256": profile["r6_receipt_sha256"],
+        "r6_purpose": RESTART_R6_PURPOSE,
+        "r6_exceptions": profile["r6_exceptions"],
+        "r6_file_count": 207,
+        "guard_fix": profile["guard_fix"],
+        "live_start_states": profile["live_start_states"],
+        "guard_fix_exception": True,
+        "name": profile["name"],
+    }
 
 
 def _sha256_file(path: Path) -> str:
@@ -171,26 +252,29 @@ def _git_blob_sha256(root: Path, commit: str, relative_path: str) -> str:
 
 
 def _verify_restart_guard_git_binding(producer_root: Path, producer_commit: str) -> dict[str, str]:
-    if producer_commit != RESTART_PRODUCER_COMMIT:
+    if producer_commit not in {RESTART_PRODUCER_COMMIT, PIDFD_RESTART_PRODUCER_COMMIT}:
         return {}
-    r6_guard_sha = _git_blob_sha256(producer_root, R6_COMMIT, GUARD_FIX_FILE)
-    original_guard_sha = _git_blob_sha256(producer_root, PRODUCER_COMMIT, GUARD_FIX_FILE)
-    restart_guard_sha = _git_blob_sha256(producer_root, producer_commit, GUARD_FIX_FILE)
-    _require(r6_guard_sha == OLD_GUARD_SHA256 and original_guard_sha == OLD_GUARD_SHA256
-             and restart_guard_sha == RESTART_GUARD_SHA256,
-             "producer guard source does not match the separately verified ESRCH-only repair")
-    return {
-        "r6_sha256": r6_guard_sha,
-        "original_producer_sha256": original_guard_sha,
-        "restart_producer_sha256": restart_guard_sha,
-    }
+    profile = _producer_profile(producer_commit)
+    guard_fix = profile["guard_fix"]
+    if guard_fix is None:
+        return {}
+    verified: dict[str, str] = {}
+    for key, commit, expected_sha in guard_fix["history"]:
+        observed_sha = _git_blob_sha256(producer_root, commit, GUARD_FIX_FILE)
+        _require(observed_sha == expected_sha,
+                 "producer guard source does not match the separately verified guard-only repair")
+        verified[key] = observed_sha
+    return verified
 
 
 def _verify_restart_guard_receipt(
     audit_root: Path,
     storage_root: Path,
     r6_receipt: Mapping[str, Any],
+    profile: Mapping[str, Any],
 ) -> tuple[Path, str, dict[str, Any]]:
+    guard_fix = profile["guard_fix"]
+    _require(isinstance(guard_fix, Mapping), "producer profile has no guard-fix proof binding")
     binding = r6_receipt.get("guard_fix")
     expected_path = audit_root / "guard_fix_source_verification_01.json"
     _require(isinstance(binding, Mapping) and set(binding) == {"path", "sha256"}
@@ -198,27 +282,27 @@ def _verify_restart_guard_receipt(
              == expected_path,
              "restart R6 proof does not bind its separate guard-fix receipt")
     digest = _sha256_value(binding.get("sha256"), "guard-fix source receipt SHA-256")
-    _require(digest == RESTART_GUARD_FIX_SHA256,
-             "guard-fix source receipt SHA-256 differs from the verified restart artifact")
+    _require(digest == guard_fix["receipt_sha256"],
+             "guard-fix source receipt SHA-256 differs from the verified producer artifact")
     receipt = _read_json(expected_path, expected_sha256=digest, max_bytes=1024**2)
-    prior_failure = (storage_root / AUDIT_DIRECTORY / "root_alignment_failure_verification_01.json").resolve()
+    prior_failure = (storage_root / guard_fix["prior_failure"]).resolve()
     expected = {
-        "state": "verified_exact_esrch_guard_fix_only",
-        "producer_commit": RESTART_PRODUCER_COMMIT,
-        "parent_producer_commit": PRODUCER_COMMIT,
-        "main_fix_commit": "6a67516",
+        "state": guard_fix["receipt_state"],
+        "producer_commit": profile["commit"],
+        "parent_producer_commit": guard_fix["parent_commit"],
+        "main_fix_commit": guard_fix["main_fix_commit"],
         "guard_file": GUARD_FIX_FILE,
-        "before_sha256": OLD_GUARD_SHA256,
-        "after_sha256": RESTART_GUARD_SHA256,
-        "semantic_change": GUARD_FIX_SEMANTIC_CHANGE,
-        "root_validation": GUARD_FIX_ROOT_VALIDATION,
+        "before_sha256": guard_fix["before_sha256"],
+        "after_sha256": guard_fix["after_sha256"],
+        "semantic_change": guard_fix["semantic_change"],
+        "root_validation": guard_fix["root_validation"],
         "forward_model_training_and_evaluation_source_changed": False,
         "no_prior_model_weights_reused": True,
         "prior_failure": str(prior_failure),
     }
     _require(set(receipt) == set(expected)
              and all(receipt.get(key) == value for key, value in expected.items()),
-             "guard-fix receipt does not prove the exact tested ESRCH-only producer repair")
+             "guard-fix receipt does not prove the exact tested producer repair")
     _require(prior_failure.is_file() and not prior_failure.is_symlink(),
              "guard-fix receipt does not point to the retained prior failure verification")
     return expected_path, digest, receipt
@@ -237,8 +321,9 @@ def _verify_r6_equivalence_receipt(
              == expected_path,
              "registration R6 equivalence receipt path is not the fixed A33 source proof")
     digest = _sha256_value(binding.get("sha256"), "registered R6 equivalence SHA-256")
-    if profile["guard_fix_exception"]:
-        _require(digest == RESTART_R6_EQUIVALENCE_SHA256,
+    guard_fix = profile["guard_fix"]
+    if guard_fix is not None:
+        _require(digest == profile["r6_receipt_sha256"],
                  "restart R6 source-equivalence SHA-256 differs from the verified artifact")
     receipt = _read_json(expected_path, expected_sha256=digest, max_bytes=1024**2)
     files = receipt.get("files")
@@ -253,24 +338,24 @@ def _verify_r6_equivalence_receipt(
                      for item in files.values()),
              "registered R6 source-equivalence proof is incomplete or differs from the A33 producer")
     guard_proof = None
-    if profile["guard_fix_exception"]:
+    if guard_fix is not None:
         _require(set(receipt) == {
             "state", "previous_commit", "current_commit", "current_source", "purpose",
             "not_full_epoch_measurement_or_model_result", "files", "exceptions", "guard_fix",
         }
                  and receipt.get("current_source") == str(expected_source_root)
-                 and receipt.get("purpose") == RESTART_R6_PURPOSE
+                 and receipt.get("purpose") == profile["r6_purpose"]
                  and receipt.get("not_full_epoch_measurement_or_model_result") is True
-                 and len(files) == 207 and GUARD_FIX_FILE not in files
-                 and receipt.get("exceptions") == list(RESTART_R6_EXCEPTIONS),
+                 and len(files) == profile["r6_file_count"] and GUARD_FIX_FILE not in files
+                 and receipt.get("exceptions") == list(profile["r6_exceptions"]),
                  "restart R6 proof has an unexpected file count or exception scope")
         guard_path, guard_sha, guard_proof = _verify_restart_guard_receipt(
-            audit_root, storage_root, receipt,
+            audit_root, storage_root, receipt, profile,
         )
         guard_proof = {"path": str(guard_path), "sha256": guard_sha, "document": guard_proof}
     else:
-        _require(receipt.get("exceptions") == list(ORIGINAL_R6_EXCEPTIONS)
-                 and "guard_fix" in receipt and receipt.get("guard_fix") is None,
+        _require(receipt.get("exceptions") == list(profile["r6_exceptions"])
+                 and receipt.get("guard_fix") is None,
                  "original producer R6 proof has unexpected exceptions or a guard-fix binding")
     return expected_path, digest, receipt, guard_proof
 
@@ -1025,7 +1110,7 @@ def _verify_formal_terminal_chain(
              and start.get("admission_sha256") == admission_sha
              and start_identity.get("pid") == main["pid"]
              and start_identity.get("starttime") == main["starttime"]
-             and start_identity.get("state") == "R"
+             and start_identity.get("state") in profile["live_start_states"]
              and start.get("argv") == admission.get("argv")
              and start.get("runtime_config_sha256") == runtime.get("sha256")
              and start_environment.get("CUDA_VISIBLE_DEVICES") == gpu.get("uuid")
@@ -1261,8 +1346,7 @@ def _verify_run_evidence(
         "run_root": str(run_root),
         "manifest": {"path": str(manifest_path), "sha256": manifest_sha},
         "source": {"root": str(producer_root), "commit": args.producer_source_commit,
-                   "profile": "restart_after_proc_fix_20261021"
-                   if profile["guard_fix_exception"] else "original_formal_run"},
+                   "profile": profile["name"]},
         "source_config": {"path": str(source_path), "sha256": source_sha},
         "runtime_config": {"path": str(runtime_path), "sha256": runtime_sha},
         "status": {"path": str(status_path), "sha256": _sha256_file(status_path),

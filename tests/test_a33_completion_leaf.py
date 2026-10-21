@@ -338,13 +338,18 @@ def _completion_chain_fixture(
     monkeypatch,
     *,
     state="Z",
+    start_state="R",
     include_terminal=True,
+    terminal_state="leaf_exited_pending_completion_audit",
+    terminal_exit_code=0,
     wrong_guard_pid=False,
     dispatch_state=None,
     producer_commit=None,
     bad_guard_prior_failure=False,
     old_guard_fix=False,
+    omit_old_guard_fix=False,
     extra_old_exception=False,
+    extra_restart_exception=False,
 ):
     producer_commit = producer_commit or leaf.PRODUCER_COMMIT
     profile = leaf._producer_profile(producer_commit)
@@ -374,6 +379,7 @@ def _completion_chain_fixture(
         "files": {"train_align.py": {"r6_sha256": "e" * 64, "current_sha256": "e" * 64, "identical": True}},
     }
     if profile["guard_fix_exception"]:
+        guard_fix = profile["guard_fix"]
         r6_document["files"] = {
             f"runtime_file_{index:03d}.py": {
                 "r6_sha256": f"{index:064x}", "current_sha256": f"{index:064x}", "identical": True,
@@ -383,36 +389,49 @@ def _completion_chain_fixture(
         r6_document["current_source"] = str(producer_root)
         r6_document["purpose"] = leaf.RESTART_R6_PURPOSE
         r6_document["not_full_epoch_measurement_or_model_result"] = True
-        old_failure_path = storage_root / leaf.AUDIT_DIRECTORY / "root_alignment_failure_verification_01.json"
-        _write_json(old_failure_path, {"state": "verified_prior_alignment_failure"})
+        prior_failure_path = storage_root / guard_fix["prior_failure"]
+        _write_json(prior_failure_path, {"state": "verified_prior_alignment_failure"})
         guard_fix_path = audit_root / "guard_fix_source_verification_01.json"
         _write_json(guard_fix_path, {
-            "state": "verified_exact_esrch_guard_fix_only",
-            "producer_commit": leaf.RESTART_PRODUCER_COMMIT,
-            "parent_producer_commit": leaf.PRODUCER_COMMIT,
-            "main_fix_commit": "6a67516",
+            "state": guard_fix["receipt_state"],
+            "producer_commit": profile["commit"],
+            "parent_producer_commit": guard_fix["parent_commit"],
+            "main_fix_commit": guard_fix["main_fix_commit"],
             "guard_file": leaf.GUARD_FIX_FILE,
-            "before_sha256": leaf.OLD_GUARD_SHA256,
-            "after_sha256": leaf.RESTART_GUARD_SHA256,
-            "semantic_change": leaf.GUARD_FIX_SEMANTIC_CHANGE,
-            "root_validation": leaf.GUARD_FIX_ROOT_VALIDATION,
+            "before_sha256": guard_fix["before_sha256"],
+            "after_sha256": guard_fix["after_sha256"],
+            "semantic_change": guard_fix["semantic_change"],
+            "root_validation": guard_fix["root_validation"],
             "forward_model_training_and_evaluation_source_changed": False,
             "no_prior_model_weights_reused": True,
             "prior_failure": (
-                "wrong-prior-failure.json" if bad_guard_prior_failure else str(old_failure_path)
+                "wrong-prior-failure.json" if bad_guard_prior_failure else str(prior_failure_path)
             ),
         })
-        r6_document["exceptions"] = list(leaf.RESTART_R6_EXCEPTIONS)
+        r6_document["exceptions"] = list(profile["r6_exceptions"])
+        if extra_restart_exception:
+            r6_document["exceptions"].append("unreviewed guard exception")
         r6_document["guard_fix"] = {"path": str(guard_fix_path), "sha256": _hash(guard_fix_path)}
-        monkeypatch.setattr(leaf, "RESTART_GUARD_FIX_SHA256", _hash(guard_fix_path))
+        guard_sha_name = (
+            "RESTART_GUARD_FIX_SHA256" if producer_commit == leaf.RESTART_PRODUCER_COMMIT
+            else "PIDFD_RESTART_GUARD_FIX_SHA256"
+        )
+        monkeypatch.setattr(leaf, guard_sha_name, _hash(guard_fix_path))
     else:
         r6_document["exceptions"] = list(leaf.ORIGINAL_R6_EXCEPTIONS)
-        r6_document["guard_fix"] = {"unexpected": True} if old_guard_fix else None
+        if old_guard_fix:
+            r6_document["guard_fix"] = {"unexpected": True}
+        elif not omit_old_guard_fix:
+            r6_document["guard_fix"] = None
         if extra_old_exception:
             r6_document["exceptions"].append("unreviewed exception")
     _write_json(r6_path, r6_document)
     if profile["guard_fix_exception"]:
-        monkeypatch.setattr(leaf, "RESTART_R6_EQUIVALENCE_SHA256", _hash(r6_path))
+        r6_sha_name = (
+            "RESTART_R6_EQUIVALENCE_SHA256" if producer_commit == leaf.RESTART_PRODUCER_COMMIT
+            else "PIDFD_RESTART_R6_EQUIVALENCE_SHA256"
+        )
+        monkeypatch.setattr(leaf, r6_sha_name, _hash(r6_path))
     manifest_binding = {"path": str(run_root / "inputs_and_commands.json"), "sha256": "a" * 64}
     source_config = {"path": str(run_root / "source_params.yaml"), "sha256": "b" * 64}
     runtime_config = {"path": str(run_root / "runtime_params.yaml"), "sha256": "c" * 64}
@@ -472,7 +491,7 @@ def _completion_chain_fixture(
     start_path = audit_root / "root_alignment_start_verification_01.json"
     _write_json(start_path, {
         "state": "verified_formal_alignment_entry_running", "admission_sha256": admission_sha,
-        "identity": {"pid": main_pid, "starttime": main_starttime, "state": "R"},
+        "identity": {"pid": main_pid, "starttime": main_starttime, "state": start_state},
         "argv": command,
         "runtime_config_sha256": runtime_config["sha256"],
         "selected_environment": {
@@ -489,7 +508,7 @@ def _completion_chain_fixture(
     terminal_path = audit_root / "alignment_terminal_01.json"
     if include_terminal:
         _write_json(terminal_path, {
-            "state": "leaf_exited_pending_completion_audit", "stage": "alignment42", "exit_code": 0,
+            "state": terminal_state, "stage": "alignment42", "exit_code": terminal_exit_code,
             "guard_receipt": str(guard_path), "guard_receipt_sha256": _hash(guard_path),
             "formal_model_completion_audited": False,
         })
@@ -576,10 +595,63 @@ def test_restart_producer_uses_child_audit_root_and_separate_guard_fix_proof(tmp
         tmp_path / "bad-prior-failure", monkeypatch,
         producer_commit=leaf.RESTART_PRODUCER_COMMIT, bad_guard_prior_failure=True,
     )
-    with pytest.raises(leaf.CompletionLeafError, match="exact tested ESRCH-only producer repair"):
+    with pytest.raises(leaf.CompletionLeafError, match="exact tested producer repair"):
         leaf._verify_formal_terminal_chain(
             malformed_args, storage_root=malformed_storage,
             hostname="a33-host", proc_root=malformed_proc,
+        )
+
+
+@pytest.mark.parametrize("start_state", ("R", "S", "D"))
+def test_pidfd_restart_accepts_live_start_states_with_exact_proof(tmp_path, monkeypatch, start_state):
+    args, storage_root, proc_root, registration_path, _ = _completion_chain_fixture(
+        tmp_path, monkeypatch, producer_commit=leaf.PIDFD_RESTART_PRODUCER_COMMIT,
+        start_state=start_state,
+    )
+    proof = leaf._verify_formal_terminal_chain(
+        args, storage_root=storage_root, hostname="a33-host", proc_root=proc_root,
+    )
+    assert registration_path == (
+        storage_root / leaf.PIDFD_RESTART_AUDIT_DIRECTORY / "alignment_registration_01.json"
+    )
+    assert proof["source_equivalence"]["guard_fix"]["document"]["producer_commit"] == (
+        leaf.PIDFD_RESTART_PRODUCER_COMMIT
+    )
+    assert proof["start_verification"]["path"].endswith("root_alignment_start_verification_01.json")
+
+
+def test_pidfd_restart_rejects_zombie_start_and_unreviewed_exception(tmp_path, monkeypatch):
+    zombie_args, zombie_storage, zombie_proc, _, _ = _completion_chain_fixture(
+        tmp_path / "zombie-start", monkeypatch,
+        producer_commit=leaf.PIDFD_RESTART_PRODUCER_COMMIT, start_state="Z",
+    )
+    with pytest.raises(leaf.CompletionLeafError, match="does not bind the admitted live training PID"):
+        leaf._verify_formal_terminal_chain(
+            zombie_args, storage_root=zombie_storage, hostname="a33-host", proc_root=zombie_proc,
+        )
+
+    bad_args, bad_storage, bad_proc, _, _ = _completion_chain_fixture(
+        tmp_path / "extra-exception", monkeypatch,
+        producer_commit=leaf.PIDFD_RESTART_PRODUCER_COMMIT, extra_restart_exception=True,
+    )
+    with pytest.raises(leaf.CompletionLeafError, match="unexpected file count or exception scope"):
+        leaf._verify_formal_terminal_chain(
+            bad_args, storage_root=bad_storage, hostname="a33-host", proc_root=bad_proc,
+        )
+
+
+@pytest.mark.parametrize("producer_commit", (
+    leaf.PRODUCER_COMMIT,
+    leaf.RESTART_PRODUCER_COMMIT,
+))
+def test_historical_failed_run_terminal_remains_rejected(tmp_path, monkeypatch, producer_commit):
+    args, storage_root, proc_root, _, _ = _completion_chain_fixture(
+        tmp_path, monkeypatch, producer_commit=producer_commit,
+        terminal_state="failed_no_retry", terminal_exit_code=1,
+    )
+    with pytest.raises(leaf.CompletionLeafError, match="GPU terminal receipt is missing, failed"):
+        leaf._verify_formal_terminal_chain(
+            args, storage_root=storage_root, hostname="a33-host", proc_root=proc_root,
         )
 
 
@@ -589,6 +661,14 @@ def test_original_r6_accepts_only_its_two_reviewed_exceptions(tmp_path, monkeypa
         args, storage_root=storage_root, hostname="a33-host", proc_root=proc_root,
     )
     assert proof["source_equivalence"]["guard_fix"] is None
+
+    omitted_args, omitted_storage, omitted_proc, _, _ = _completion_chain_fixture(
+        tmp_path / "missing-guard-fix", monkeypatch, omit_old_guard_fix=True,
+    )
+    omitted_proof = leaf._verify_formal_terminal_chain(
+        omitted_args, storage_root=omitted_storage, hostname="a33-host", proc_root=omitted_proc,
+    )
+    assert omitted_proof["source_equivalence"]["guard_fix"] is None
 
     for name, fixture_kwargs in (
         ("guard-fix", {"old_guard_fix": True}),
@@ -638,8 +718,54 @@ def test_restart_guard_source_equivalence_binds_historical_git_blobs(tmp_path, m
     }
 
     monkeypatch.setattr(leaf, "RESTART_GUARD_SHA256", "f" * 64)
-    with pytest.raises(leaf.CompletionLeafError, match="separately verified ESRCH-only repair"):
+    with pytest.raises(leaf.CompletionLeafError, match="separately verified guard-only repair"):
         leaf._verify_restart_guard_git_binding(root, restart_commit)
+
+
+def test_pidfd_restart_guard_binding_tracks_each_historical_blob(tmp_path, monkeypatch):
+    root = tmp_path / "producer"
+    root.mkdir()
+    _git(root, "init", "-q")
+    _git(root, "config", "user.name", "Synthetic Test")
+    _git(root, "config", "user.email", "synthetic@example.invalid")
+    guard_path = root / leaf.GUARD_FIX_FILE
+    guard_path.parent.mkdir(parents=True)
+    guard_path.write_text("R6 guard\n", encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "R6 guard")
+    r6_commit = _git(root, "rev-parse", "HEAD")
+    old_sha = _hash(guard_path)
+    _git(root, "commit", "--allow-empty", "-qm", "original producer")
+    original_commit = _git(root, "rev-parse", "HEAD")
+    guard_path.write_text("proc-race guard\n", encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "proc-race repair")
+    restart_commit = _git(root, "rev-parse", "HEAD")
+    restart_sha = _hash(guard_path)
+    guard_path.write_text("pidfd-race guard\n", encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "pidfd-race repair")
+    pidfd_commit = _git(root, "rev-parse", "HEAD")
+    pidfd_sha = _hash(guard_path)
+
+    monkeypatch.setattr(leaf, "R6_COMMIT", r6_commit)
+    monkeypatch.setattr(leaf, "PRODUCER_COMMIT", original_commit)
+    monkeypatch.setattr(leaf, "RESTART_PRODUCER_COMMIT", restart_commit)
+    monkeypatch.setattr(leaf, "PIDFD_RESTART_PRODUCER_COMMIT", pidfd_commit)
+    monkeypatch.setattr(leaf, "OLD_GUARD_SHA256", old_sha)
+    monkeypatch.setattr(leaf, "RESTART_GUARD_SHA256", restart_sha)
+    monkeypatch.setattr(leaf, "PIDFD_RESTART_GUARD_SHA256", pidfd_sha)
+    proof = leaf._verify_restart_guard_git_binding(root, pidfd_commit)
+    assert proof == {
+        "r6_sha256": old_sha,
+        "original_producer_sha256": old_sha,
+        "parent_producer_sha256": restart_sha,
+        "restart_producer_sha256": pidfd_sha,
+    }
+
+    monkeypatch.setattr(leaf, "PIDFD_RESTART_GUARD_SHA256", "f" * 64)
+    with pytest.raises(leaf.CompletionLeafError, match="separately verified guard-only repair"):
+        leaf._verify_restart_guard_git_binding(root, pidfd_commit)
 
 
 def test_run_evidence_binds_registration_runtime_config_inputs_and_pending_runner_status(tmp_path, monkeypatch):
