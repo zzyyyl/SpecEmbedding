@@ -2,7 +2,7 @@
 
 ## 状态与预期决定
 
-状态：**原训练及首次恢复均已停止；修复后的隔离CPU准备已通过，fresh parent阶段已派发，尚未开始A33重跑；暂无最终结果**。
+状态：**隔离重跑已进入Stage2，完整输入、fresh parent和实际CUDA入口均已核验；尚未完成最终选优与审计，暂无最终结果**。
 2026-10-19开始的详细OOM报告、参数候选、分阶段预算及可启动验收清单集中于
 [硬件恢复报告](analysis/a33_oom_hardware_recovery_20261019.md)。旧主机RAM事故具体分配路径
 没有确定，旧A33 CUDA测量成功不能替代新配置验收；原两倍成本筛选线未通过的证据保留，
@@ -58,11 +58,12 @@ parent checkpoint SHA-256为`dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641ee
 已重新核验该权重SHA、原选择文件SHA及A12完成审计—独立复核—晋升决定的绑定；
 已再次绑定到本次输入清单，不能只核对文件存在。
 
-已中断的20261020运行fresh A12使用同一epoch22权重、seed42、完整19,423条Mass验证query及候选编码
-batch512重新评价，Top-1/5/10/20分别为17.3557%/40.7558%/55.6866%/67.5900%，
-MRR为0.292742。以上均来自同一checkpoint的本轮评价，后续比较使用这些fresh指标；
-不是A33成绩或测试成绩。来源为正式运行根`baseline_validation/metrics.json`与
-`baseline_epoch000.pt`，CPU审计和独立核验为正式审计根`root_pretrain_verification_01.json`。
+当前20261022_r3运行fresh A12使用同一epoch22权重、seed42、完整19,423条Mass验证query
+及候选编码batch512重新评价，Top-1/5/10/20分别为17.3815%/40.8382%/55.7123%/67.6106%，
+MRR为0.293079。以上来自同一checkpoint的本次评价，后续比较只使用本次fresh指标，
+不混用中断运行的数值；不是A33成绩或测试成绩。来源为r3运行根
+`baseline_validation/metrics.json`和`baseline_epoch000.pt`，已完成CPU排名审计和训练前复查，
+独立核验为r3审计子根`root_pretrain_verification_01.json`。旧评估保留于各自原始目录。
 
 从随机初始化训练两塔，seed42；A12权重只用于本轮fresh parent完整重编码比较。
 构造时先复现fresh A12的初始化顺序，在隔离随机状态中构造新分子塔，保留谱图塔、
@@ -240,30 +241,28 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 
 | 工件 | 位置与生成状态 |
 | --- | --- |
-| 正式固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-formal-20261020-r1/`，commit `e9130a84536ce029e05b5c16d062dafa1d984182`；`source_equivalence_01.json`核验208个既有运行时文件与R6相同，新增编排入口单独验收 |
+| 正式固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-formal-20261022-r3/`，commit `7412b7def52e9f7887a2eba380b342e5f6ca81bd`；207个运行时文件与R6相同，guard修复另行验收 |
 | 当前完整资源复验 | 源码`/data1/zyl/repos/SpecEmbedding-a33-fullphase-off-20261020-r2/`（`45164ba`）；配置及runtime `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-fullphase-off-r2/` |
 | 当前资源审计 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_recovery_20261019/full_phase_06/graphormer_phase_resource_manifest.json`、同审计根`root_full_phase_verification_06.json`；完整路径地图见恢复报告 |
-| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，基础设施失败后保留；不覆盖或原目录重试 |
+| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261022_r3_topk256/`，当前训练中 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
 | fresh parent | 运行根下`baseline_validation/metrics.json`、`baseline_epoch000.pt`；CPU审计与训练前复查已完成，独立核验为正式审计根`root_pretrain_verification_01.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
 | 历史输入/资源预检 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
-| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；`alignment_registration_01.json`、`alignment_dispatch_01.json`、`alignment_guard_01/`、`root_alignment_start_verification_01.json`；CPU/fresh parent回执同根，最终决定尚未生成 |
-| 正式配置与可写缓存 | `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-a33-formal-r1/`；CPU/runtime及GPU各阶段runtime独立绑定于正式审计根，不复用资源测量runtime |
+| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/`；`alignment_registration_01.json`、`alignment_dispatch_01.json`、`alignment_guard_01/`、`root_alignment_start_verification_01.json`；CPU/fresh parent回执同根，最终决定尚未生成 |
+| 正式配置与可写缓存 | `/data1/zyl/SpecEmbedding/graphormer_recovery/20261022-a33-formal-r3/`；CPU/runtime及GPU各阶段runtime独立绑定于正式审计子根 |
+| 失败运行保留 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`和`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261021_r2_topk256/`；故障证据见下文，不复用或覆盖 |
 
-当前决定：用户已在当前目标中接受上述估计成本，正式Stage2曾启动，现因基础设施异常中断；
-不继续扩展本轮扫描。正式运行根预登记为
-`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，
-独立审计根为`/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；
-新配置、完整CPU输入、fresh A12和训练前复查均已完成并核验；正式入口的固定argv、
-CUDA UUID、完整train/val计数、runtime与继承共享锁均已独立确认，不复用旧资源输出。
-已完成部分完整epoch，但尚无最终选优与完成审计，不以启动或部分训练代替模型结果。正式runner已实现
+当前决定：在用户已接受成本的目标内，从修复后的741生产版本完成同一A33；不扩展模型扫描。
+本次r3完整CPU输入、fresh A12和训练前复查均通过；`root_alignment_start_verification_01.json`
+核验真实Stage2入口、源码argv、CUDA UUID、完整train/val计数、runtime与继承共享锁。
+原中断运行全部保留，本轮尚无最终选优与完成审计，不以启动或部分训练代替模型结果。正式runner已实现
 可选共享GPU claim及子进程继承锁，合成子进程测试覆盖异常与互斥；用法见
 [GPU入口说明](docs/gpu_tmux_monitor_zh.md)。正式启动须使用包含此实现的新固定源码并
 显式启用共享锁；已退出预检的源码、锁、请求和工件保留，不复用原运行目录。
 完成审计另需严格核对新增原图缓存来源与完成回执；独立审计适配已实现，缓存来源修复
-为`7ef10b2`，隔离完成入口为`ccc0529`，79项定向测试及Ruff通过。固定审计源码位于
-`/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261020-r1/`；对252个运行时Python
+为`7ef10b2`，当前入口适配为`e5b6740`，89项定向测试及Ruff通过。固定审计源码位于
+`/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261022-r3/`；对252个运行时Python
 文件的来源比较已通过，仅允许已列明的审计差异，不修改活跃源码或放宽采样/身份校验。
 这些是实现和源码核验，真实完成审计尚未执行。当前无A33最终模型指标、
 正式训练完成审计或晋升决定。
@@ -279,7 +278,8 @@ CUDA UUID、完整train/val计数、runtime与继承共享锁均已独立确认�
 这些审计不与本项训练同时运行；启动前仍复查主机/共享cgroup余量及实际保护，
 输入、限额或来源不符即暂缓。审计通过不直接代表晋升，冻结验证决定后再补测完整test。
 
-本次正式运行的基础设施故障集中证据为正式审计根
+中断的20261020运行的故障证据位于原审计根
+`/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`：
 `alignment_terminal_01.json`、`alignment_guard_01/receipt.json`、
 `root_alignment_failure_verification_01.json`；原status已完整备份后更正为failed。
 guard在扫描已消失PID的`/proc/PID/stat`时收到ESRCH，未按进程消失处理，导致任务终止；
@@ -348,10 +348,13 @@ RAM8–16 GiB、显存9–14 GiB、10–30分钟，训练/验证/重载RAM8–16
 不改变张量形状/缓存/worker或训练工作量，无额外模型吞吐提速主张。
 任务RSS24 GiB、主机余量321 GiB、helper4×8 GiB、GPU0的20,000 MiB准入、120秒
 稳定及共享claim均不变；启动前重新核验余量、进程身份、源码/输入与完整CPU预检。
+helper绑定前的继承瞬态沿用硬件报告的80 GiB名义DATA合计，加系统128 GiB和控制/其他
+CPU32 GiB规划；321 GiB准入更保守，仍非总RAM硬限制。实际主机和共享cgroup余量见
+`host_before_alignment_01.json`，不能把worker8 GiB角色限额当作fork起即生效。
 独立审计适配准备可并行进行，任何正式阶段未验收不接续，不把已有两次失败写成完成。
-该运行CPU五阶段已由`root_cpu_verification_01.json`独立核验，输入、完整计数、身份及
-保护回执通过；fresh parent的单次请求、资源复查及终态入口分别为该审计子根下
-`baseline_registration_01.json`、`host_before_baseline_01.json`、`baseline_terminal_01.json`。
+该运行CPU五阶段已由`root_cpu_verification_01.json`独立核验；fresh parent及训练前检查
+由`root_pretrain_verification_01.json`核验通过。实际模型入口的身份、argv、CUDA和claim
+核验见`root_alignment_start_verification_01.json`；正式训练正在运行，尚无最终审计/决定。
 等待复用既有只读子代理，不重复监测或派发。新匹配审计源码为
 `/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261022-r3/`，commit `e5b6740`，
 89项审计定向测试及252个运行时文件的生产/审计来源比较已通过；真实完成审计仍未执行。
