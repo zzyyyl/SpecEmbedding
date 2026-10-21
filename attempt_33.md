@@ -2,7 +2,7 @@
 
 ## 状态与预期决定
 
-状态：**正式训练因保护进程的/proc读取异常中断，基础设施修复中；尚未完成最终选优与审计，暂无最终结果**。
+状态：**原训练因保护进程的/proc读取异常中断；修复已验收，独立重跑准备中、尚未派发；暂无最终结果**。
 2026-10-19开始的详细OOM报告、参数候选、分阶段预算及可启动验收清单集中于
 [硬件恢复报告](analysis/a33_oom_hardware_recovery_20261019.md)。旧主机RAM事故具体分配路径
 没有确定，旧A33 CUDA测量成功不能替代新配置验收；原两倍成本筛选线未通过的证据保留，
@@ -293,3 +293,29 @@ CUDA OOM，不把监测器中断当成模型失败/不晋升结论。
 allocated/reserved峰约11.82/15.24 GiB。末次任务树采样RSS约9.67 GiB，低于24 GiB停止线，
 不能把末次值当全程峰。后续资源复核须将显存预算提高至11–18 GiB并保留20,000 MiB准入，
 而非继续沿用启动时9–14 GiB估计；修复、必要测试及新的独立启动核验完成前不派发。
+
+ESRCH最小修复`6a67516`已通过44项保护专项测试及Ruff，正常完成与异常清理的注入测试
+均通过；没有修改预算、权限错误拒绝或清理期限，不能据此宣称旧失败清理已成功。
+在既有接受成本、完成训练及评价的目标内准备同一A33的独立重跑，不增加模型尝试。
+原checkpoint只保存模型张量，不含优化器、调度及随机状态，不能从中途等价续训；
+新运行按原seed42从头训练两塔，A12仍只作fresh parent，不以中途指标改变配方。
+
+新生产源码为`/data1/zyl/repos/SpecEmbedding-a33-formal-20261021-r2/`，commit
+`829e6aa06eb2a44d5d4d1cd8915af99b0bc13d3b`；它与原e913生产版本只差上述保护修复和测试。
+预登记新运行根`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261021_r2_topk256/`，
+独立审计子根`/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_proc_fix_20261021/`，
+配置/缓存根`/data1/zyl/SpecEmbedding/graphormer_recovery/20261021-a33-formal-r2/`；旧目录全保留。
+审计子根`source_equivalence_01.json`核验207个既有运行时文件与R6相同，模型完整资源
+来源所列20个文件全部覆盖；看门狗差异另由`guard_fix_source_verification_01.json`绑定，
+不冒充全部运行时代码相同。
+
+新启动预算：准备/导入与CPU审计各RAM8–16 GiB、CUDA禁用、1–30分钟，AS32 GiB/
+DATA16 GiB，单阶段1800秒；fresh A12验证RAM8–16 GiB、显存9–14 GiB、10–30分钟。
+训练/完整验证/保存重载各RAM8–16 GiB、显存11–18 GiB，依据上次完整轮实测及尾部余量；
+暂估每轮1.1–1.5小时、最大100轮110–150小时，旧中断28.26小时为已发生成本，不隐去。
+完整新周期仍未测，排队、冷启动、fresh parent及最终审计另计，早停不保证；不将
+新时长范围当作优化提速。workers0、线程1、关系LRU各64 MiB、原图LRU各10,000、
+batch128及16负例不变；CPU/训练阶段继续任务RSS停止线24 GiB、主机余量321 GiB、
+helper最多4个且DATA8 GiB；GPU阶段AS64 TiB/DATA16 GiB，单卡0、空闲20,000 MiB、
+连续120秒并持有claim。启动前重新复查主机/共享cgroup余量、原任务退出及GPU进程；
+不并行新增训练，任何缺项仍不派发，不覆写/复用旧失败输出，不在脚本中自动重试。
