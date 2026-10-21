@@ -2,7 +2,7 @@
 
 ## 状态与预期决定
 
-状态：**原训练及首次恢复均已停止；stat/pidfd竞态修复已通过保护专项验收，新的隔离恢复准备中、尚未派发；暂无最终结果**。
+状态：**原训练及首次恢复均已停止；修复后的隔离CPU准备已通过，fresh parent阶段已派发，尚未开始A33重跑；暂无最终结果**。
 2026-10-19开始的详细OOM报告、参数候选、分阶段预算及可启动验收清单集中于
 [硬件恢复报告](analysis/a33_oom_hardware_recovery_20261019.md)。旧主机RAM事故具体分配路径
 没有确定，旧A33 CUDA测量成功不能替代新配置验收；原两倍成本筛选线未通过的证据保留，
@@ -334,7 +334,7 @@ helper最多4个且DATA8 GiB；GPU阶段AS64 TiB/DATA16 GiB，单卡0、空闲20
 `/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261022-r2/`，模型代码与829生产版本的
 来源比较已通过。这些仍是实现核验，不能审计失败的运行或替代最终模型结果。
 
-下一次隔离恢复预登记：生产源码`/data1/zyl/repos/SpecEmbedding-a33-formal-20261022-r3/`，
+当前隔离恢复：生产源码`/data1/zyl/repos/SpecEmbedding-a33-formal-20261022-r3/`，
 commit `7412b7def52e9f7887a2eba380b342e5f6ca81bd`，相对829生产版本只增加上述pidfd保护
 修复及测试；模型/采样/训练配方、所有数据及选优规则不变，仍随机seed42从头训练。
 新运行根`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261022_r3_topk256/`，
@@ -349,3 +349,9 @@ RAM8–16 GiB、显存9–14 GiB、10–30分钟，训练/验证/重载RAM8–16
 任务RSS24 GiB、主机余量321 GiB、helper4×8 GiB、GPU0的20,000 MiB准入、120秒
 稳定及共享claim均不变；启动前重新核验余量、进程身份、源码/输入与完整CPU预检。
 独立审计适配准备可并行进行，任何正式阶段未验收不接续，不把已有两次失败写成完成。
+该运行CPU五阶段已由`root_cpu_verification_01.json`独立核验，输入、完整计数、身份及
+保护回执通过；fresh parent的单次请求、资源复查及终态入口分别为该审计子根下
+`baseline_registration_01.json`、`host_before_baseline_01.json`、`baseline_terminal_01.json`。
+等待复用既有只读子代理，不重复监测或派发。新匹配审计源码为
+`/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261022-r3/`，commit `e5b6740`，
+89项审计定向测试及252个运行时文件的生产/审计来源比较已通过；真实完成审计仍未执行。
