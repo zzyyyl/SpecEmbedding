@@ -598,7 +598,7 @@ def _sentinel_main() -> None:
             raise MemoryBudgetError("sentinel payload PID/starttime changed before readiness")
         payload_pidfd = _pidfd_open(payload_identity, proc)
         payload_owned = OwnedProcess(payload_identity, "main", payload_pidfd)
-        _require_pidfd_for_atomic_signal(payload_owned, "payload watched by sentinel")
+        _require_pidfd_for_atomic_signal(payload_owned, "payload watched by sentinel", proc)
         stage = "verify initial heartbeat"
         heartbeat = _read_sentinel_heartbeat(heartbeat_path)
         _validate_sentinel_heartbeat(
@@ -900,29 +900,57 @@ def _send_pidfd_signal(pidfd: int, sig: int) -> None:
     )
 
 
+def _process_disappearance_error(error: OSError) -> bool:
+    return isinstance(error, ProcessLookupError) or error.errno == errno.ESRCH
+
+
+def _original_identity_is_gone(identity: ProcessIdentity, proc: LinuxProcReader) -> bool:
+    """Confirm that an ESRCH race ended or replaced the originally observed process."""
+
+    try:
+        current = proc.read_identity(identity.pid)
+    except ProcessGone:
+        return True
+    return not _identity_matches(current, identity) or current.state == "Z"
+
+
 def _pidfd_open(identity: ProcessIdentity, proc: LinuxProcReader) -> Optional[int]:
     if not callable(getattr(os, "pidfd_open", None)) and _pidfd_open_syscall_number() is None:
         return None
-    fd: Optional[int] = None
+    before = proc.read_identity(identity.pid)
+    if not _identity_matches(before, identity) or before.state == "Z":
+        raise ProcessGone("PID %d no longer has the observed identity" % identity.pid)
     try:
-        before = proc.read_identity(identity.pid)
-        if not _identity_matches(before, identity):
-            return None
         fd = _open_pidfd(identity.pid)
-        after = proc.read_identity(identity.pid)
-        if not _identity_matches(after, identity):
-            return None
-        result = fd
-        fd = None
-        return result
-    except (OSError, ProcessGone, MemoryBudgetError):
-        return None
-    finally:
-        if fd is not None:
+    except OSError as error:
+        if _process_disappearance_error(error):
             try:
-                os.close(fd)
-            except OSError:
-                pass
+                gone = _original_identity_is_gone(identity, proc)
+            except MemoryBudgetError as verification_error:
+                raise MemoryBudgetError(
+                    "cannot reverify PID %d after pidfd_open ESRCH: %s"
+                    % (identity.pid, verification_error)
+                ) from error
+            if gone:
+                raise ProcessGone("PID %d exited or was reused during pidfd_open" % identity.pid) from error
+            raise MemoryBudgetError(
+                "pidfd_open returned ESRCH for still-live PID %d" % identity.pid
+            ) from error
+        raise MemoryBudgetError(
+            "cannot open pidfd for PID %d: %s" % (identity.pid, error)
+        ) from error
+
+    try:
+        after = proc.read_identity(identity.pid)
+        if not _identity_matches(after, identity) or after.state == "Z":
+            raise ProcessGone("PID %d changed identity during pidfd_open" % identity.pid)
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return fd
 
 
 def _pidfd_atomic_support() -> bool:
@@ -946,7 +974,9 @@ def _pidfd_atomic_support() -> bool:
     return can_open and can_signal
 
 
-def _require_pidfd_for_atomic_signal(owned: OwnedProcess, role: str) -> None:
+def _require_pidfd_for_atomic_signal(
+    owned: OwnedProcess, role: str, proc: Optional[LinuxProcReader] = None
+) -> None:
     if not _pidfd_atomic_support():
         return
     if owned.pidfd is None:
@@ -956,6 +986,23 @@ def _require_pidfd_for_atomic_signal(owned: OwnedProcess, role: str) -> None:
     try:
         _send_pidfd_signal(owned.pidfd, 0)
     except (OSError, ValueError) as error:
+        if (
+            isinstance(error, OSError)
+            and _process_disappearance_error(error)
+            and proc is not None
+        ):
+            try:
+                gone = _original_identity_is_gone(owned.identity, proc)
+            except MemoryBudgetError as verification_error:
+                raise MemoryBudgetError(
+                    "cannot reverify owned %s PID %d after pidfd signal-0 ESRCH: %s"
+                    % (role, owned.identity.pid, verification_error)
+                ) from error
+            if gone:
+                raise ProcessGone(
+                    "owned %s PID %d exited or was reused during pidfd signal-0"
+                    % (role, owned.identity.pid)
+                ) from error
         raise MemoryBudgetError(
             "pidfd signal-0 probe failed for owned %s PID %d: %s"
             % (role, owned.identity.pid, error)
@@ -981,6 +1028,8 @@ def _signal_owned(
         return "identity-unreadable"
     if not _identity_matches(current, owned.identity):
         return "pid-reused-or-identity-changed"
+    if current.state == "Z":
+        return "already-gone"
     try:
         use_pidfd = _pidfd_atomic_support()
     except MemoryBudgetError:
@@ -997,11 +1046,24 @@ def _signal_owned(
             # read is the strongest available unprivileged guard.
             os.kill(owned.identity.pid, sig)
         return "signalled"
-    except ProcessLookupError:
+    except ProcessGone:
         return "already-gone"
+    except ProcessLookupError as error:
+        try:
+            if _original_identity_is_gone(owned.identity, proc):
+                return "already-gone"
+        except MemoryBudgetError as verification_error:
+            return "signal-error:cannot reverify identity after ESRCH: %s" % verification_error
+        return "signal-error:%s" % error
+    except MemoryBudgetError as error:
+        return "signal-error:%s" % error
     except OSError as error:
-        if error.errno == errno.ESRCH:
-            return "already-gone"
+        if _process_disappearance_error(error):
+            try:
+                if _original_identity_is_gone(owned.identity, proc):
+                    return "already-gone"
+            except MemoryBudgetError as verification_error:
+                return "signal-error:cannot reverify identity after ESRCH: %s" % verification_error
         return "signal-error:%s" % error
 
 
@@ -1343,7 +1405,7 @@ class _Supervisor:
         self.root_owned = OwnedProcess(bootstrap_identity, "main")
         self._known_owned.add(bootstrap_identity.key())
         self.root_owned.pidfd = _pidfd_open(bootstrap_identity, self.proc)
-        _require_pidfd_for_atomic_signal(self.root_owned, "main payload")
+        _require_pidfd_for_atomic_signal(self.root_owned, "main payload", self.proc)
         for fd_name in ("bootstrap_permit_fd", "bootstrap_handshake_fd", "registration_write_fd"):
             fd = getattr(self, fd_name)
             if fd is not None:
@@ -1467,7 +1529,7 @@ class _Supervisor:
                 raise MemoryBudgetError("could not verify sentinel PID/starttime before readiness")
             self.sentinel_owned = OwnedProcess(sentinel_identity, "heartbeat_sentinel")
             self.sentinel_owned.pidfd = _pidfd_open(sentinel_identity, self.proc)
-            _require_pidfd_for_atomic_signal(self.sentinel_owned, "heartbeat sentinel")
+            _require_pidfd_for_atomic_signal(self.sentinel_owned, "heartbeat sentinel", self.proc)
             readable, _, _ = select.select([ready_read], [], [], self.startup_timeout_seconds)
             if not readable:
                 raise MemoryBudgetError("heartbeat sentinel readiness timed out")
@@ -1683,19 +1745,18 @@ class _Supervisor:
             if key in self.registered:
                 raise MemoryBudgetError("duplicate worker registration")
             worker_owned = OwnedProcess(identity, "dataloader_worker")
-            worker_owned.pidfd = _pidfd_open(identity, self.proc)
             try:
-                _require_pidfd_for_atomic_signal(worker_owned, "registered worker")
-            except MemoryBudgetError:
-                try:
-                    current = self.proc.read_identity(pid)
-                except (ProcessGone, MemoryBudgetError):
-                    current = None
-                if current is None or not _identity_matches(current, identity) or current.state == "Z":
-                    self._event("worker_registered_then_exited", registration=item)
-                    self._worker_registration_count += 1
-                    continue
-                raise MemoryBudgetError("could not establish safe signal ownership for a live worker")
+                worker_owned.pidfd = _pidfd_open(identity, self.proc)
+                _require_pidfd_for_atomic_signal(worker_owned, "registered worker", self.proc)
+            except ProcessGone:
+                if worker_owned.pidfd is not None:
+                    try:
+                        os.close(worker_owned.pidfd)
+                    except OSError:
+                        pass
+                self._event("worker_registered_then_exited", registration=item)
+                self._worker_registration_count += 1
+                continue
             self.registered[key] = worker_owned
             self._known_owned.add(key)
             self.pending_since.pop(key, None)
@@ -1762,7 +1823,7 @@ class _Supervisor:
         # Retain every live unregistered descendant observed in /proc before
         # applying topology checks. If it reparents before cleanup, this exact
         # PID/starttime identity remains available for safe termination.
-        for key, identity in tree.items():
+        for key, identity in list(tree.items()):
             if (
                 key != self.root_owned.identity.key()
                 and key not in self.registered
@@ -1770,9 +1831,24 @@ class _Supervisor:
                 and key not in self.observed_owned
             ):
                 owned = OwnedProcess(identity, "observed_task_descendant")
-                owned.pidfd = _pidfd_open(identity, self.proc)
+                try:
+                    owned.pidfd = _pidfd_open(identity, self.proc)
+                    _require_pidfd_for_atomic_signal(owned, "observed descendant", self.proc)
+                except ProcessGone:
+                    if owned.pidfd is not None:
+                        try:
+                            os.close(owned.pidfd)
+                        except OSError:
+                            pass
+                    tree.pop(key, None)
+                    wrong_session = [item for item in wrong_session if item.key() != key]
+                    self._event(
+                        "observed_descendant_exited_during_pidfd_registration",
+                        pid=identity.pid,
+                        starttime=identity.starttime,
+                    )
+                    continue
                 self.observed_owned[key] = owned
-                _require_pidfd_for_atomic_signal(owned, "observed descendant")
         if wrong_session:
             raise MemoryBudgetError("owned descendant changed session")
         descendants: Dict[Tuple[int, int], ProcessIdentity] = {
@@ -1979,7 +2055,15 @@ class _Supervisor:
                         continue
                     if tracked_descendants < descendant_cap:
                         owned = OwnedProcess(identity, "discovered_task_descendant")
-                        owned.pidfd = _pidfd_open(identity, self.proc)
+                        try:
+                            owned.pidfd = _pidfd_open(identity, self.proc)
+                        except ProcessGone:
+                            self._event(
+                                "cleanup_descendant_exited_during_pidfd_registration",
+                                pid=identity.pid,
+                                starttime=identity.starttime,
+                            )
+                            continue
                         result[key] = owned
                         self.cleanup_discovered[key] = owned
                         tracked_descendants += 1

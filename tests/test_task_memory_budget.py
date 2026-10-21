@@ -593,6 +593,265 @@ def test_pidfd_requirement_fails_closed_when_signal_zero_probe_fails(monkeypatch
         memory_budget._require_pidfd_for_atomic_signal(owned, "main")
 
 
+@pytest.mark.parametrize(
+    ("after_open_error", "expected"),
+    [
+        (ProcessGone(), ProcessGone),
+        (ProcessIdentity(4242, 10, 4242, 778, "S"), ProcessGone),
+        (ProcessIdentity(4242, 10, 4242, 777, "S"), MemoryBudgetError),
+    ],
+    ids=("disappeared", "pid-reused", "still-live"),
+)
+def test_pidfd_open_esrch_rechecks_identity_before_classifying_gone(
+    monkeypatch, after_open_error, expected
+):
+    identity = ProcessIdentity(4242, 10, 4242, 777, "S")
+    reads = iter((identity, after_open_error))
+
+    class SequencedProc:
+        def read_identity(self, _pid):
+            value = next(reads)
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+    monkeypatch.setattr(os, "pidfd_open", lambda _pid, _flags=0: 99, raising=False)
+    monkeypatch.setattr(
+        memory_budget,
+        "_open_pidfd",
+        lambda _pid: (_ for _ in ()).throw(ProcessLookupError(errno.ESRCH, "gone")),
+    )
+
+    with pytest.raises(expected):
+        _pidfd_open(identity, SequencedProc())
+
+
+@pytest.mark.parametrize("error_number", [errno.EACCES, errno.EPERM, errno.EIO, errno.ENOSYS])
+def test_pidfd_open_non_esrch_errors_fail_closed(monkeypatch, error_number):
+    identity = ProcessIdentity(4242, 10, 4242, 777, "S")
+
+    class StableProc:
+        reads = 0
+
+        def read_identity(self, _pid):
+            self.reads += 1
+            return identity
+
+    proc = StableProc()
+    monkeypatch.setattr(os, "pidfd_open", lambda _pid, _flags=0: 99, raising=False)
+    monkeypatch.setattr(
+        memory_budget,
+        "_open_pidfd",
+        lambda _pid: (_ for _ in ()).throw(OSError(error_number, "injected")),
+    )
+
+    with pytest.raises(MemoryBudgetError, match="cannot open pidfd"):
+        _pidfd_open(identity, proc)
+    assert proc.reads == 1
+
+
+def test_pidfd_open_closes_fd_when_identity_changes_after_open(monkeypatch):
+    identity = ProcessIdentity(4242, 10, 4242, 777, "S")
+    replacement = ProcessIdentity(4242, 10, 4242, 778, "S")
+    reads = iter((identity, replacement))
+
+    class SequencedProc:
+        def read_identity(self, _pid):
+            return next(reads)
+
+    fd = os.open(os.devnull, os.O_RDONLY)
+    monkeypatch.setattr(os, "pidfd_open", lambda _pid, _flags=0: 99, raising=False)
+    monkeypatch.setattr(memory_budget, "_open_pidfd", lambda _pid: fd)
+
+    with pytest.raises(ProcessGone, match="changed identity"):
+        _pidfd_open(identity, SequencedProc())
+    with pytest.raises(OSError):
+        os.fstat(fd)
+
+
+@pytest.mark.parametrize(
+    ("after_probe_error", "expected"),
+    [
+        (ProcessGone(), ProcessGone),
+        (ProcessIdentity(4242, 10, 4242, 778, "S"), ProcessGone),
+        (ProcessIdentity(4242, 10, 4242, 777, "S"), MemoryBudgetError),
+    ],
+    ids=("disappeared", "pid-reused", "still-live"),
+)
+def test_pidfd_signal_zero_esrch_rechecks_identity(monkeypatch, after_probe_error, expected):
+    identity = ProcessIdentity(4242, 10, 4242, 777, "S")
+    reads = iter((after_probe_error,))
+
+    class SequencedProc:
+        def read_identity(self, _pid):
+            value = next(reads)
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+    monkeypatch.setattr(memory_budget, "_pidfd_atomic_support", lambda: True)
+    monkeypatch.setattr(
+        memory_budget,
+        "_send_pidfd_signal",
+        lambda _pidfd, _sig: (_ for _ in ()).throw(OSError(errno.ESRCH, "gone")),
+    )
+
+    with pytest.raises(expected):
+        memory_budget._require_pidfd_for_atomic_signal(
+            OwnedProcess(identity, "observed descendant", pidfd=99),
+            "observed descendant",
+            SequencedProc(),
+        )
+
+
+@pytest.mark.skipif(not hasattr(os, "fork") or not Path("/proc").is_dir(), reason="Linux fork stress")
+def test_protected_payload_completes_while_forking_short_lived_children(tmp_path):
+    payload = textwrap.dedent(
+        """
+        import os, time
+        for _ in range(128):
+            child = os.fork()
+            if child == 0:
+                time.sleep(0.003)
+                os._exit(0)
+            waited, status = os.waitpid(child, 0)
+            if waited != child or os.waitstatus_to_exitcode(status) != 0:
+                raise SystemExit(51)
+        raise SystemExit(0)
+        """
+    )
+
+    result = _run_harness(
+        tmp_path / "short-lived-fork-stress",
+        payload,
+        max_children=1,
+        worker_data_mib=8,
+    )
+
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(
+        (tmp_path / "short-lived-fork-stress" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "completed"
+    assert receipt["payload_exit_code"] == 0
+    assert receipt["cleanup_verified"] is True
+    assert receipt["sentinel_cleanup_verified"] is True
+
+
+def test_observed_descendant_gone_during_pidfd_registration_is_not_retained(tmp_path, monkeypatch):
+    root = ProcessIdentity(100, 1, 100, 11, "S")
+    child = ProcessIdentity(200, 100, 100, 22, "S")
+    supervisor_identity = ProcessIdentity(101, 1, 100, 12, "S")
+    sentinel_identity = ProcessIdentity(102, 101, 100, 13, "S")
+    identities = {
+        item.pid: item for item in (root, child, supervisor_identity, sentinel_identity)
+    }
+
+    class RaceProc:
+        def scan_identities(self):
+            return identities.copy()
+
+        def read_identity(self, pid):
+            if pid == child.pid:
+                raise ProcessGone("synthetic child exit")
+            return identities[pid]
+
+        def read_process(self, pid, include_pss=False):
+            identity = identities[pid]
+            limits = {
+                root.pid: (64 * MIB, 16 * MIB),
+                supervisor_identity.pid: (128 * MIB, 64 * MIB),
+                sentinel_identity.pid: (memory_budget.SENTINEL_AS_BYTES, memory_budget.SENTINEL_DATA_BYTES),
+            }
+            as_limit, data_limit = limits[pid]
+            return memory_budget.ProcessSnapshot(
+                identity, 1, 1, 1, as_limit, as_limit, data_limit, data_limit
+            )
+
+    supervisor = object.__new__(memory_budget._Supervisor)
+    supervisor.root_owned = OwnedProcess(root, "main")
+    supervisor.proc = RaceProc()
+    supervisor.budget = memory_budget.MemoryBudget(
+        64 * MIB, 16 * MIB, 128 * MIB, 1, 1, None
+    )
+    supervisor.registered = {}
+    supervisor.observed_owned = {}
+    supervisor.pending_since = {}
+    supervisor._known_owned = set()
+    supervisor._worker_registration_count = 0
+    supervisor._supervisor_identity = supervisor_identity
+    supervisor.sentinel_owned = OwnedProcess(sentinel_identity, "heartbeat_sentinel")
+    supervisor.supervisor_limits = {"AS": [128 * MIB, 128 * MIB], "DATA": [64 * MIB, 64 * MIB]}
+    supervisor.last_pss_at = time.monotonic()
+    supervisor.started_monotonic = time.monotonic()
+    supervisor.snapshots_path = tmp_path / "snapshots.jsonl"
+    supervisor.events_path = tmp_path / "events.jsonl"
+    supervisor.output_dir = tmp_path
+    supervisor._check_sentinel = lambda: None
+    supervisor._read_worker_registrations = lambda: None
+    supervisor._check_host_headroom = lambda: 10**12
+    supervisor._write_heartbeat = lambda _snapshot: None
+    supervisor._event = lambda *_args, **_kwargs: None
+    monkeypatch.setattr(
+        memory_budget,
+        "_pidfd_open",
+        lambda identity, _proc: (_ for _ in ()).throw(ProcessGone("child exited"))
+        if identity.pid == child.pid
+        else None,
+    )
+
+    snapshot = supervisor._current_snapshot()
+
+    assert snapshot["root_alive"] is True
+    assert snapshot["owned_child_count"] == 0
+    assert supervisor.observed_owned == {}
+
+
+@pytest.mark.parametrize(
+    ("open_error", "complete"),
+    [(ProcessGone("child exited"), True), (MemoryBudgetError("EACCES"), False)],
+    ids=("gone-child", "permission-error"),
+)
+def test_cleanup_discovery_classifies_only_proven_gone_pidfd_races(
+    tmp_path, monkeypatch, open_error, complete
+):
+    root = ProcessIdentity(100, 1, 100, 11, "S")
+    child = ProcessIdentity(200, 100, 100, 22, "S")
+
+    class CleanupProc:
+        def scan_identities(self):
+            return {root.pid: root, child.pid: child}
+
+    supervisor = object.__new__(memory_budget._Supervisor)
+    supervisor.root_owned = OwnedProcess(root, "main")
+    supervisor.registered = {}
+    supervisor.observed_owned = {}
+    supervisor.cleanup_discovered = {}
+    supervisor.guard_errors = []
+    supervisor.proc = CleanupProc()
+    supervisor.budget = memory_budget.MemoryBudget(
+        64 * MIB, 16 * MIB, 128 * MIB, 1, 1, None
+    )
+    supervisor.events_path = tmp_path / "events.jsonl"
+    supervisor._event = lambda *_args, **_kwargs: None
+
+    def fail_or_gone(identity, _proc):
+        if identity.pid == child.pid:
+            raise open_error
+        return None
+
+    monkeypatch.setattr(memory_budget, "_pidfd_open", fail_or_gone)
+
+    found = supervisor._discover_for_cleanup()
+
+    assert [item.identity.key() for item in found] == [root.key()]
+    assert supervisor._cleanup_discovery_complete is complete
+    if complete:
+        assert supervisor.guard_errors == []
+    else:
+        assert any("cleanup process scan failed" in item for item in supervisor.guard_errors)
+
+
 def test_pidfd_open_works_even_when_python_os_wrapper_is_missing(monkeypatch):
     monkeypatch.delattr(os, "pidfd_open", raising=False)
     reader = LinuxProcReader()
