@@ -2,7 +2,7 @@
 
 ## 状态与预期决定
 
-状态：**正式训练中；完整输入、fresh A12及训练前CPU检查已核验，尚未完成最终选优与审计，暂无最终结果**。
+状态：**正式训练因保护进程的/proc读取异常中断，基础设施修复中；尚未完成最终选优与审计，暂无最终结果**。
 2026-10-19开始的详细OOM报告、参数候选、分阶段预算及可启动验收清单集中于
 [硬件恢复报告](analysis/a33_oom_hardware_recovery_20261019.md)。旧主机RAM事故具体分配路径
 没有确定，旧A33 CUDA测量成功不能替代新配置验收；原两倍成本筛选线未通过的证据保留，
@@ -14,7 +14,7 @@ worker0、训练/验证关系LRU各64 MiB已写入独立配置；真实CPU复验
 任务采样RAM峰约6.71 GiB，CUDA allocated/reserved峰约7.87/8.88 GiB。
 缓存取数短窗减少31.1%，同分块关闭重算的配对训练步减少33.5%，批次、随机状态及
 参数更新一致；这些不是完整epoch提速或模型收益。整轮机械外推65–88分钟，暂估
-1.0–1.7小时/epoch、最大100轮100–170小时；完整训练轮尚未实测，排队、fresh parent
+1.0–1.7小时/epoch、最大100轮100–170小时；启动时尚无完整轮实测，排队、fresh parent
 及最终审计另计。“先优化再复验”的授权本身不代表接受该成本；随后当前目标明确为
 “接受目前成本，启动A33训练，完成训练后进行评估并记录文档”，据此继续正式启动准备。
 这是本项成本例外，不表示通过原两倍筛选线，不改变资源保护、选优或晋升标准。
@@ -186,8 +186,8 @@ dropout的具体轨迹，不宣称两种布局逐位一致。配置与证据边�
 8–16 GiB、单阶段1–30分钟，禁用CUDA，AS32 GiB/DATA16 GiB；fresh A12完整验证
 预算RAM8–16 GiB、显存9–14 GiB、10–30分钟；正式A33训练、完整验证及保存/重载
 各阶段RAM预算8–16 GiB、显存9–14 GiB，依据上述完整资源复验及分配/驱动余量。
-正式训练仍暂估每轮1.0–1.7小时、最大100轮100–170小时，启动冷缓存和fresh parent、
-最终评价/审计另计；完整训练轮未测，形状与共享负载仍有不确定性。最终全量及分组
+启动时暂估每轮1.0–1.7小时、最大100轮100–170小时，启动冷缓存和fresh parent、
+最终评价/审计另计；目前已有完整轮实测约71分钟，形状与共享负载仍有不确定性。最终全量及分组
 评价的独立资源预算须在选优冻结后按实际checkpoint与候选规模补齐，不能沿用GPU
 短step作为整项评价成本。GPU排队未知，不承诺早停或完成日期。
 
@@ -243,7 +243,7 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | 正式固定源码 | `/data1/zyl/repos/SpecEmbedding-a33-formal-20261020-r1/`，commit `e9130a84536ce029e05b5c16d062dafa1d984182`；`source_equivalence_01.json`核验208个既有运行时文件与R6相同，新增编排入口单独验收 |
 | 当前完整资源复验 | 源码`/data1/zyl/repos/SpecEmbedding-a33-fullphase-off-20261020-r2/`（`45164ba`）；配置及runtime `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-fullphase-off-r2/` |
 | 当前资源审计 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_recovery_20261019/full_phase_06/graphormer_phase_resource_manifest.json`、同审计根`root_full_phase_verification_06.json`；完整路径地图见恢复报告 |
-| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，正式训练中；旧20260916位置不复用 |
+| 正式运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，基础设施失败后保留；不覆盖或原目录重试 |
 | 选优和权重 | 运行根下`alignment42_topk256/alignment_selection.json`、`best_model_stage2.pth`及原Pareto权重 |
 | fresh parent | 运行根下`baseline_validation/metrics.json`、`baseline_epoch000.pt`；CPU审计与训练前复查已完成，独立核验为正式审计根`root_pretrain_verification_01.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
@@ -251,13 +251,13 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；`alignment_registration_01.json`、`alignment_dispatch_01.json`、`alignment_guard_01/`、`root_alignment_start_verification_01.json`；CPU/fresh parent回执同根，最终决定尚未生成 |
 | 正式配置与可写缓存 | `/data1/zyl/SpecEmbedding/graphormer_recovery/20261020-a33-formal-r1/`；CPU/runtime及GPU各阶段runtime独立绑定于正式审计根，不复用资源测量runtime |
 
-当前决定：用户已在当前目标中接受上述估计成本，已进入受保护的正式Stage2训练；
+当前决定：用户已在当前目标中接受上述估计成本，正式Stage2曾启动，现因基础设施异常中断；
 不继续扩展本轮扫描。正式运行根预登记为
 `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`，
 独立审计根为`/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/`；
 新配置、完整CPU输入、fresh A12和训练前复查均已完成并核验；正式入口的固定argv、
 CUDA UUID、完整train/val计数、runtime与继承共享锁均已独立确认，不复用旧资源输出。
-当前尚无完整epoch/最终选优审计，不以启动证据代替模型结果。正式runner已实现
+已完成部分完整epoch，但尚无最终选优与完成审计，不以启动或部分训练代替模型结果。正式runner已实现
 可选共享GPU claim及子进程继承锁，合成子进程测试覆盖异常与互斥；用法见
 [GPU入口说明](docs/gpu_tmux_monitor_zh.md)。正式启动须使用包含此实现的新固定源码并
 显式启用共享锁；已退出预检的源码、锁、请求和工件保留，不复用原运行目录。
@@ -278,3 +278,18 @@ CUDA UUID、完整train/val计数、runtime与继承共享锁均已独立确认�
 实际终止轮数明确后复核预算，单阶段超时上限3小时，超限保留工件且不自动重试。
 这些审计不与本项训练同时运行；启动前仍复查主机/共享cgroup余量及实际保护，
 输入、限额或来源不符即暂缓。审计通过不直接代表晋升，冻结验证决定后再补测完整test。
+
+本次正式运行的基础设施故障集中证据为正式审计根
+`alignment_terminal_01.json`、`alignment_guard_01/receipt.json`、
+`root_alignment_failure_verification_01.json`；原status已完整备份后更正为failed。
+guard在扫描已消失PID的`/proc/PID/stat`时收到ESRCH，未按进程消失处理，导致任务终止；
+清理回执另记录未及时回收payload，尚在核验，不宣称清理保护成功。原launcher与训练
+主进程已核对退出，所有日志、锁和权重保留，没有自动重试。此事不是已证实的RAM或
+CUDA OOM，不把监测器中断当成模型失败/不晋升结论。
+运行约28.26小时，完整23轮、第24轮中断；无`alignment_selection.json`和训练后缓存回执，
+不能按原完成标准审核，也不补造选择文件。原始轨迹仍引用`align_train.log`及`resources/`，
+不在本卡追加epoch成绩表。末个完整轮实测训练约60.9分钟、检索验证约9.7分钟、
+整轮约70.9分钟；主进程生命周期RSS峰约11.32 GiB（不等于任务树峰），该轮CUDA
+allocated/reserved峰约11.82/15.24 GiB。末次任务树采样RSS约9.67 GiB，低于24 GiB停止线，
+不能把末次值当全程峰。后续资源复核须将显存预算提高至11–18 GiB并保留20,000 MiB准入，
+而非继续沿用启动时9–14 GiB估计；修复、必要测试及新的独立启动核验完成前不派发。
