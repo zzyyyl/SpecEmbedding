@@ -16,9 +16,33 @@ from typing import Any, Mapping
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCER_COMMIT = "e9130a84536ce029e05b5c16d062dafa1d984182"
+RESTART_PRODUCER_COMMIT = "829e6aa06eb2a44d5d4d1cd8915af99b0bc13d3b"
 R6_COMMIT = "45164baba1918f084d5568393d0a202f89232713"
 GPU_UUID = "GPU-3a8a9017-988b-89b5-996c-9b353bb953f8"
 AUDIT_DIRECTORY = Path("audits/optimization_a33_formal_20261020")
+RESTART_AUDIT_DIRECTORY = AUDIT_DIRECTORY / "restart_after_proc_fix_20261021"
+GUARD_FIX_FILE = "SpecEmbedding/utils/task_memory_budget.py"
+OLD_GUARD_SHA256 = "8f82465af579c91887548be7ec094bdec7011215029e4888904340ed5cf4bcf6"
+RESTART_GUARD_SHA256 = "09c3d572318bd2fe97f939944723ce4c292871ea132bd78964b3a0d0e9360f6c"
+RESTART_GUARD_FIX_SHA256 = "683a84b3210ebf2ca305172d552d7c39355b2625f5c29f10c6fcbb0ac4503b6e"
+RESTART_R6_EQUIVALENCE_SHA256 = "d085a519b4afe1561d27fa58058160265ffede3941e0bbbac61e4f82c267e425"
+RESTART_R6_PURPOSE = (
+    "reuse R6 model resource evidence for unchanged forward, backward, graph, sampling and evaluation code; "
+    "actual guard separately repaired"
+)
+RESTART_R6_EXCEPTIONS = (
+    "run_massspecgym_v15.py: same reviewed formal orchestration/cache binding as original e913 producer",
+    "new protected GPU admission entry/helper: unchanged from original e913 producer",
+    "task_memory_budget.py: explicit separately validated ESRCH guard-only repair; not a forward dependency",
+)
+ORIGINAL_R6_EXCEPTIONS = (
+    "run_massspecgym_v15.py: reviewed formal orchestration/cache binding only",
+    "new protected GPU admission entry and helper: reviewed separately",
+)
+GUARD_FIX_SEMANTIC_CHANGE = (
+    "Map ESRCH while reading proc stat to ProcessGone; no other errors, budgets, topology or cleanup changed"
+)
+GUARD_FIX_ROOT_VALIDATION = "44 tests/test_task_memory_budget.py passed; Ruff and git diff --check passed"
 CPU_CHECK_PHASES = (
     "preflight", "import_v15", "import_validation", "check_before_baseline",
     "audit_baseline", "check_before_alignment",
@@ -56,6 +80,24 @@ class CompletionLeafError(RuntimeError):
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise CompletionLeafError(message)
+
+
+def _producer_profile(commit: str) -> dict[str, Any]:
+    if commit == PRODUCER_COMMIT:
+        return {
+            "commit": PRODUCER_COMMIT,
+            "audit_directory": AUDIT_DIRECTORY,
+            "r6_current_commit": PRODUCER_COMMIT,
+            "guard_fix_exception": False,
+        }
+    if commit == RESTART_PRODUCER_COMMIT:
+        return {
+            "commit": RESTART_PRODUCER_COMMIT,
+            "audit_directory": RESTART_AUDIT_DIRECTORY,
+            "r6_current_commit": RESTART_PRODUCER_COMMIT,
+            "guard_fix_exception": True,
+        }
+    raise CompletionLeafError("producer commit is not an explicitly supported A33 source")
 
 
 def _sha256_file(path: Path) -> str:
@@ -111,6 +153,126 @@ def _git(root: Path, *args: str) -> str:
     except (OSError, subprocess.SubprocessError) as error:
         raise CompletionLeafError(f"cannot inspect source worktree {root}: {error}") from error
     return result.stdout.strip()
+
+
+def _git_blob_sha256(root: Path, commit: str, relative_path: str) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", f"{commit}:{relative_path}"],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise CompletionLeafError(
+            f"cannot inspect {relative_path} in source commit {commit}: {error}"
+        ) from error
+    return hashlib.sha256(result.stdout).hexdigest()
+
+
+def _verify_restart_guard_git_binding(producer_root: Path, producer_commit: str) -> dict[str, str]:
+    if producer_commit != RESTART_PRODUCER_COMMIT:
+        return {}
+    r6_guard_sha = _git_blob_sha256(producer_root, R6_COMMIT, GUARD_FIX_FILE)
+    original_guard_sha = _git_blob_sha256(producer_root, PRODUCER_COMMIT, GUARD_FIX_FILE)
+    restart_guard_sha = _git_blob_sha256(producer_root, producer_commit, GUARD_FIX_FILE)
+    _require(r6_guard_sha == OLD_GUARD_SHA256 and original_guard_sha == OLD_GUARD_SHA256
+             and restart_guard_sha == RESTART_GUARD_SHA256,
+             "producer guard source does not match the separately verified ESRCH-only repair")
+    return {
+        "r6_sha256": r6_guard_sha,
+        "original_producer_sha256": original_guard_sha,
+        "restart_producer_sha256": restart_guard_sha,
+    }
+
+
+def _verify_restart_guard_receipt(
+    audit_root: Path,
+    storage_root: Path,
+    r6_receipt: Mapping[str, Any],
+) -> tuple[Path, str, dict[str, Any]]:
+    binding = r6_receipt.get("guard_fix")
+    expected_path = audit_root / "guard_fix_source_verification_01.json"
+    _require(isinstance(binding, Mapping) and set(binding) == {"path", "sha256"}
+             and _absolute_path(binding.get("path"), "guard-fix source receipt", must_exist=True)
+             == expected_path,
+             "restart R6 proof does not bind its separate guard-fix receipt")
+    digest = _sha256_value(binding.get("sha256"), "guard-fix source receipt SHA-256")
+    _require(digest == RESTART_GUARD_FIX_SHA256,
+             "guard-fix source receipt SHA-256 differs from the verified restart artifact")
+    receipt = _read_json(expected_path, expected_sha256=digest, max_bytes=1024**2)
+    prior_failure = (storage_root / AUDIT_DIRECTORY / "root_alignment_failure_verification_01.json").resolve()
+    expected = {
+        "state": "verified_exact_esrch_guard_fix_only",
+        "producer_commit": RESTART_PRODUCER_COMMIT,
+        "parent_producer_commit": PRODUCER_COMMIT,
+        "main_fix_commit": "6a67516",
+        "guard_file": GUARD_FIX_FILE,
+        "before_sha256": OLD_GUARD_SHA256,
+        "after_sha256": RESTART_GUARD_SHA256,
+        "semantic_change": GUARD_FIX_SEMANTIC_CHANGE,
+        "root_validation": GUARD_FIX_ROOT_VALIDATION,
+        "forward_model_training_and_evaluation_source_changed": False,
+        "no_prior_model_weights_reused": True,
+        "prior_failure": str(prior_failure),
+    }
+    _require(set(receipt) == set(expected)
+             and all(receipt.get(key) == value for key, value in expected.items()),
+             "guard-fix receipt does not prove the exact tested ESRCH-only producer repair")
+    _require(prior_failure.is_file() and not prior_failure.is_symlink(),
+             "guard-fix receipt does not point to the retained prior failure verification")
+    return expected_path, digest, receipt
+
+
+def _verify_r6_equivalence_receipt(
+    audit_root: Path,
+    storage_root: Path,
+    binding: Any,
+    profile: Mapping[str, Any],
+    expected_source_root: Path,
+) -> tuple[Path, str, dict[str, Any], dict[str, Any] | None]:
+    expected_path = audit_root / "source_equivalence_01.json"
+    _require(isinstance(binding, Mapping) and set(binding) == {"path", "sha256"}
+             and _absolute_path(binding.get("path"), "registered R6 equivalence receipt", must_exist=True)
+             == expected_path,
+             "registration R6 equivalence receipt path is not the fixed A33 source proof")
+    digest = _sha256_value(binding.get("sha256"), "registered R6 equivalence SHA-256")
+    if profile["guard_fix_exception"]:
+        _require(digest == RESTART_R6_EQUIVALENCE_SHA256,
+                 "restart R6 source-equivalence SHA-256 differs from the verified artifact")
+    receipt = _read_json(expected_path, expected_sha256=digest, max_bytes=1024**2)
+    files = receipt.get("files")
+    expected_fields = {"r6_sha256", "current_sha256", "identical"}
+    _require(receipt.get("state") == "verified_runtime_source_equivalence"
+             and receipt.get("previous_commit") == R6_COMMIT
+             and receipt.get("current_commit") == profile["r6_current_commit"]
+             and isinstance(files, Mapping) and files
+             and all(isinstance(item, Mapping) and set(item) == expected_fields
+                     and item.get("identical") is True
+                     and item.get("r6_sha256") == item.get("current_sha256")
+                     for item in files.values()),
+             "registered R6 source-equivalence proof is incomplete or differs from the A33 producer")
+    guard_proof = None
+    if profile["guard_fix_exception"]:
+        _require(set(receipt) == {
+            "state", "previous_commit", "current_commit", "current_source", "purpose",
+            "not_full_epoch_measurement_or_model_result", "files", "exceptions", "guard_fix",
+        }
+                 and receipt.get("current_source") == str(expected_source_root)
+                 and receipt.get("purpose") == RESTART_R6_PURPOSE
+                 and receipt.get("not_full_epoch_measurement_or_model_result") is True
+                 and len(files) == 207 and GUARD_FIX_FILE not in files
+                 and receipt.get("exceptions") == list(RESTART_R6_EXCEPTIONS),
+                 "restart R6 proof has an unexpected file count or exception scope")
+        guard_path, guard_sha, guard_proof = _verify_restart_guard_receipt(
+            audit_root, storage_root, receipt,
+        )
+        guard_proof = {"path": str(guard_path), "sha256": guard_sha, "document": guard_proof}
+    else:
+        _require(receipt.get("exceptions") == list(ORIGINAL_R6_EXCEPTIONS)
+                 and "guard_fix" in receipt and receipt.get("guard_fix") is None,
+                 "original producer R6 proof has unexpected exceptions or a guard-fix binding")
+    return expected_path, digest, receipt, guard_proof
 
 
 def _clean_commit(root_value: str | Path, expected_commit: str, label: str) -> Path:
@@ -402,6 +564,7 @@ def _verify_runtime_source_equivalence(
 ) -> dict[str, Any]:
     producer = _clean_commit(producer_root, producer_commit, "producer source")
     auditor = _clean_commit(auditor_root, auditor_commit, "auditor source")
+    guard_fix_source = _verify_restart_guard_git_binding(producer, producer_commit)
     producer_files = _tracked_runtime_python(producer)
     auditor_files = _tracked_runtime_python(auditor)
     _require(producer_files.issubset(auditor_files)
@@ -453,6 +616,7 @@ def _verify_runtime_source_equivalence(
         "new_audit_entry": NEW_LEAF_FILE,
         "runner_diff_scope": "audit_alignment manifest/context wiring only",
         "allowed_source_paths": sorted(AUDIT_SOURCE_FILES | NEW_AUDIT_ONLY_FILES),
+        "guard_fix_source": guard_fix_source or None,
     }
 
 
@@ -743,8 +907,9 @@ def _verify_formal_terminal_chain(
     hostname: str,
     proc_root: Path = Path("/proc"),
 ) -> dict[str, Any]:
+    profile = _producer_profile(args.producer_source_commit)
     registration_path = _absolute_path(args.registration, "A33 registration", must_exist=True)
-    audit_root = (storage_root / AUDIT_DIRECTORY).resolve()
+    audit_root = (storage_root / profile["audit_directory"]).resolve()
     _require(registration_path == audit_root / "alignment_registration_01.json",
              "completion leaf requires the registered A33 alignment_01 dispatch")
     registration_sha = _sha256_value(args.registration_sha256, "registration SHA-256")
@@ -775,7 +940,7 @@ def _verify_formal_terminal_chain(
     _require(launch.get("state") == "registered_not_dispatched"
              and launch.get("stage") == "alignment42"
              and launch.get("registration") == {"path": str(registration_path), "sha256": registration_sha}
-             and launch.get("source_commit") == PRODUCER_COMMIT,
+             and launch.get("source_commit") == profile["commit"],
              "launch receipt does not bind the fixed registration and producer")
     launch_sha = _sha256_file(launch_path)
     _require(dispatch.get("state") == "requested_not_completion"
@@ -802,8 +967,9 @@ def _verify_formal_terminal_chain(
              and isinstance(runtime, Mapping) and set(runtime) == {"path", "sha256"}
              and isinstance(source_config, Mapping) and set(source_config) == {"path", "sha256"},
              "registration manifest or config binding is malformed")
+    source_root = _absolute_path(source.get("root"), "registered producer source", must_exist=True)
     _require(isinstance(source.get("root"), str) and Path(source["root"]).is_absolute()
-             and source.get("commit") == PRODUCER_COMMIT
+             and source.get("commit") == profile["commit"]
              and gpu.get("index") == 0
              and gpu.get("uuid") == GPU_UUID
              and gpu.get("min_free_mib") == 20_000
@@ -819,31 +985,16 @@ def _verify_formal_terminal_chain(
              and runtime_root == audit_root / "alignment_runtime_01",
              "GPU claim or runtime root differs from the fixed isolated A33 paths")
     r6_binding = source.get("r6_equivalence")
-    _require(isinstance(r6_binding, Mapping) and set(r6_binding) == {"path", "sha256"}
-             and _absolute_path(r6_binding.get("path"), "registered R6 equivalence receipt", must_exist=True)
-             == audit_root / "source_equivalence_01.json",
-             "registration R6 equivalence receipt path is not the fixed A33 source proof")
-    r6_sha = _sha256_value(r6_binding.get("sha256"), "registered R6 equivalence SHA-256")
-    r6_receipt_path = audit_root / "source_equivalence_01.json"
-    r6_receipt = _read_json(r6_receipt_path, expected_sha256=r6_sha, max_bytes=1024**2)
-    r6_files = r6_receipt.get("files")
-    _require(r6_receipt.get("state") == "verified_runtime_source_equivalence"
-             and r6_receipt.get("previous_commit") == R6_COMMIT
-             and r6_receipt.get("current_commit") == PRODUCER_COMMIT
-             and isinstance(r6_files, Mapping) and r6_files
-             and all(isinstance(item, Mapping)
-                     and set(item) == {"r6_sha256", "current_sha256", "identical"}
-                     and item.get("identical") is True
-                     and item.get("r6_sha256") == item.get("current_sha256")
-                     for item in r6_files.values()),
-             "registered R6 source-equivalence proof is incomplete or differs from the A33 producer")
+    r6_receipt_path, r6_sha, r6_receipt, guard_fix_proof = _verify_r6_equivalence_receipt(
+        audit_root, storage_root, r6_binding, profile, source_root,
+    )
     main = admission.get("main_identity")
     admission_gpu = admission.get("gpu")
     _require(isinstance(admission_gpu, Mapping), "GPU admission has no complete device/claim record")
     _require(admission.get("state") == "exec_issued"
              and admission.get("dispatch_id") == "alignment_01"
              and admission.get("stage") == "alignment42"
-             and admission.get("source_commit") == PRODUCER_COMMIT
+             and admission.get("source_commit") == profile["commit"]
              and admission.get("manifest_sha256") == manifest.get("sha256")
              and admission.get("argv_sha256") == leaf.get("argv_sha256")
              and admission.get("output_path") == leaf.get("output_path")
@@ -921,6 +1072,8 @@ def _verify_formal_terminal_chain(
         terminal_path: terminal_sha,
         guard_path: guard_sha,
     }
+    if guard_fix_proof is not None:
+        bound_files[Path(guard_fix_proof["path"])] = guard_fix_proof["sha256"]
     return {
         "registration": {"path": str(registration_path), "sha256": registration_sha},
         "launch": {"path": str(launch_path), "sha256": launch_sha},
@@ -934,6 +1087,10 @@ def _verify_formal_terminal_chain(
         "terminal": {"path": str(terminal_path), "sha256": terminal_sha,
                      "state": terminal["state"], "exit_code": terminal["exit_code"]},
         "guard": guard,
+        "source_equivalence": {
+            "path": str(r6_receipt_path), "sha256": r6_sha,
+            "guard_fix": guard_fix_proof,
+        },
         "main_process_inactive": inactive,
         "_bound_files": {str(path): digest for path, digest in bound_files.items()},
         "_registration_document": registration,
@@ -987,8 +1144,7 @@ def _verify_run_evidence(
 ) -> dict[str, Any]:
     run_root = _absolute_path(args.run_root, "producer run root", must_exist=True)
     _require(run_root.is_dir(), "producer run root must be a directory")
-    _require(args.producer_source_commit == PRODUCER_COMMIT,
-             "A33 completion audit requires the fixed formal producer commit")
+    profile = _producer_profile(args.producer_source_commit)
     producer_root = _clean_commit(args.producer_source_root, args.producer_source_commit, "producer source")
     source = registration.get("source")
     _require(isinstance(source, Mapping) and set(source) == {"root", "commit", "r6_equivalence"}
@@ -1104,7 +1260,9 @@ def _verify_run_evidence(
     return {
         "run_root": str(run_root),
         "manifest": {"path": str(manifest_path), "sha256": manifest_sha},
-        "source": {"root": str(producer_root), "commit": args.producer_source_commit},
+        "source": {"root": str(producer_root), "commit": args.producer_source_commit,
+                   "profile": "restart_after_proc_fix_20261021"
+                   if profile["guard_fix_exception"] else "original_formal_run"},
         "source_config": {"path": str(source_path), "sha256": source_sha},
         "runtime_config": {"path": str(runtime_path), "sha256": runtime_sha},
         "status": {"path": str(status_path), "sha256": _sha256_file(status_path),

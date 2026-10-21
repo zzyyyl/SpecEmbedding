@@ -341,9 +341,15 @@ def _completion_chain_fixture(
     include_terminal=True,
     wrong_guard_pid=False,
     dispatch_state=None,
+    producer_commit=None,
+    bad_guard_prior_failure=False,
+    old_guard_fix=False,
+    extra_old_exception=False,
 ):
+    producer_commit = producer_commit or leaf.PRODUCER_COMMIT
+    profile = leaf._producer_profile(producer_commit)
     storage_root = tmp_path / "storage"
-    audit_root = storage_root / leaf.AUDIT_DIRECTORY
+    audit_root = storage_root / profile["audit_directory"]
     run_root = storage_root / "runs" / "producer"
     runtime_root = audit_root / "alignment_runtime_01"
     audit_root.mkdir(parents=True)
@@ -362,11 +368,51 @@ def _completion_chain_fixture(
     registration_path = audit_root / "alignment_registration_01.json"
     admission_path = audit_root / "alignment_admission_01.json"
     r6_path = audit_root / "source_equivalence_01.json"
-    _write_json(r6_path, {
+    r6_document = {
         "state": "verified_runtime_source_equivalence", "previous_commit": leaf.R6_COMMIT,
-        "current_commit": leaf.PRODUCER_COMMIT,
+        "current_commit": producer_commit,
         "files": {"train_align.py": {"r6_sha256": "e" * 64, "current_sha256": "e" * 64, "identical": True}},
-    })
+    }
+    if profile["guard_fix_exception"]:
+        r6_document["files"] = {
+            f"runtime_file_{index:03d}.py": {
+                "r6_sha256": f"{index:064x}", "current_sha256": f"{index:064x}", "identical": True,
+            }
+            for index in range(207)
+        }
+        r6_document["current_source"] = str(producer_root)
+        r6_document["purpose"] = leaf.RESTART_R6_PURPOSE
+        r6_document["not_full_epoch_measurement_or_model_result"] = True
+        old_failure_path = storage_root / leaf.AUDIT_DIRECTORY / "root_alignment_failure_verification_01.json"
+        _write_json(old_failure_path, {"state": "verified_prior_alignment_failure"})
+        guard_fix_path = audit_root / "guard_fix_source_verification_01.json"
+        _write_json(guard_fix_path, {
+            "state": "verified_exact_esrch_guard_fix_only",
+            "producer_commit": leaf.RESTART_PRODUCER_COMMIT,
+            "parent_producer_commit": leaf.PRODUCER_COMMIT,
+            "main_fix_commit": "6a67516",
+            "guard_file": leaf.GUARD_FIX_FILE,
+            "before_sha256": leaf.OLD_GUARD_SHA256,
+            "after_sha256": leaf.RESTART_GUARD_SHA256,
+            "semantic_change": leaf.GUARD_FIX_SEMANTIC_CHANGE,
+            "root_validation": leaf.GUARD_FIX_ROOT_VALIDATION,
+            "forward_model_training_and_evaluation_source_changed": False,
+            "no_prior_model_weights_reused": True,
+            "prior_failure": (
+                "wrong-prior-failure.json" if bad_guard_prior_failure else str(old_failure_path)
+            ),
+        })
+        r6_document["exceptions"] = list(leaf.RESTART_R6_EXCEPTIONS)
+        r6_document["guard_fix"] = {"path": str(guard_fix_path), "sha256": _hash(guard_fix_path)}
+        monkeypatch.setattr(leaf, "RESTART_GUARD_FIX_SHA256", _hash(guard_fix_path))
+    else:
+        r6_document["exceptions"] = list(leaf.ORIGINAL_R6_EXCEPTIONS)
+        r6_document["guard_fix"] = {"unexpected": True} if old_guard_fix else None
+        if extra_old_exception:
+            r6_document["exceptions"].append("unreviewed exception")
+    _write_json(r6_path, r6_document)
+    if profile["guard_fix_exception"]:
+        monkeypatch.setattr(leaf, "RESTART_R6_EQUIVALENCE_SHA256", _hash(r6_path))
     manifest_binding = {"path": str(run_root / "inputs_and_commands.json"), "sha256": "a" * 64}
     source_config = {"path": str(run_root / "source_params.yaml"), "sha256": "b" * 64}
     runtime_config = {"path": str(run_root / "runtime_params.yaml"), "sha256": "c" * 64}
@@ -378,7 +424,7 @@ def _completion_chain_fixture(
         "schema_version": "a33-protected-gpu-leaf-v1",
         "dispatch_id": "alignment_01",
         "source": {
-            "root": str(producer_root), "commit": leaf.PRODUCER_COMMIT,
+            "root": str(producer_root), "commit": producer_commit,
             "r6_equivalence": {"path": str(r6_path), "sha256": _hash(r6_path)},
         },
         "runner": {
@@ -399,7 +445,7 @@ def _completion_chain_fixture(
     _write_json(launch_path, {
         "state": "registered_not_dispatched", "stage": "alignment42",
         "registration": {"path": str(registration_path), "sha256": registration_sha},
-        "source_commit": leaf.PRODUCER_COMMIT,
+        "source_commit": producer_commit,
     })
     launch_sha = _hash(launch_path)
     dispatch_path = audit_root / "alignment_dispatch_01.json"
@@ -409,7 +455,7 @@ def _completion_chain_fixture(
     })
     admission = {
         "state": "exec_issued", "dispatch_id": "alignment_01", "stage": "alignment42",
-        "source_commit": leaf.PRODUCER_COMMIT, "manifest_sha256": manifest_binding["sha256"],
+        "source_commit": producer_commit, "manifest_sha256": manifest_binding["sha256"],
         "argv_sha256": argv_sha, "output_path": command[-1], "runtime_config": runtime_config,
         "source_config": source_config, "argv": command,
         "gpu": {
@@ -466,6 +512,7 @@ def _completion_chain_fixture(
     args = SimpleNamespace(
         registration=registration_path, registration_sha256=registration_sha,
         terminal_sha256=_hash(terminal_path) if include_terminal else "d" * 64,
+        producer_source_commit=producer_commit,
     )
     return args, storage_root, proc_root, registration_path, terminal_path
 
@@ -510,6 +557,89 @@ def test_formal_terminal_chain_requires_terminal_guard_and_admitted_pid_exit(tmp
         leaf._verify_formal_terminal_chain(
             wrong_args, storage_root=wrong_storage, hostname="a33-host", proc_root=wrong_proc,
         )
+
+
+def test_restart_producer_uses_child_audit_root_and_separate_guard_fix_proof(tmp_path, monkeypatch):
+    args, storage_root, proc_root, registration_path, _ = _completion_chain_fixture(
+        tmp_path, monkeypatch, producer_commit=leaf.RESTART_PRODUCER_COMMIT,
+    )
+    proof = leaf._verify_formal_terminal_chain(
+        args, storage_root=storage_root, hostname="a33-host", proc_root=proc_root,
+    )
+    assert registration_path == storage_root / leaf.RESTART_AUDIT_DIRECTORY / "alignment_registration_01.json"
+    assert proof["source_equivalence"]["guard_fix"]["document"]["prior_failure"] == str(
+        storage_root / leaf.AUDIT_DIRECTORY / "root_alignment_failure_verification_01.json"
+    )
+    assert Path(proof["source_equivalence"]["guard_fix"]["path"]).is_file()
+
+    malformed_args, malformed_storage, malformed_proc, _, _ = _completion_chain_fixture(
+        tmp_path / "bad-prior-failure", monkeypatch,
+        producer_commit=leaf.RESTART_PRODUCER_COMMIT, bad_guard_prior_failure=True,
+    )
+    with pytest.raises(leaf.CompletionLeafError, match="exact tested ESRCH-only producer repair"):
+        leaf._verify_formal_terminal_chain(
+            malformed_args, storage_root=malformed_storage,
+            hostname="a33-host", proc_root=malformed_proc,
+        )
+
+
+def test_original_r6_accepts_only_its_two_reviewed_exceptions(tmp_path, monkeypatch):
+    args, storage_root, proc_root, _, _ = _completion_chain_fixture(tmp_path, monkeypatch)
+    proof = leaf._verify_formal_terminal_chain(
+        args, storage_root=storage_root, hostname="a33-host", proc_root=proc_root,
+    )
+    assert proof["source_equivalence"]["guard_fix"] is None
+
+    for name, fixture_kwargs in (
+        ("guard-fix", {"old_guard_fix": True}),
+        ("extra-exception", {"extra_old_exception": True}),
+    ):
+        bad_args, bad_storage, bad_proc, _, _ = _completion_chain_fixture(
+            tmp_path / name, monkeypatch, **fixture_kwargs,
+        )
+        with pytest.raises(leaf.CompletionLeafError, match="unexpected exceptions or a guard-fix binding"):
+            leaf._verify_formal_terminal_chain(
+                bad_args, storage_root=bad_storage, hostname="a33-host", proc_root=bad_proc,
+            )
+
+    with pytest.raises(leaf.CompletionLeafError, match="explicitly supported A33 source"):
+        leaf._producer_profile("0" * 40)
+
+
+def test_restart_guard_source_equivalence_binds_historical_git_blobs(tmp_path, monkeypatch):
+    root = tmp_path / "producer"
+    root.mkdir()
+    _git(root, "init", "-q")
+    _git(root, "config", "user.name", "Synthetic Test")
+    _git(root, "config", "user.email", "synthetic@example.invalid")
+    guard_path = root / leaf.GUARD_FIX_FILE
+    guard_path.parent.mkdir(parents=True)
+    guard_path.write_text("old ESRCH handling\n", encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "base guard")
+    r6_commit = _git(root, "rev-parse", "HEAD")
+    old_sha = _hash(guard_path)
+    guard_path.write_text("fixed ESRCH handling\n", encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-qm", "guard repair")
+    restart_commit = _git(root, "rev-parse", "HEAD")
+    new_sha = _hash(guard_path)
+
+    monkeypatch.setattr(leaf, "R6_COMMIT", r6_commit)
+    monkeypatch.setattr(leaf, "PRODUCER_COMMIT", r6_commit)
+    monkeypatch.setattr(leaf, "RESTART_PRODUCER_COMMIT", restart_commit)
+    monkeypatch.setattr(leaf, "OLD_GUARD_SHA256", old_sha)
+    monkeypatch.setattr(leaf, "RESTART_GUARD_SHA256", new_sha)
+    proof = leaf._verify_restart_guard_git_binding(root, restart_commit)
+    assert proof == {
+        "r6_sha256": old_sha,
+        "original_producer_sha256": old_sha,
+        "restart_producer_sha256": new_sha,
+    }
+
+    monkeypatch.setattr(leaf, "RESTART_GUARD_SHA256", "f" * 64)
+    with pytest.raises(leaf.CompletionLeafError, match="separately verified ESRCH-only repair"):
+        leaf._verify_restart_guard_git_binding(root, restart_commit)
 
 
 def test_run_evidence_binds_registration_runtime_config_inputs_and_pending_runner_status(tmp_path, monkeypatch):
@@ -594,6 +724,19 @@ def test_run_evidence_binds_registration_runtime_config_inputs_and_pending_runne
         "state": "complete", "error": None, "runtime_config_sha256": _hash(runtime_path),
         "stages": [{"name": name, "state": "complete"}
                    for name in ("import_v15", "import_validation", "baseline_validation", "alignment42")],
+    }), encoding="utf-8")
+    with pytest.raises(leaf.CompletionLeafError, match="remain in its registered alignment-complete-pending state"):
+        leaf._verify_run_evidence(args, registration, completion_chain)
+
+    status_path.write_text(json.dumps({
+        "state": "failed", "error": "prior formal run failed",
+        "runtime_config_sha256": _hash(runtime_path),
+        "stages": [
+            {"name": "import_v15", "state": "complete"},
+            {"name": "import_validation", "state": "complete"},
+            {"name": "baseline_validation", "state": "complete"},
+            {"name": "alignment42", "state": "failed"},
+        ],
     }), encoding="utf-8")
     with pytest.raises(leaf.CompletionLeafError, match="remain in its registered alignment-complete-pending state"):
         leaf._verify_run_evidence(args, registration, completion_chain)
