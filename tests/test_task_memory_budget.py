@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import resource
@@ -46,6 +47,7 @@ def _harness_source(
     host_values: Optional[list] = None,
     worker_registration_grace_seconds: Optional[float] = None,
     pending_data_override_pid_file: Optional[Path] = None,
+    inject_esrch_proc_scan_race: bool = False,
 ) -> str:
     budget_literal = "MemoryBudget(%d*MIB,%d*MIB,%d*MIB,%d*MIB,%d,%s)" % (
         main_as_mib,
@@ -56,7 +58,7 @@ def _harness_source(
         "%d*MIB" % worker_data_mib if worker_data_mib is not None else "None",
     )
     host_literal = repr(host_values) if host_values is not None else "None"
-    return textwrap.dedent(
+    source = textwrap.dedent(
         """
         import itertools, json
         from pathlib import Path
@@ -106,6 +108,29 @@ def _harness_source(
             str(output_dir),
         )
     )
+    if inject_esrch_proc_scan_race:
+        race_setup = textwrap.dedent(
+            """
+            import errno, os
+            from pathlib import Path
+            _vanished_pid = 987654321
+            _original_listdir = os.listdir
+            _original_read_text = Path.read_text
+            def _listdir_with_vanished_pid(path):
+                names = _original_listdir(path)
+                if os.fspath(path) == "/proc" and str(_vanished_pid) not in names:
+                    names.append(str(_vanished_pid))
+                return names
+            def _read_text_with_esrch(path, *args, **kwargs):
+                if path == Path("/proc") / str(_vanished_pid) / "stat":
+                    raise OSError(errno.ESRCH, "No such process")
+                return _original_read_text(path, *args, **kwargs)
+            os.listdir = _listdir_with_vanished_pid
+            Path.read_text = _read_text_with_esrch
+            """
+        )
+        source = source.replace("command = json.loads(", race_setup + "\ncommand = json.loads(", 1)
+    return source
 
 
 def _run_harness(
@@ -166,6 +191,52 @@ def test_linux_proc_reader_captures_identity_limits_and_pss(tmp_path):
     assert process.rlimit_data_soft == process.rlimit_data_hard == 16 * MIB
     assert process.rlimit_as_soft == process.rlimit_as_hard == 64 * MIB
     assert process.pss_bytes == 1 * 1024 * 1024
+
+
+def test_linux_proc_reader_skips_pid_vanishing_between_enumeration_and_stat_read(
+    tmp_path, monkeypatch
+):
+    _fake_proc_tree(tmp_path)
+    other_pid = 5151
+    other_dir = tmp_path / str(other_pid)
+    other_dir.mkdir()
+    (other_dir / "stat").write_text(
+        _fake_proc_stat(other_pid, 1, other_pid, 888), encoding="ascii"
+    )
+    reader = LinuxProcReader(str(tmp_path))
+    raced_path = tmp_path / "4242" / "stat"
+    original_read_text = Path.read_text
+
+    def read_text_with_esrch(path, *args, **kwargs):
+        if path == raced_path:
+            raise OSError(errno.ESRCH, "No such process")
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text_with_esrch)
+
+    identities = reader.scan_identities()
+
+    assert identities == {other_pid: ProcessIdentity(other_pid, 1, other_pid, 888, "S")}
+
+
+@pytest.mark.parametrize("error_number", [errno.EACCES, errno.EPERM, errno.EIO])
+def test_linux_proc_reader_fails_closed_on_non_gone_stat_errors(
+    tmp_path, monkeypatch, error_number
+):
+    _fake_proc_tree(tmp_path)
+    reader = LinuxProcReader(str(tmp_path))
+    raced_path = tmp_path / "4242" / "stat"
+    original_read_text = Path.read_text
+
+    def read_text_with_error(path, *args, **kwargs):
+        if path == raced_path:
+            raise OSError(error_number, os.strerror(error_number))
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text_with_error)
+
+    with pytest.raises(MemoryBudgetError, match="cannot read"):
+        reader.scan_identities()
 
 
 def test_linux_proc_reader_classifies_status_race_to_zombie_as_gone(tmp_path, monkeypatch):
@@ -411,6 +482,27 @@ def test_cleanup_refuses_pid_reuse_without_signalling(monkeypatch):
     assert called == []
 
 
+def test_cleanup_treats_disappeared_identity_as_already_gone_without_signalling(monkeypatch):
+    expected = ProcessIdentity(4242, 10, 4242, 777, "S")
+
+    class GoneProc:
+        def read_identity(self, _pid):
+            raise ProcessGone()
+
+    called = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: called.append((pid, sig)))
+
+    result = _signal_owned(
+        OwnedProcess(expected, "dataloader_worker"),
+        signal.SIGTERM,
+        GoneProc(),
+        known_owned={expected.key()},
+    )
+
+    assert result == "already-gone"
+    assert called == []
+
+
 def test_partial_pidfd_api_refuses_nonatomic_pid_signal(monkeypatch):
     expected = ProcessIdentity(4242, 10, 4242, 777, "S")
 
@@ -579,6 +671,23 @@ def test_supervised_payload_inherits_finite_limits_and_gets_enomem(tmp_path):
     assert payload_result["as"] == [64 * MIB, 64 * MIB]
     assert payload_result["data"] == [16 * MIB, 16 * MIB]
     assert payload_result["allocation_succeeded"] is False
+
+
+def test_supervised_payload_completes_with_enumerate_to_stat_esrch_race(tmp_path):
+    result = _run_harness(
+        tmp_path / "esrch-stat-race",
+        "print('payload completed')",
+        inject_esrch_proc_scan_race=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(
+        (tmp_path / "esrch-stat-race" / "receipt.json").read_text(encoding="utf-8")
+    )
+    assert receipt["terminal_state"] == "completed"
+    assert receipt["payload_exit_code"] == 0
+    assert receipt["cleanup_verified"] is True
+    assert receipt["cleanup_errors"] == []
 
 
 def test_registered_worker_lowers_data_and_is_counted(tmp_path):
@@ -1031,7 +1140,10 @@ def test_host_headroom_failure_after_handshake_never_execs_payload(tmp_path):
     assert receipt["payload_exit_code"] not in (0, None)
 
 
-def test_supervisor_signal_cleans_only_its_payload_and_writes_receipt(tmp_path):
+@pytest.mark.parametrize("inject_esrch_proc_scan_race", [False, True])
+def test_supervisor_signal_cleans_only_its_payload_and_writes_receipt(
+    tmp_path, inject_esrch_proc_scan_race
+):
     output_dir = tmp_path / "signal"
     marker = tmp_path / "payload.pid"
     payload = textwrap.dedent(
@@ -1043,7 +1155,11 @@ def test_supervisor_signal_cleans_only_its_payload_and_writes_receipt(tmp_path):
         """
         % str(marker)
     )
-    harness = _harness_source(output_dir, [sys.executable, "-c", payload])
+    harness = _harness_source(
+        output_dir,
+        [sys.executable, "-c", payload],
+        inject_esrch_proc_scan_race=inject_esrch_proc_scan_race,
+    )
     supervisor = subprocess.Popen(
         [sys.executable, "-c", harness],
         cwd=str(REPO_ROOT),
@@ -1066,6 +1182,10 @@ def test_supervisor_signal_cleans_only_its_payload_and_writes_receipt(tmp_path):
         receipt = json.loads((output_dir / "receipt.json").read_text(encoding="utf-8"))
         assert receipt["terminal_state"] == "failed"
         assert receipt["cleanup_verified"] is True
+        assert receipt["payload_exit_code"] not in (0, None)
+        assert "direct payload child did not reap before cleanup deadline" not in receipt[
+            "cleanup_errors"
+        ]
         assert receipt["failure_reason"] == "supervisor received SIGTERM"
         with pytest.raises(ProcessLookupError):
             os.kill(payload_pid, 0)

@@ -249,6 +249,8 @@ class LinuxProcReader:
         except FileNotFoundError as error:
             raise ProcessGone() from error
         except OSError as error:
+            if error.errno == errno.ESRCH:
+                raise ProcessGone() from error
             raise MemoryBudgetError("cannot read %s: %s" % (path, error)) from error
         identity = _parse_proc_stat(pid, raw)
         if identity.state == "Z":
