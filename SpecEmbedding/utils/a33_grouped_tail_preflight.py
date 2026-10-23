@@ -193,8 +193,34 @@ def validate_output_storage_context(
     }
 
 
+def _supervised_helper_data_limit(env: Mapping[str, Any], main_data_bytes: int) -> int | None:
+    """Parse the optional per-helper RLIMIT_DATA budget, independent of DataLoader workers."""
+
+    from SpecEmbedding.utils.task_memory_budget import WORKER_DATA_ENV
+
+    if WORKER_DATA_ENV not in env:
+        return None
+    raw_limit = env[WORKER_DATA_ENV]
+    _require(isinstance(raw_limit, str) and raw_limit.isascii() and raw_limit.isdecimal(),
+             "Supervisor helper DATA limit must be a positive decimal integer")
+    try:
+        limit = int(raw_limit, 10)
+    except ValueError as error:
+        raise ValueError("Supervisor helper DATA limit must be a positive decimal integer") from error
+    _require(limit > 0, "Supervisor helper DATA limit must be positive")
+    _require(limit <= main_data_bytes,
+             "Supervisor helper DATA limit cannot exceed the main process DATA limit")
+    return limit
+
+
+def _require_zero_dataloader_workers(settings: Any, *, source: str) -> None:
+    _require(isinstance(settings, Mapping) and type(settings.get("num_workers")) is int
+             and settings["num_workers"] == 0,
+             f"{source} must bind DataLoader num_workers=0; supervisor helper budgets are separate")
+
+
 def verify_outer_memory_guard(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """Verify this process is the finite-limits payload registered by the supervisor."""
+    """Verify process limits and optional helper budgets from the active supervisor."""
 
     from SpecEmbedding.utils.task_memory_budget import (
         MAIN_AS_ENV,
@@ -228,8 +254,7 @@ def verify_outer_memory_guard(environ: Mapping[str, str] | None = None) -> dict[
         raise ValueError("Memory supervisor limits or registration descriptor are missing") from error
     _require(expected_as > 0 and expected_data > 0 and expected_data <= expected_as,
              "Memory supervisor AS/DATA limits are invalid")
-    _require(WORKER_DATA_ENV not in env,
-             "A33 tail preflight requires a zero-worker memory budget")
+    helper_data_limit = _supervised_helper_data_limit(env, expected_data)
     _require(resource.getrlimit(resource.RLIMIT_AS) == (expected_as, expected_as),
              "Current RLIMIT_AS differs from the supervisor's finite payload limit")
     _require(resource.getrlimit(resource.RLIMIT_DATA) == (expected_data, expected_data),
@@ -248,7 +273,12 @@ def verify_outer_memory_guard(environ: Mapping[str, str] | None = None) -> dict[
         "rlimit_as_bytes": [expected_as, expected_as],
         "rlimit_data_bytes": [expected_data, expected_data],
         "registration_pipe_fd": register_fd,
-        "zero_data_workers": True,
+        "supervised_helper_data_limit_bytes": helper_data_limit,
+        "supervised_helper_data_limit_env": WORKER_DATA_ENV if helper_data_limit is not None else None,
+        "supervised_helper_data_limit_scope": (
+            "per supervised helper process RLIMIT_DATA; not a DataLoader worker count"
+        ),
+        "data_loader_worker_count_verified_by_guard": False,
         "task_rss_source": "external run_with_memory_budget.py supervisor; terminal receipt is written after this process exits",
     }
 
@@ -759,8 +789,7 @@ def _load_scan_binding(
     params_settings, params_receipt = formal.load_retrieval_settings(params_path)
     _require(params_settings["mol_batch_size"] == FORMAL_MOLECULE_BATCH_SIZE,
              "Pinned A33 retrieval params must retain mol_batch_size=512")
-    _require(params_settings["num_workers"] == 0,
-             "Test tail preflight requires the formal num_workers=0 molecule loader")
+    _require_zero_dataloader_workers(params_settings, source="Pinned retrieval params")
     graphormer_settings = model_config.get("graphormer_execution")
     _require(isinstance(graphormer_settings, dict) and graphormer_settings.get("enabled") is True,
              "Selected Graphormer checkpoint lacks its enabled chunk execution settings")
@@ -1159,9 +1188,9 @@ def measure_grouped_test_tail_cuda(
     critical_batches = scan["plan"].get("critical_batches")
     _require(isinstance(critical_batches, list) and critical_batches,
              "Scan receipt has no selected worst-shape/final test batches")
-    _require(runtime["settings"]["mol_batch_size"] == FORMAL_MOLECULE_BATCH_SIZE
-             and runtime["settings"]["num_workers"] == 0,
-             "Formal runtime changed the fixed 512-molecule, zero-worker settings")
+    _require(runtime["settings"]["mol_batch_size"] == FORMAL_MOLECULE_BATCH_SIZE,
+             "Formal runtime changed the fixed 512-molecule settings")
+    _require_zero_dataloader_workers(runtime["settings"], source="Formal runtime")
 
     batch_measurements = []
     max_allocated = max_reserved = 0

@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 from importlib.metadata import version
@@ -9,15 +10,20 @@ import torch
 
 from SpecEmbedding.utils import a33_mechanism_diagnostic as diagnostic
 from SpecEmbedding.utils.a33_mechanism_diagnostic import (
+    A12_AUDIT_RELATIVE,
+    A12_AUDIT_SHA256,
     A12_CHECKPOINT_RELATIVE,
     A12_CHECKPOINT_SHA256,
+    A12_SELECTION_SHA256,
     PRODUCER_COMMIT,
     PROTOCOL,
+    QUERY_COUNT,
     QueryFeature,
     analyze_saved_scores,
     bind_fixed_features_to_index,
     compute_fixed_identity_strata,
     rank_snapshot,
+    validate_fixed_a12_incumbent_decision,
     validate_public_completion_bindings,
 )
 
@@ -38,6 +44,88 @@ def _feature(raw, identity, coverage, *, mz=150.0, peaks=8):
         adduct="[M+H]+",
         instrument="Orbitrap",
     )
+
+
+def _fixed_a12_finalization_fixture(storage_root: Path) -> dict:
+    checkpoint = (storage_root / A12_CHECKPOINT_RELATIVE).resolve()
+    return {
+        "state": "complete_finalization",
+        "incumbent": "A12",
+        "decisions": {
+            "a12": {
+                "state": "final_decision",
+                "review_parent": "A04",
+                "promoted": True,
+                "selected_epoch": 22,
+                "run": str(checkpoint.parents[1]),
+                "selected_checkpoint": str(checkpoint),
+                "checkpoint_sha256": A12_CHECKPOINT_SHA256,
+                "selection_sha256": A12_SELECTION_SHA256,
+                "audit": str((storage_root / A12_AUDIT_RELATIVE).resolve()),
+                "audit_sha256": A12_AUDIT_SHA256,
+                "protocol": PROTOCOL,
+                "split": "validation",
+                "seed": 42,
+                "queries": QUERY_COUNT,
+                "test_used": False,
+                "all_audited_candidate_review": {"test_used_for_decision": False},
+                # Synthetic ranking fields prove the validator ignores old results.
+                "metrics": {"top1": 0.99},
+                "comparison": {"outcome": "synthetic"},
+            },
+            "a13": {"state": "final_decision", "promoted": False},
+        },
+    }
+
+
+def test_fixed_a12_finalization_schema_is_bound_without_reusing_historical_ranks(tmp_path):
+    decision = _fixed_a12_finalization_fixture(tmp_path)
+
+    binding = validate_fixed_a12_incumbent_decision(decision, tmp_path)
+
+    assert binding["decision_entry"] == "decisions.a12"
+    assert binding["finalization_state"] == "complete_finalization"
+    assert binding["incumbent"] == "A12"
+    assert binding["state"] == "final_decision"
+    assert binding["promoted"] is True
+    assert binding["selected_epoch"] == 22
+    assert binding["checkpoint_sha256"] == A12_CHECKPOINT_SHA256
+    assert binding["selection_sha256"] == A12_SELECTION_SHA256
+    assert binding["audit_sha256"] == A12_AUDIT_SHA256
+    assert binding["split"] == "validation"
+    assert binding["seed"] == 42
+    assert binding["queries"] == QUERY_COUNT
+    assert binding["test_used"] is False
+    assert "metrics" not in binding
+    assert "comparison" not in binding
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda value: value.update(state="complete_decision"),
+        lambda value: value.update(incumbent="A13"),
+        lambda value: value["decisions"]["a12"].update(state="complete_decision"),
+        lambda value: value["decisions"]["a12"].update(promoted=False),
+        lambda value: value["decisions"]["a12"].update(selected_epoch=21),
+        lambda value: value["decisions"]["a12"].update(checkpoint_sha256="0" * 64),
+        lambda value: value["decisions"]["a12"].update(selection_sha256="0" * 64),
+        lambda value: value["decisions"]["a12"].update(audit_sha256="0" * 64),
+        lambda value: value["decisions"]["a12"].update(split="test"),
+        lambda value: value["decisions"]["a12"].update(seed=43),
+        lambda value: value["decisions"]["a12"].update(queries=QUERY_COUNT - 1),
+        lambda value: value["decisions"]["a12"].update(test_used=True),
+        lambda value: value["decisions"]["a12"]["all_audited_candidate_review"].update(
+            test_used_for_decision=True
+        ),
+    ],
+)
+def test_fixed_a12_finalization_binding_rejects_schema_or_protocol_drift(tmp_path, mutate):
+    decision = copy.deepcopy(_fixed_a12_finalization_fixture(tmp_path))
+    mutate(decision)
+
+    with pytest.raises(ValueError):
+        validate_fixed_a12_incumbent_decision(decision, tmp_path)
 
 
 def test_identity_balanced_fixed_strata_and_delta_interaction():

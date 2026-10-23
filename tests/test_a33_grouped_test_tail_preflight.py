@@ -392,7 +392,75 @@ def test_outer_guard_accepts_only_matching_pid_starttime_sid_and_finite_rlimits(
     assert result["sid"] == sid
     assert result["rlimit_as_bytes"] == [as_limit, as_limit]
     assert result["rlimit_data_bytes"] == [data_limit, data_limit]
-    assert result["zero_data_workers"] is True
+    assert result["supervised_helper_data_limit_bytes"] is None
+    assert result["supervised_helper_data_limit_scope"] == (
+        "per supervised helper process RLIMIT_DATA; not a DataLoader worker count"
+    )
+    assert result["data_loader_worker_count_verified_by_guard"] is False
+
+
+def test_outer_guard_accepts_bounded_supervised_helper_budget_without_changing_main_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pid, starttime, sid = 42_003, 8_223_456, 41_000
+    as_limit, data_limit, helper_data_limit = 8 * 1024**3, 2 * 1024**3, 1 * 1024**3
+    read_fd, write_fd = os.pipe()
+    environ = {
+        task_memory_budget.PROTOCOL_ENV: "1",
+        task_memory_budget.MAIN_PID_ENV: str(pid),
+        task_memory_budget.MAIN_STARTTIME_ENV: str(starttime),
+        task_memory_budget.MAIN_SID_ENV: str(sid),
+        task_memory_budget.MAIN_AS_ENV: str(as_limit),
+        task_memory_budget.MAIN_DATA_ENV: str(data_limit),
+        task_memory_budget.WORKER_DATA_ENV: str(helper_data_limit),
+        task_memory_budget.REGISTER_FD_ENV: str(read_fd),
+    }
+    try:
+        monkeypatch.setattr(preflight.os, "getpid", lambda: pid)
+        monkeypatch.setattr(preflight.os, "getsid", lambda _pid: sid)
+        monkeypatch.setattr(
+            task_memory_guard,
+            "read_process_identity",
+            lambda: SimpleNamespace(pid=pid, starttime=starttime),
+        )
+        monkeypatch.setattr(
+            preflight.resource,
+            "getrlimit",
+            lambda which: (as_limit, as_limit) if which == resource.RLIMIT_AS else (data_limit, data_limit),
+        )
+
+        result = preflight.verify_outer_memory_guard(environ=environ)
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+    assert result["pid"] == pid
+    assert result["starttime"] == starttime
+    assert result["sid"] == sid
+    assert result["rlimit_as_bytes"] == [as_limit, as_limit]
+    assert result["rlimit_data_bytes"] == [data_limit, data_limit]
+    assert result["registration_pipe_fd"] == read_fd
+    assert result["supervised_helper_data_limit_bytes"] == helper_data_limit
+    assert result["supervised_helper_data_limit_env"] == task_memory_budget.WORKER_DATA_ENV
+    assert result["data_loader_worker_count_verified_by_guard"] is False
+
+
+@pytest.mark.parametrize(
+    "worker_limit",
+    ["", "0", "-1", "+1", "invalid", "2147483649", None, 1],
+)
+def test_supervised_helper_budget_rejects_invalid_or_over_main_limits(worker_limit) -> None:
+    env = {task_memory_budget.WORKER_DATA_ENV: worker_limit}
+
+    with pytest.raises(ValueError, match="Supervisor helper DATA limit"):
+        preflight._supervised_helper_data_limit(env, 2 * 1024**3)
+
+
+def test_formal_runtime_requires_zero_dataloader_workers_separately() -> None:
+    preflight._require_zero_dataloader_workers({"num_workers": 0}, source="Formal runtime")
+
+    with pytest.raises(ValueError, match="Formal runtime must bind DataLoader num_workers=0"):
+        preflight._require_zero_dataloader_workers({"num_workers": 1}, source="Formal runtime")
 
 
 def test_git_commit_binding_reads_a_linked_worktree_without_git_processes(tmp_path: Path) -> None:

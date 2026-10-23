@@ -20,6 +20,9 @@ from SpecEmbedding.utils.storage import external_storage_root, storage_environme
 
 PRODUCER_COMMIT = "7412b7def52e9f7887a2eba380b342e5f6ca81bd"
 A12_CHECKPOINT_SHA256 = "dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584"
+A12_SELECTION_SHA256 = "28082f2aa9962420ea74cf9542a861449ffd7343dcc633181cd0505c465155af"
+A12_AUDIT_SHA256 = "c6c5f8fcec134060328f8790ce7af912c613143d184731348607a37159b0fb6c"
+A12_AUDIT_RELATIVE = "audits/optimization_a12_20260911/receipt.json"
 A12_CHECKPOINT_RELATIVE = (
     "experiments/massspecgym_v15_opt_a12_20260911_topk256/"
     "alignment42_topk256/best_model_stage2.pth"
@@ -86,6 +89,72 @@ class QueryFeature:
 def require(condition: Any, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def validate_fixed_a12_incumbent_decision(
+    decision: Mapping[str, Any], storage_root: str | Path,
+) -> dict[str, Any]:
+    """Validate the pinned historical A12 finalization without importing its rank results."""
+
+    root = Path(storage_root).expanduser().resolve()
+    require(decision.get("state") == "complete_finalization" and decision.get("incumbent") == "A12",
+            "Fixed A12/A13 decision does not identify the finalized A12 incumbent")
+    decisions = decision.get("decisions")
+    require(isinstance(decisions, Mapping), "Fixed A12/A13 finalization has no decision entries")
+    a12 = decisions.get("a12")
+    require(isinstance(a12, Mapping)
+            and a12.get("state") == "final_decision"
+            and a12.get("promoted") is True
+            and type(a12.get("selected_epoch")) is int
+            and a12.get("selected_epoch") == 22,
+            "Fixed A12 entry is not the promoted final epoch-22 decision")
+
+    checkpoint_path = (root / A12_CHECKPOINT_RELATIVE).resolve()
+    run_path = checkpoint_path.parents[1]
+    audit_path = (root / A12_AUDIT_RELATIVE).resolve()
+    require(a12.get("checkpoint_sha256") == A12_CHECKPOINT_SHA256
+            and a12.get("selection_sha256") == A12_SELECTION_SHA256
+            and a12.get("audit_sha256") == A12_AUDIT_SHA256,
+            "Fixed A12 checkpoint/selection/audit hashes differ from the pinned incumbent")
+    require(a12.get("run") == str(run_path)
+            and a12.get("selected_checkpoint") == str(checkpoint_path)
+            and a12.get("audit") == str(audit_path),
+            "Fixed A12 run/checkpoint/audit paths differ from the pinned incumbent")
+    require(a12.get("split") == "validation"
+            and type(a12.get("seed")) is int and a12.get("seed") == 42
+            and type(a12.get("queries")) is int and a12.get("queries") == QUERY_COUNT
+            and a12.get("protocol") == PROTOCOL
+            and a12.get("review_parent") == "A04"
+            and a12.get("test_used") is False,
+            "Fixed A12 decision differs from its validation-only scientific protocol")
+    candidate_review = a12.get("all_audited_candidate_review")
+    require(isinstance(candidate_review, Mapping)
+            and candidate_review.get("test_used_for_decision") is False,
+            "Fixed A12 candidate review does not explicitly exclude test data")
+
+    # Keep this summary provenance-only: historical metrics, ranks and comparisons
+    # are deliberately not returned or consumed by the mechanism diagnostic.
+    return {
+        "decision_entry": "decisions.a12",
+        "finalization_state": decision["state"],
+        "incumbent": decision["incumbent"],
+        "state": a12["state"],
+        "promoted": a12["promoted"],
+        "selected_epoch": a12["selected_epoch"],
+        "run": str(run_path),
+        "checkpoint": str(checkpoint_path),
+        "checkpoint_sha256": A12_CHECKPOINT_SHA256,
+        "selection_sha256": A12_SELECTION_SHA256,
+        "audit": str(audit_path),
+        "audit_sha256": A12_AUDIT_SHA256,
+        "split": "validation",
+        "seed": 42,
+        "queries": QUERY_COUNT,
+        "protocol": PROTOCOL,
+        "review_parent": "A04",
+        "test_used": False,
+        "candidate_review_test_used_for_decision": False,
+    }
 
 
 def sha256_file(path: str | Path) -> str:
@@ -345,9 +414,7 @@ def _fixed_method_sources(storage_root: str | Path) -> dict[str, Any]:
         path = storage_path(relative, root)
         require(method_evidence.get(str(path)) == FIXED_SOURCE_SHA256[relative],
                 f"Frozen A14 decision does not bind {relative}")
-    require(previous_a12_decision.get("state") == "complete_decision"
-            and previous_a12_decision.get("attempt") == "A12",
-            "Fixed A12 incumbent decision is incomplete")
+    a12_incumbent_binding = validate_fixed_a12_incumbent_decision(previous_a12_decision, root)
     for relative in (
         "audits/validation_locality_a12_20260912/queries.npy",
         "audits/validation_locality_a12_20260912/graphs.json",
@@ -429,6 +496,7 @@ def _fixed_method_sources(storage_root: str | Path) -> dict[str, Any]:
     return {
         "root": root,
         "bindings": hashes,
+        "a12_incumbent_binding": a12_incumbent_binding,
         "features": features,
         "locality_receipt": locality_receipt,
         "method_summary": method_summary,
@@ -758,7 +826,8 @@ def run_a33_mechanism_diagnostic(
                for digest in (binding["artifact_sha256"][name],)},
         }
         with (output / "inputs.json").open("x", encoding="utf-8") as handle:
-            json.dump({"state": "bound_before_diagnostic", "sha256": input_bindings},
+            json.dump({"state": "bound_before_diagnostic", "sha256": input_bindings,
+                       "fixed_a12_incumbent": fixed["a12_incumbent_binding"]},
                       handle, ensure_ascii=False, indent=2, allow_nan=False)
             handle.write("\n")
 
@@ -786,6 +855,7 @@ def run_a33_mechanism_diagnostic(
                              "sha256": binding["audit_report_sha256"]},
             "frozen_decision": {"path": str(binding["decision_path"]),
                                 "sha256": binding["decision_sha256"]},
+            "fixed_a12_incumbent": fixed["a12_incumbent_binding"],
             "input_sha256": input_bindings,
             "fixed_method": "A14 identity-balanced D30 strata; A12 ranks are not reused",
         }
