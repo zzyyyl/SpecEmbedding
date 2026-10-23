@@ -92,7 +92,10 @@ GPU训练A34既有任务RSS20.18 GiB只作外推，不是A35验收；不为未�
 每30秒连续120秒及派发前复查，待实际VRAM验收确认是否足够。
 复用现有每卡claim/单次派发机制，启动前核验现有任务、队列、锁、UUID及固定源码；
 不重复启动监测器，不修改活跃源码，不因OOM/超限自动重试或减少正式数据/负例。
-当前决定：仅允许有界synthetic实现验收；完整准备/资源测量待配置与保护核验后执行。
+当前决定：实现及独立代码复审通过，允许按上述预算执行受保护的全量CPU准备；
+CUDA资源阶段仍须先核验CPU完成回执，正式训练须等待全部资源验收。
+准备与训练保持4个worker，BLAS/OpenMP等线程限制为1；CPU并行预算按主进程、
+4个worker及轻量控制进程计，启动时记录逻辑核数与负载，不能把GPU空闲当CPU独占。
 
 资源验收分为CPU全量准备、CUDA完整训练输入扫描与两步/最大形状测量、完整验证三阶段，
 分别使用3600、7200、7200秒计算截止；GPU准入等待不计入计算截止。外层控制器须与
@@ -145,11 +148,12 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 内容 | 计划位置 |
 | --- | --- |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a35_20261024_topk256/` |
-| 固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-20261024/`，commit待实现验收后绑定 |
+| 已创建的固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-20261024/`，detached commit `bf2eb94205d7e7333ea9a854b9970d2fc203ecaf`，创建时工作树干净 |
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
 | 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_01/receipt.json`；不含真实数据或GPU资源验收 |
+| 已生成的CPU准备请求 | 上述审计根内`prepare_control_01.json`、`source_and_prepare_request_01.json`；固定命令、预算、源码与配置，生成请求不代表任务已启动 |
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
 | 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，独立于正式模型运行根；尚未创建 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
