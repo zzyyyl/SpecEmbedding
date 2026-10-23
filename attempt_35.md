@@ -1,0 +1,131 @@
+# A35：参考MSAlign v2增加独立CE输入
+
+## 状态与主要假设
+
+状态：**准备中，未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+的新增授权；已核验其arXiv v2及官方编码器，尚未通过本轮实现与资源验收。
+
+唯一主要假设：保留A12两塔与训练配方，在谱图全局表示后增加MSAlign v2的CE编码，
+能够改善完整验证检索，而不会重现A26联合条件输入的深层排名退步。
+本项只检验该CE输入通路，不把CE与加合物同时加入，也不更换谱图预训练结构。
+
+## 依据、区别与反证
+
+[集中研究记录](analysis/ce_input_msalign_v2_20261024.md)保存版本、原文、官方代码及
+竞争解释。MSAlign arXiv:2605.19752v2附录B.3明确使用64维、输入除以100的Fourier
+编码及缺失向量；官方固定commit`d365d1fd7ffb2872cbaef7c7d810ad1962ff0acc`可核验。
+原论文冻结外部编码器、划分和完整模型均不同，未提供这一数值缩放的独立收益证明。
+
+A26使用raw CE128并联合adduct128，验证Top-1/MRR改善但Top-10/20超容差退步，未晋升。
+本次采用新版CE-only配方，能够隔离显式CE输入相对A12的效果；不能由A26推断CE有害，
+也不能将A35与A26差异解释为单独的缩放消融。不复用test分组结果作为训练选项依据。
+若完整验证仍退步或仅有前列/深层取舍，削弱本配方，不追加维度、尺度或seed扫描。
+
+## Parent、初始化与固定配置
+
+Parent固定已完成审计且晋升的A12 epoch22：
+`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a12_20260911_topk256/alignment42_topk256/best_model_stage2.pth`，
+SHA-256 `dfa56f71d92e962c979d7d060c52505253d6a44e3a4be1641eeaa90083c73584`。
+绑定依据为`audits/optimization_a12_a13_decisions_20260911/decision.json`中的A12最终决定；
+启动时重新核验checkpoint、selection、audit及配置指纹。
+
+seed42从头随机初始化两塔，不加载parent权重续训；parent只作本次fresh完整验证。
+先按A12原顺序构造模型，再以独立CPU随机流初始化新增缺失向量（标准差0.02），
+扩展谱图对齐投影64列并置零，保留原列、bias及调用方RNG，使初始函数与同seed A12一致。
+独立随机流固定为3,500,042，并保存初始化回执；不扫描初始化。
+
+路径为`normalize(spec_proj(concat(h_spectrum, encode_CE)))`。
+对已知原始CE值e，第j个sin/cos对的相位为`(float32(e)/100)/10000^(j/32)`，j=0..31。
+缺失由独立learned unknown64表示，不把已知零当缺失，不填补、裁剪或改变单位。
+CE字段来源、raw文本/数值、known mask及实际float32输入分别保留；非有限已知值拒绝。
+adduct和instrument仅作分组记录，不进入模型；A26旧配置/权重必须保持原行为。
+
+继承A12：原Transformer谱图塔、GINE分子塔、batch128、质量block32、均匀自然负例16、
+候选交叉熵权重2、原双向批内目标、AdamW学习率1e-4/weight decay1e-4、余弦周期100、
+最大100轮、patience5及原增强/裁剪。候选交叉熵的CE缩写与collision energy是不同概念。
+不引入外部训练数据、额外模型、reranker或生成路径。
+
+MassSpecGym v1.5完整train194,119；原val19,429减既定六项后19,423；test17,556。
+保持自然Mass候选、二维身份、无forcing、去重/并列规则与完整样本。
+正式训练的worker数、缓存预算及预取须在启动前绑定；若改变执行随机过程，先核验
+影响，不把新执行设置静默当作原A12配方。
+
+## 缓存、隔离与资源准入
+
+以下均为**准备预算，尚未通过，不构成排队/派发许可**。新增CE不改变规范分子图或
+tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓存。条件缓存单独重建并
+保存新版配置/源码/输入指纹；不复用A26的旧条件回执，不覆盖或删除旧运行工件。
+任何构造变化使旧回执失效时重建到新目录，不能改写指纹绕过检查。
+学习embedding、配置、输出、runtime、日志及临时目录独立，全部位于外部存储。
+
+| 阶段 | RAM峰值初估 | VRAM初估 | 时间预算与依据 |
+| --- | --- | --- | --- |
+| 公式/保存重载synthetic检查 | 1–4 GiB，单进程 | 无GPU | 1–5分钟；小张量，不加载完整数据 |
+| 全量元数据/输入准备 | 4–12 GiB任务RSS，候选有界映射 | 无GPU | 10–60分钟；参考既有受保护GINE与条件准备，待实际测量 |
+| 完整训练 | 8–20 GiB任务RSS，包含所有worker与预取 | allocated约4–8、reserved约8–14 GiB | 每轮训练+验证暂估15–45分钟；A26历史约11.4分钟/轮但未采用本阶段全部保护，需复测 |
+| 完整验证/fresh parent | 6–16 GiB任务RSS | allocated约4–8、reserved约8–14 GiB | 每次5–20分钟，依完整候选编码吞吐复核 |
+| 保存/重载、独立审计 | 4–12 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟；最终审计0.5–2小时 |
+| 冻结后完整Mass/Formula测试与分组 | 6–16 GiB任务RSS | 同验证，必须实测实际最大图形状 | 暂估1–4小时，分块逐query落盘 |
+
+训练上限100轮对应25–75小时，另加准备、fresh parent、审计及测试约2–7小时；
+不是完成时间承诺，不依赖早停保证。排队时间未知，共享负载、worker与冷缓存影响较大。
+新CE只增加小投影，但RAM估计覆盖原数据路径，不能按新增参数量替代完整资源测量。
+显存预算须覆盖batch128、16负例、最大图/峰序列、完整optimizer step与全部验证编码，
+同时报告allocated/reserved及设备实际占用。首个小batch不足以通过正式启动门槛。
+
+受限验收拟使用现有用户态保护：CPU AS32 GiB/DATA16 GiB，CUDA AS64 TiB/DATA16 GiB，
+任务RSS停止阈值24 GiB；最多4个受管子进程，每个绑定后DATA8 GiB。
+启动瞬态按主进程和4个子进程各16 GiB计80 GiB，而非绑定后的低限额；
+另留系统128 GiB和其他负载32 GiB，主机MemAvailable门槛保守沿用321 GiB。
+这不是整项任务cgroup硬限；须验收真实rlimit、哨兵、全部进程覆盖与身份限定清理。
+若需调整worker/prefetch/pinned memory或缓存预算，在排队前回填实际值和影响。
+
+只恢复单卡，显式cuda:N；GPU阈值暂按空闲至少16,000 MiB、利用率仅记录、
+每30秒连续120秒及派发前复查，待实际VRAM验收确认是否足够。
+复用现有每卡claim/单次派发机制，启动前核验现有任务、队列、锁、UUID及固定源码；
+不重复启动监测器，不修改活跃源码，不因OOM/超限自动重试或减少正式数据/负例。
+当前决定：仅允许有界synthetic实现验收；完整准备/资源测量待配置与保护核验后执行。
+
+## 预登记诊断与验收
+
+实现验收包括官方公式数值对照、known-zero/missing分离、无效输入拒绝、无adduct依赖、
+两步优化后新增通路梯度、初始函数/RNG隔离、旧A26兼容和新checkpoint严格重载。
+无CE的A12配置不得触发新通路，其checkpoint在新代码下须严格重载并保持原输出。
+训练/evaluator须消费同一实际CE且保存变换来源，不能仅缓存字段却未送入模型。
+
+完整验证按原Top-1优先、MRR破同分选取同一checkpoint，报告Top-1/5/10/20、MRR，
+与本次fresh A12比较；Top-k绝对Recall比例容差0.002（0.2个百分点），MRR容差0.002。
+沿用至少一项Top-k提高超过0.002、且五项均无超过各自容差退步的整体晋升规则。
+预期现象是完整检索改善、深层排名不超容差退步；若未出现则不晋升。
+选中模型可在验证已知CE组做一次训练中位数替换的固定敏感性诊断，详见研究记录；
+这不改变checkpoint或参数，不把辅助loss/梯度/敏感性当作检索收益。
+
+完整计数、全量轨迹、自然候选、选优及独立审计通过后冻结决定和权重，再做完整test。
+固定核心分组保留simulation true/false、原始CE已知/缺失×H/Na、仪器缺失及仪器类型。
+两类候选均报告查询数、Recall@1/5/20、MRR、目标/预测覆盖及失败原因，无法输出者
+在完整分母计未命中；CE缺失本身不计失败。逐query保留实际输入及原始条件，
+互斥分组须完整无重复；基线同查询、候选、身份、并列规则与evaluator配对比较。
+Formula明确称为formula-conditioned retrieval。主报告使用独立官方候选顺序/二维身份
+评价；cache-local exact-target-SMILES仅作敏感性视图。新缓存须单独审计，不能继承
+旧缓存结论；仅核验保存候选/身份而没有fresh loader重编码或alignment重训时，
+限定称为official-compatible candidate/identity audit。
+不得依据测试子集选超参、CE处理或下一选中checkpoint；单seed不宣称显著性或SOTA。
+
+## 集中工件入口
+
+除原文归档外，以下运行/验收路径均为预登记，**尚未生成，不代表已有运行**；
+启动时写入实际固定commit和回执。
+
+| 内容 | 计划位置 |
+| --- | --- |
+| 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a35_20261024_topk256/` |
+| 固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-20261024/`，commit待实现验收后绑定 |
+| 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
+| 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
+| 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
+| 条件缓存 | `/data1/zyl/SpecEmbedding/condition_cache/massspecgym_v15_a35_20261024/` |
+| 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
+| 完成审计及决定 | 上述审计根内，实际文件名待执行回填 |
+| 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_20261024/` |
+
+最终决定：尚无；实现、训练、资源与模型收益均待验收。
