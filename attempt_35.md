@@ -94,6 +94,13 @@ GPU训练A34既有任务RSS20.18 GiB只作外推，不是A35验收；不为未�
 不重复启动监测器，不修改活跃源码，不因OOM/超限自动重试或减少正式数据/负例。
 当前决定：仅允许有界synthetic实现验收；完整准备/资源测量待配置与保护核验后执行。
 
+资源验收分为CPU全量准备、CUDA完整训练输入扫描与两步/最大形状测量、完整验证三阶段，
+分别使用3600、7200、7200秒计算截止；GPU准入等待不计入计算截止。外层控制器须与
+现有内存supervisor通过PID/starttime绑定，超时仅通知其自身supervisor清理原任务；
+内部Python计时不能代替DataLoader挂起时的外部截止。每阶段回执须绑定实际输入、
+A12固定配方与parent、同一preflight及保护终态，最终资源审计重新核验工件哈希。
+这些是待验收条件，不代表保护脚本已通过或允许自动重试。
+
 必要实现验收说明：CE链路专项42项通过；正式配置、选优审计、adduct、v1.5入口和
 检索验证回归136项通过，另1项既有两worker缓存验证在当前及未修改的固定源码上均
 超时（DataLoader等数据）。不将其记为通过，也不归因为CE收益或回归；正式四worker
@@ -128,7 +135,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 
 ## 集中工件入口
 
-除原文归档外，以下运行/验收路径均为预登记，**尚未生成，不代表已有运行**；
+下表中明确标注“已生成”的仅为准备工件；其余位置为预登记，**不代表已有运行**。
 启动时写入实际固定commit和回执。
 
 | 内容 | 计划位置 |
@@ -137,8 +144,11 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-20261024/`，commit待实现验收后绑定 |
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
+| 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
+| 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
+| 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，独立于正式模型运行根；尚未创建 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
-| 条件缓存 | `/data1/zyl/SpecEmbedding/condition_cache/massspecgym_v15_a35_20261024/` |
+| 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
 | 完成审计及决定 | 上述审计根内，实际文件名待执行回填 |
 | 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_20261024/` |
