@@ -1,0 +1,1114 @@
+from __future__ import annotations
+
+import copy
+import json
+import os
+import resource
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from SpecEmbedding.utils import a35_ce_resource_probe as probe
+
+
+def _runtime_alignment():
+    return {
+        "general": {"seed": 42, "device": "cuda:0"},
+        "train": {
+            "align": {**copy.deepcopy(probe.A12_ALIGN_RECIPE), "score_pool_training": {"enabled": False}},
+        },
+        "augmentation": copy.deepcopy(probe.A12_AUGMENTATION_RECIPE),
+        "data": {"dataset_type": "massspecgym", "tokenizer": {"max_len": 100, "show_progress_bar": True}},
+        "fulltrain": {
+            "expected_counts": probe.EXPECTED_RAW_COUNTS,
+            "exclude_val_query_indices": probe.EXPECTED_EXCLUSIONS,
+            "v15": {"alignment_seed": 42},
+        },
+        "retrieval_validation": copy.deepcopy(probe.A12_RETRIEVAL_RECIPE),
+    }
+
+
+def _tiny_parent_model_config():
+    return {
+        "spec_encoder": {
+            "embedding_dim": 8,
+            "n_head": 2,
+            "n_layer": 1,
+            "dim_feedward": 16,
+            "dim_target": 8,
+            "feedward_activation": "relu",
+        },
+        "mol_encoder": {
+            "emb_dim": 8,
+            "n_layers": 2,
+            "dropout_rate": 0.0,
+            "size_feature_dim": 4,
+            "norm_type": "layernorm",
+            "norm_eps": 1e-5,
+            "graph_policy": "rdkit_sanitized",
+        },
+        "align": {"final_dim": 8, "dropout_rate": 0.0, "tau": 0.07},
+    }
+
+
+def test_phase_budgets_are_exact_and_phase_specific():
+    prepare = probe.phase_budget("prepare")
+    measure = probe.phase_budget("measure")
+    validation = probe.phase_budget("full-validation")
+
+    assert prepare == {
+        "main_as_bytes": 16 * probe.GIB,
+        "main_data_bytes": 8 * probe.GIB,
+        "task_rss_stop_bytes": 48 * probe.GIB,
+        "min_host_available_bytes": 321 * probe.GIB,
+        "max_owned_children": 4,
+        "worker_data_bytes": 8 * probe.GIB,
+    }
+    assert measure == validation
+    assert measure["main_as_bytes"] == 64 * probe.TIB
+    assert measure["main_data_bytes"] == 32 * probe.GIB
+    assert measure["task_rss_stop_bytes"] == prepare["task_rss_stop_bytes"]
+    with pytest.raises(probe.ProbeError, match="Unknown heavy phase"):
+        probe.phase_budget("cpu-leaf")
+
+
+def test_guard_context_binds_process_limits_and_worker_budget(monkeypatch):
+    from SpecEmbedding.utils import task_memory_budget as guard
+
+    read_fd, write_fd = os.pipe()
+    try:
+        budget = probe.phase_budget("prepare")
+        pid = 8675
+        environment = {
+            guard.PROTOCOL_ENV: "1",
+            guard.MAIN_PID_ENV: str(pid),
+            guard.MAIN_STARTTIME_ENV: "123456",
+            guard.MAIN_SID_ENV: str(pid),
+            guard.REGISTER_FD_ENV: str(read_fd),
+            guard.MAIN_AS_ENV: str(budget["main_as_bytes"]),
+            guard.MAIN_DATA_ENV: str(budget["main_data_bytes"]),
+            guard.WORKER_DATA_ENV: str(budget["worker_data_bytes"]),
+        }
+        limits = {
+            resource.RLIMIT_AS: (budget["main_as_bytes"], budget["main_as_bytes"]),
+            resource.RLIMIT_DATA: (budget["main_data_bytes"], budget["main_data_bytes"]),
+        }
+        identity = SimpleNamespace(starttime=123456, sid=pid)
+        result = probe.validate_guard_context(
+            "prepare",
+            environ=environment,
+            getrlimit=limits.__getitem__,
+            pid=pid,
+            identity_reader=lambda observed_pid: identity if observed_pid == pid else None,
+        )
+        assert result["register_fd_open"] is True
+        assert result["budget"] == budget
+
+        environment[guard.MAIN_DATA_ENV] = str(16 * probe.GIB)
+        with pytest.raises(probe.ProbeError, match="MAIN_DATA binding"):
+            probe.validate_guard_context(
+                "prepare",
+                environ=environment,
+                getrlimit=limits.__getitem__,
+                pid=pid,
+                identity_reader=lambda _pid: identity,
+            )
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+def test_explicit_deadline_rejects_missing_or_oversized_bounds():
+    with pytest.raises(probe.ProbeError, match="explicit integer"):
+        with probe.bounded_deadline(0, maximum_seconds=3600, phase="prepare"):
+            pytest.fail("invalid phase deadline was accepted")
+    with pytest.raises(probe.ProbeError, match="explicit integer"):
+        with probe.bounded_deadline(3601, maximum_seconds=3600, phase="prepare"):
+            pytest.fail("oversized phase deadline was accepted")
+    with probe.bounded_deadline(1, maximum_seconds=3600, phase="prepare"):
+        pass
+
+
+def test_exclusive_json_artifact_refuses_overwrite(tmp_path):
+    artifact = tmp_path / "phase.json"
+    record = probe.write_json_exclusive(artifact, {"state": "complete", "count": 2})
+    assert record["sha256"] == probe.sha256_file(artifact)
+    assert json.loads(artifact.read_text()) == {"state": "complete", "count": 2}
+    with pytest.raises(probe.ProbeError, match="Refusing to overwrite"):
+        probe.write_json_exclusive(artifact, {"state": "replacement"})
+    assert json.loads(artifact.read_text())["count"] == 2
+
+
+def test_preflight_binding_requires_every_a35_file(tmp_path, monkeypatch):
+    file_names = (
+        "prepared_train.pkl", "prepared_val.pkl", "dataset_manifest", "training_candidate_input",
+        "validation_index", "validation_index_receipt", "validation_graph_manifest",
+        "validation_graph_audit", "baseline_checkpoint", "baseline_selection",
+        "spectrum_condition_manifest", "spectrum_condition_audit",
+        "spectrum_condition_train_payload", "spectrum_condition_val_payload",
+    )
+    files = {}
+    input_records = []
+    for index, name in enumerate(file_names):
+        source = tmp_path / f"input-{index}.json"
+        source.write_text(json.dumps({"name": name}))
+        record = probe.json_file_record(source)
+        files[name] = record
+        input_records.append({"path": record["path"], "sha256": record["sha256"]})
+
+    config_path = str((tmp_path / "params.yaml").resolve())
+    config = tmp_path / "params.yaml"
+    config.write_text("model: {}\n")
+    config_record = probe.json_file_record(config)
+    monkeypatch.setattr(probe, "A35_PARAMS_R2_SHA256", config_record["sha256"])
+    preflight = {
+        "source_config": config_path,
+        "source_config_sha256": config_record["sha256"],
+        "runtime_config": {"model": {}, "train": {}, "data": {}},
+        "inputs": input_records,
+    }
+    preflight_path = tmp_path / "preflight.json"
+    preflight_path.write_text(json.dumps(preflight))
+    bindings = {
+        "config_path": config_path,
+        "config_sha256": config_record["sha256"],
+        "files": files,
+    }
+
+    _, loaded = probe._load_preflight(preflight_path, bindings)
+    assert loaded["binding_check"]["matched_binding_count"] == len(file_names)
+
+    del files["validation_index_receipt"]
+    with pytest.raises(probe.ProbeError, match="lacks required preflight-bound files"):
+        probe._load_preflight(preflight_path, bindings)
+
+
+def test_runtime_recipe_keeps_full_batch_worker_cache_and_negatives():
+    align = probe._runtime_alignment_settings(_runtime_alignment())
+    assert align["candidate_supervision"]["negative_count"] == 16
+    assert align["num_workers"] == 4
+    runtime = _runtime_alignment()
+    for changes in (
+        {"batching": "random"},
+        {"mass_block_size": 16},
+        {"lr": 2e-4},
+        {"weight_decay": 2e-4},
+        {"epochs_stage2": 99},
+        {"patience": 6},
+    ):
+        altered = copy.deepcopy(runtime)
+        altered["train"]["align"].update(changes)
+        with pytest.raises(probe.ProbeError, match="exactly inherit A12"):
+            probe._runtime_alignment_settings(altered)
+
+    altered = copy.deepcopy(runtime)
+    altered["augmentation"]["edge_mask_rate"] = 0.2
+    with pytest.raises(probe.ProbeError, match="augmentation differs"):
+        probe._runtime_alignment_settings(altered)
+
+    invalid = _runtime_alignment()
+    invalid["train"]["align"]["candidate_supervision"]["negative_count"] = 8
+    with pytest.raises(probe.ProbeError, match="exactly inherit A12"):
+        probe._runtime_alignment_settings(invalid)
+
+    invalid = _runtime_alignment()
+    invalid["train"]["align"]["score_pool_training"]["enabled"] = True
+    with pytest.raises(probe.ProbeError, match="cannot enable"):
+        probe._runtime_alignment_settings(invalid)
+
+
+def test_cross_phase_runtime_binding_requires_same_preflight_manifest_recipe_and_device():
+    reference = {
+        "preflight": {"path": "/tmp/preflight.json", "sha256": "a" * 64},
+        "runtime_recipe_sha256": "b" * 64,
+        "device": "cuda:0",
+    }
+    probe._require_same_preflight_recipe(reference, dict(reference))
+    for field, value in (
+        ("preflight", {"path": "/tmp/other.json", "sha256": "a" * 64}),
+        ("runtime_recipe_sha256", "c" * 64),
+        ("device", "cuda:1"),
+    ):
+        changed = {**reference, field: value}
+        with pytest.raises(probe.ProbeError, match="same exact preflight"):
+            probe._require_same_preflight_recipe(reference, changed)
+
+
+def test_stage_preflight_revalidates_manifest_runtime_and_source_hash(tmp_path, monkeypatch):
+    config_path = tmp_path / "params.yaml"
+    config_path.write_text("model: synthetic\n")
+    config_record = probe.json_file_record(config_path)
+    monkeypatch.setattr(probe, "A35_PARAMS_R2_SHA256", config_record["sha256"])
+    parent_model = _tiny_parent_model_config()
+    runtime = _runtime_alignment()
+    runtime["model"] = {**parent_model, "spectrum_conditioning": dict(probe.CE_SETTINGS)}
+    names = (
+        "prepared_train.pkl", "prepared_val.pkl", "dataset_manifest", "training_candidate_input",
+        "validation_index", "validation_index_receipt", "validation_graph_manifest",
+        "validation_graph_audit", "baseline_checkpoint", "baseline_selection",
+        "spectrum_condition_manifest", "spectrum_condition_audit",
+        "spectrum_condition_train_payload", "spectrum_condition_val_payload",
+    )
+    files = {}
+    inputs = []
+    for index, name in enumerate(names):
+        path = tmp_path / f"input-{index}.json"
+        path.write_text(json.dumps({"name": name}))
+        record = probe.json_file_record(path)
+        files[name] = record
+        inputs.append({"path": record["path"], "sha256": record["sha256"]})
+    preflight_path = tmp_path / "preflight.json"
+    preflight = {
+        "source_config": str(config_path.resolve()),
+        "source_config_sha256": config_record["sha256"],
+        "runtime_config": runtime,
+        "inputs": inputs,
+    }
+    preflight_path.write_text(json.dumps(preflight))
+    preflight_record = probe.json_file_record(preflight_path)
+    bindings = {
+        "config_path": str(config_path.resolve()),
+        "config_sha256": config_record["sha256"],
+        "files": files,
+        "baseline_parent": {
+            "model_config": parent_model,
+            "weights_loaded": False,
+            "training_initialization": "fresh_seed_42_constructor_only",
+        },
+    }
+    stage = {
+        "phase": "measure",
+        "device": "cuda:0",
+        "preflight": {"path": preflight_record["path"], "sha256": preflight_record["sha256"]},
+        "runtime_recipe_binding": probe._preflight_recipe_binding(
+            {"path": preflight_record["path"], "sha256": preflight_record["sha256"]},
+            runtime, "cuda:0",
+        ),
+    }
+    assert probe._verify_stage_preflight(stage, bindings) == stage["runtime_recipe_binding"]
+
+    preflight["runtime_config"]["unreviewed_setting"] = True
+    preflight_path.write_text(json.dumps(preflight))
+    preflight_record = probe.json_file_record(preflight_path)
+    stage["preflight"] = {"path": preflight_record["path"], "sha256": preflight_record["sha256"]}
+    with pytest.raises(probe.ProbeError, match="runtime recipe differs"):
+        probe._verify_stage_preflight(stage, bindings)
+
+
+def test_shape_union_takes_independent_maxima_and_names_both_sources():
+    train = {
+        "source_name": "complete_training_candidate_graph_cache",
+        "max_nodes": 391,
+        "max_edges": 800,
+        "max_nodes_molecule_index": 7,
+        "max_edges_molecule_index": 12,
+    }
+    validation = {
+        "source_name": "complete_validation_graph_cache",
+        "max_nodes": 200,
+        "max_edges": 1100,
+        "max_nodes_molecule_index": 4,
+        "max_edges_molecule_index": 99,
+    }
+    union = probe._shape_union(train, validation)
+    assert union["max_nodes"] == 391
+    assert union["max_nodes_source"] == train["source_name"]
+    assert union["max_edges"] == 1100
+    assert union["max_edges_source"] == validation["source_name"]
+    assert union["coverage"] == "complete training candidate graph cache plus complete validation graph cache"
+
+
+def _synthetic_guard_dir(root, phase, pid, starttime):
+    guard_dir = root / "guards" / phase
+    guard_dir.mkdir(parents=True)
+    guard = {
+        "receipt_type": "process_boundary_terminal",
+        "terminal_state": "completed",
+        "payload_exit_code": 0,
+        "cleanup_verified": True,
+        "guards_intact": True,
+        "exec_permitted": True,
+        "training_completion_claim": False,
+        "main_identity": {"pid": pid, "starttime": starttime, "sid": pid, "ppid": 1, "state": "S"},
+        "command_sha256": "a" * 64,
+        "budget": probe.phase_budget(phase),
+        "worker_registration_count": 0 if phase == "prepare" else 4,
+        "limitations": ["synthetic fixture"],
+    }
+    (guard_dir / "receipt.json").write_text(json.dumps(guard))
+    (guard_dir / "snapshots.jsonl").write_text(json.dumps({
+        "task_rss_bytes": probe.GIB,
+        "task_pss_bytes": probe.GIB // 2,
+    }) + "\n")
+    return guard_dir, guard
+
+
+def _synthetic_deadline(root, phase, stage, guard_dir, guard):
+    command_sha = stage["payload_command_sha256"]
+    cli = stage["guard_context"]
+    started = 1000.0
+    marker_content = {
+        "name": "payload_started" if phase == "prepare" else "compute_started",
+        "pid": cli["pid"],
+        "starttime": cli["starttime"],
+        "command_sha256": command_sha,
+        "monotonic_seconds": started,
+    }
+    marker_path = root / f"{phase}.marker.json"
+    marker_path.write_text(json.dumps(marker_content))
+    marker = {
+        **marker_content,
+        "path": str(marker_path.resolve()),
+        "sha256": probe.sha256_file(marker_path),
+    }
+    guard_path = guard_dir / "receipt.json"
+    receipt = {
+        "schema": "a35-phase-deadline-receipt-v1",
+        "phase": phase,
+        "state": "completed_before_deadline",
+        "supervisor": {"pid": cli["pid"] + 100, "starttime": cli["starttime"] + 100},
+        "budget_seconds": stage["phase_deadline_seconds"],
+        "elapsed_monotonic_seconds": 5.0,
+        "timed_out": False,
+        "completed_before_deadline": True,
+        "phase_start_marker": marker,
+        "completed_monotonic_seconds": started + 5.0,
+        "admission_started_monotonic_seconds": None if phase == "prepare" else 700.0,
+        "admission_completed_monotonic_seconds": None if phase == "prepare" else 999.0,
+        "resource_cli": {
+            "pid": cli["pid"], "starttime": cli["starttime"], "command_sha256": command_sha,
+        },
+        "guard_payload_command_sha256": guard["command_sha256"],
+        "guard_receipt": {"path": str(guard_path.resolve()), "sha256": probe.sha256_file(guard_path)},
+        "guard_terminal": {
+            "terminal_state": "completed",
+            "payload_exit_code": 0,
+            "cleanup_verified": True,
+            "guards_intact": True,
+        },
+    }
+    path = root / f"{phase}.deadline.json"
+    path.write_text(json.dumps(receipt))
+    return path
+
+
+def _synthetic_sealed_phase(root, phase, *, bindings_record=None, runtime_binding=None, deadline=False, extras=None):
+    pid, starttime = 4100 + probe.PHASES.index(phase), 91000 + probe.PHASES.index(phase)
+    guard_dir, guard = _synthetic_guard_dir(root, phase, pid, starttime)
+    command = ["python", "probe_a35_ce_resources.py", phase]
+    stage = {
+        "schema": probe.SCHEMA,
+        "phase": phase,
+        "state": "complete",
+        "run_root": str(root.resolve()),
+        "guard_output_dir": str(guard_dir.resolve()),
+        "guard_context": {"pid": pid, "starttime": starttime, "session_id": pid},
+        "payload_command": command,
+        "payload_command_sha256": probe.sha256_json(command),
+    }
+    if phase == "prepare":
+        stage.update({"training_started": False, "checkpoint_promotable": False, "bindings": bindings_record})
+    else:
+        stage.update({
+            "device": "cuda:0",
+            "preflight": {"path": str(root / "unused-preflight.json"), "sha256": "b" * 64},
+            "runtime_recipe_binding": runtime_binding,
+            "phase_deadline_seconds": 600,
+        })
+    if extras:
+        stage.update(extras)
+    stage_path = probe._stage_file(root, phase)
+    probe.write_json_exclusive(stage_path, stage)
+    deadline_path = _synthetic_deadline(root, phase, stage, guard_dir, guard) if deadline else None
+    seal_args = SimpleNamespace(
+        phase=phase,
+        run_root=str(root),
+        guard_output_dir=str(guard_dir),
+        deadline_receipt=None if deadline_path is None else str(deadline_path),
+    )
+    probe.seal_phase(seal_args)
+    return stage_path, guard_dir, deadline_path
+
+
+def _synthetic_bindings(root):
+    return {
+        "schema": probe.SCHEMA,
+        "state": "complete_prepare_bindings",
+        "run_root": str(root.resolve()),
+        "config_sha256": probe.A35_PARAMS_R2_SHA256,
+        "files": {},
+        "baseline_parent": {
+            "checkpoint_sha256": probe.A12_PARENT_CHECKPOINT_SHA256,
+            "selection_sha256": probe.A12_PARENT_SELECTION_SHA256,
+            "seed": 42,
+            "weights_loaded": False,
+            "promotion_evidence": {
+                "decision": {"sha256": probe.A12_FINAL_DECISION_SHA256},
+                "audit_receipt": {"sha256": probe.A12_AUDIT_RECEIPT_SHA256},
+                "verification": {"sha256": probe.A12_VERIFICATION_SHA256},
+            },
+        },
+    }
+
+
+def test_audit_stays_pending_without_all_sealed_phases(tmp_path):
+    root = tmp_path / "resource-run"
+    (root / "phases").mkdir(parents=True)
+    bindings = _synthetic_bindings(root)
+    bindings_path = root / "bindings.json"
+    probe.write_json_exclusive(bindings_path, bindings)
+    _synthetic_sealed_phase(
+        root, "prepare", bindings_record=probe.json_file_record(bindings_path),
+    )
+
+    report = probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
+    assert report["resource_acceptance"] == "pending"
+    assert report["missing_or_unsealed_phases"] == ["measure", "full-validation"]
+    assert report["missing_external_deadline_receipts"] == list(probe.PHASES)
+    assert report["scope"]["formal_training"] is False
+    assert (root / "resource_audit.json").is_file()
+
+
+def _deadline_receipt_files(tmp_path, *, phase="prepare"):
+    guard_dir = tmp_path / "outer-guard"
+    guard_dir.mkdir()
+    guard = {
+        "receipt_type": "process_boundary_terminal",
+        "terminal_state": "completed",
+        "payload_exit_code": 0,
+        "cleanup_verified": True,
+        "guards_intact": True,
+        "exec_permitted": True,
+        "training_completion_claim": False,
+        "main_identity": {"pid": 4321, "starttime": 98765, "sid": 4321, "ppid": 1, "state": "S"},
+        "command_sha256": "a" * 64,
+        "budget": probe.phase_budget(phase),
+        "worker_registration_count": 0 if phase == "prepare" else 4,
+    }
+    guard_path = guard_dir / "receipt.json"
+    guard_path.write_text(json.dumps(guard))
+    payload_command = ["python", "probe_a35_ce_resources.py", phase]
+    payload_id = {"pid": 4321, "starttime": 98765}
+    stage = {
+        "phase_deadline_seconds": 600,
+        "payload_command": payload_command,
+        "payload_command_sha256": probe.sha256_json(payload_command),
+        "guard_output_dir": str(guard_dir.resolve()),
+        "guard_context": {**payload_id, "session_id": payload_id["pid"]},
+        "device": "cpu" if phase == "prepare" else "cuda:0",
+    }
+    start = 1000.0
+    admission_start = None if phase == "prepare" else 700.0
+    admission_end = None if phase == "prepare" else 999.0
+    marker_content = {
+        "name": "payload_started" if phase == "prepare" else "compute_started",
+        **payload_id,
+        "command_sha256": stage["payload_command_sha256"],
+        "monotonic_seconds": start,
+    }
+    marker_path = tmp_path / "phase_started.json"
+    marker_path.write_text(json.dumps(marker_content))
+    marker = {
+        **marker_content,
+        "path": str(marker_path.resolve()),
+        "sha256": probe.sha256_file(marker_path),
+    }
+    receipt = {
+        "schema": "a35-phase-deadline-receipt-v1",
+        "phase": phase,
+        "state": "completed_before_deadline",
+        "supervisor": {"pid": 8123, "starttime": 23456},
+        "budget_seconds": 600,
+        "elapsed_monotonic_seconds": 5.0,
+        "timed_out": False,
+        "completed_before_deadline": True,
+        "phase_start_marker": marker,
+        "completed_monotonic_seconds": start + 5,
+        "admission_started_monotonic_seconds": admission_start,
+        "admission_completed_monotonic_seconds": admission_end,
+        "resource_cli": {**payload_id, "command_sha256": stage["payload_command_sha256"]},
+        "guard_payload_command_sha256": guard["command_sha256"],
+        "guard_receipt": {"path": str(guard_path.resolve()), "sha256": probe.sha256_file(guard_path)},
+        "guard_terminal": {
+            "terminal_state": "completed",
+            "payload_exit_code": 0,
+            "cleanup_verified": True,
+            "guards_intact": True,
+        },
+    }
+    receipt_path = tmp_path / "deadline.json"
+    receipt_path.write_text(json.dumps(receipt))
+    return phase, stage, guard_dir, receipt_path, receipt
+
+
+def test_deadline_receipt_binds_cli_identity_outer_guard_and_budget(tmp_path):
+    phase, stage, guard_dir, receipt_path, receipt = _deadline_receipt_files(tmp_path)
+    verified = probe.validate_deadline_receipt(phase, stage, guard_dir, receipt_path)
+    assert verified["state"] == "verified_external_deadline_receipt"
+    assert verified["resource_cli"]["pid"] == stage["guard_context"]["pid"]
+    assert verified["guard_payload_command_sha256"] == receipt["guard_payload_command_sha256"]
+    assert verified["phase_start_marker"]["monotonic_seconds"] == 1000
+
+
+def test_deadline_receipt_excludes_gpu_queue_from_compute_budget(tmp_path):
+    phase, stage, guard_dir, receipt_path, receipt = _deadline_receipt_files(tmp_path, phase="measure")
+    verified = probe.validate_deadline_receipt(phase, stage, guard_dir, receipt_path)
+    assert verified["phase_start_marker"]["name"] == "compute_started"
+    assert verified["phase_start_marker"]["monotonic_seconds"] == 1000
+    assert verified["admission_started_monotonic_seconds"] == 700
+    assert verified["admission_completed_monotonic_seconds"] == 999
+
+    receipt["phase_start_marker"]["monotonic_seconds"] = 998
+    marker_content = {
+        key: receipt["phase_start_marker"][key]
+        for key in ("name", "pid", "starttime", "command_sha256", "monotonic_seconds")
+    }
+    marker_path = Path(receipt["phase_start_marker"]["path"])
+    marker_path.write_text(json.dumps(marker_content))
+    receipt["phase_start_marker"]["sha256"] = probe.sha256_file(marker_path)
+    receipt["completed_monotonic_seconds"] = 1003
+    receipt["elapsed_monotonic_seconds"] = 5
+    receipt_path.write_text(json.dumps(receipt))
+    with pytest.raises(probe.ProbeError, match="admission must finish"):
+        probe.validate_deadline_receipt(phase, stage, guard_dir, receipt_path)
+
+
+def test_deadline_receipt_rejects_timeout_and_guard_command_mismatch(tmp_path):
+    phase, stage, guard_dir, receipt_path, receipt = _deadline_receipt_files(tmp_path)
+    receipt["timed_out"] = True
+    receipt_path.write_text(json.dumps(receipt))
+    with pytest.raises(probe.ProbeError, match="completion before"):
+        probe.validate_deadline_receipt(phase, stage, guard_dir, receipt_path)
+
+    receipt["timed_out"] = False
+    receipt["guard_payload_command_sha256"] = "b" * 64
+    receipt_path.write_text(json.dumps(receipt))
+    with pytest.raises(probe.ProbeError, match="supervisor command hash"):
+        probe.validate_deadline_receipt(phase, stage, guard_dir, receipt_path)
+
+
+@pytest.mark.parametrize("field,value", [("pid", 9999), ("starttime", 11111), ("sid", 9999)])
+def test_guard_terminal_receipt_rejects_a_different_main_identity(tmp_path, field, value):
+    phase, stage, guard_dir, _receipt_path, _receipt = _deadline_receipt_files(tmp_path)
+    (guard_dir / "snapshots.jsonl").write_text(json.dumps({
+        "task_rss_bytes": probe.GIB,
+        "task_pss_bytes": probe.GIB // 2,
+    }) + "\n")
+    guard = json.loads((guard_dir / "receipt.json").read_text())
+    guard["main_identity"][field] = value
+    (guard_dir / "receipt.json").write_text(json.dumps(guard))
+    with pytest.raises(probe.ProbeError, match="main identity differs"):
+        probe.validate_guard_terminal_receipt(phase, stage, guard_dir)
+
+
+def _synthetic_complete_audit_run(root, monkeypatch):
+    (root / "phases").mkdir(parents=True)
+    bindings = _synthetic_bindings(root)
+    bindings_path = root / "bindings.json"
+    probe.write_json_exclusive(bindings_path, bindings)
+    _synthetic_sealed_phase(root, "prepare", bindings_record=probe.json_file_record(bindings_path))
+    runtime_binding = {
+        "preflight": {"path": str(root / "preflight.json"), "sha256": "b" * 64},
+        "runtime_recipe_sha256": "c" * 64,
+        "device": "cuda:0",
+    }
+    monkeypatch.setattr(
+        probe, "_verify_stage_preflight", lambda stage, _bindings: stage["runtime_recipe_binding"],
+    )
+    measure_extras = {
+        "shape_bounds": {
+            "coverage": "complete training candidate graph cache plus complete validation graph cache",
+        },
+        "maximum_shape_pressure": {"state": "complete_componentwise_conservative_shape_pressure_step"},
+        "train_scan": {
+            "state": "complete_full_training_query_scan",
+            "queries": probe.EXPECTED_ELIGIBLE_COUNTS["train"],
+            "unique_queries": probe.EXPECTED_ELIGIBLE_COUNTS["train"],
+            "negative_count_per_query": 16,
+        },
+        "training_steps": {"canonical_steps": 2, "canonical_batch_queries": [128, 128]},
+        "resource_model_state": {"strict_reload_equal": True, "promotable": False},
+    }
+    _synthetic_sealed_phase(
+        root, "measure", runtime_binding=runtime_binding, deadline=True, extras=measure_extras,
+    )
+    validation_extras = {
+        "eligible_queries": probe.EXPECTED_ELIGIBLE_COUNTS["val"],
+        "scores_or_ranks_written": False,
+        "selection_metrics_consumed": False,
+        "test_evaluated": False,
+    }
+    _synthetic_sealed_phase(
+        root, "full-validation", runtime_binding=runtime_binding, deadline=True, extras=validation_extras,
+    )
+    return root
+
+
+@pytest.mark.parametrize("artifact", ["stage", "guard", "deadline"])
+def test_audit_replays_sealed_artifacts_and_rejects_replacement(tmp_path, monkeypatch, artifact):
+    root = _synthetic_complete_audit_run(tmp_path / "replay-run", monkeypatch)
+    measure_stage = probe._stage_file(root, "measure")
+    measure_seal = probe._stage_binding_file(root, "measure")
+    seal = json.loads(measure_seal.read_text())
+    if artifact == "stage":
+        stage = json.loads(measure_stage.read_text())
+        stage["elapsed_seconds"] = 999.0
+        measure_stage.write_text(json.dumps(stage))
+    elif artifact == "guard":
+        guard_path = Path(seal["guard_receipt"]["path"])
+        guard = json.loads(guard_path.read_text())
+        guard["command_sha256"] = "d" * 64
+        guard_path.write_text(json.dumps(guard))
+    else:
+        deadline_path = Path(seal["deadline_binding"]["receipt"]["path"])
+        deadline = json.loads(deadline_path.read_text())
+        deadline["elapsed_monotonic_seconds"] = 4.0
+        deadline_path.write_text(json.dumps(deadline))
+    with pytest.raises(probe.ProbeError):
+        probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
+
+
+def test_cli_imports_resource_utility_without_importing_torch():
+    script = Path(__file__).resolve().parents[1] / "probe_a35_ce_resources.py"
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; import SpecEmbedding.utils.a35_ce_resource_probe; "
+        "assert 'torch' not in sys.modules",
+    ]
+    result = subprocess.run(command, cwd=script.parent, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+
+
+def test_a35_cpu_synthetic_candidate_trainer_pressure_and_reload_contract(tmp_path, monkeypatch):
+    """Exercise shared GINE-probe call contracts on a fully synthetic CPU batch."""
+    import numpy as np
+    import torch
+    from torch.utils.data import DataLoader
+
+    from SpecEmbedding.data.datasets_adduct import bind_candidate_spectrum_conditions
+    from SpecEmbedding.data.datasets_align import AlignGraphDataset
+    from SpecEmbedding.data.datasets_candidates import candidate_align_collate_fn
+    from SpecEmbedding.trainer.trainer_candidates import CandidateTrainerAlign
+    from SpecEmbedding.utils.spectrum_condition_metadata import (
+        SpectrumConditionMetadata,
+        sequence_sha256,
+    )
+    from SpecEmbedding.utils.training_candidates import TrainingCandidateIndex
+
+    class TinyCEModel(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.spectrum_conditioning = SimpleNamespace(mode="ce_only")
+            self.spec_projection = torch.nn.Linear(2, 8)
+            self.ce_projection = torch.nn.Linear(2, 8)
+            self.mol_projection = torch.nn.Linear(1, 8)
+            self.logit_scale = torch.nn.Parameter(torch.tensor(1.0))
+
+        def encode_mol(self, graphs):
+            batch = graphs.batch
+            node_values = graphs.x[:, :1].to(dtype=torch.float32)
+            pooled = node_values.new_zeros((graphs.num_graphs, 1))
+            pooled.index_add_(0, batch, node_values)
+            counts = torch.bincount(batch, minlength=graphs.num_graphs).to(dtype=torch.float32).clamp_min(1)
+            pooled = pooled / counts.unsqueeze(1)
+            return self.mol_projection(pooled)
+
+        def forward(self, mz, intensity, mask, graphs, *, collision_energy, collision_energy_known):
+            valid = (~mask).to(dtype=mz.dtype)
+            counts = valid.sum(dim=1).clamp_min(1)
+            mz_mean = (mz * valid).sum(dim=1) / counts
+            intensity_mean = (intensity * valid).sum(dim=1) / counts
+            spec = self.spec_projection(torch.stack((mz_mean / 200.0, intensity_mean), dim=1))
+            ce = torch.nan_to_num(collision_energy, nan=0.0) / 100.0
+            ce_features = torch.stack((ce, collision_energy_known.to(dtype=ce.dtype)), dim=1)
+            spec = spec + self.ce_projection(ce_features)
+            return spec, self.encode_mol(graphs), self.get_logit_scale()
+
+        def get_logit_scale(self):
+            return self.logit_scale.exp().clamp(max=100)
+
+    query_count = 128
+    target_smiles = "CCO"
+    manifest_sha = "c" * 64
+    negative_smiles = ["C" * atoms for atoms in range(1, 17)]
+    molecule_smiles = [target_smiles, *negative_smiles]
+    candidate_metadata = {
+        "graph_policy": "rdkit_sanitized",
+        "target_smiles": [target_smiles],
+        "target_identity_2d": ["target-identity"],
+        "mol_smiles": molecule_smiles,
+        "mol_identity_2d": ["target-identity", *(f"negative-{i}" for i in range(16))],
+        "candidate_indices": np.arange(17, dtype=np.int32).reshape(1, -1),
+        "source_positions": np.arange(17, dtype=np.int16).reshape(1, -1),
+        "positive_mask": np.asarray([[True, *([False] * 16)]], dtype=np.bool_),
+        "query_target_rows": np.zeros(query_count, dtype=np.int32),
+        "raw_query_indices": np.arange(query_count, dtype=np.int32),
+    }
+    candidates = TrainingCandidateIndex(
+        candidate_metadata,
+        {"dataset_manifest_sha256": manifest_sha},
+        pool_cache_size=128,
+    )
+
+    def sequence(index):
+        return {
+            "mz": np.asarray([100.0 + index % 7, 40.0, 20.0], dtype=np.float32),
+            "intensity": np.asarray([1.0, 0.5, 0.25], dtype=np.float32),
+            "mask": np.asarray([False, False, False], dtype=np.bool_),
+            "smiles": target_smiles,
+        }
+
+    sequences = [sequence(index) for index in range(query_count)]
+    base = AlignGraphDataset(
+        data={"target-identity": sequences},
+        keys=["target-identity"],
+        n_views=1,
+        is_augment=False,
+        full_spectra=True,
+        graph_cache_size=1,
+        graph_policy="rdkit_sanitized",
+        augment_config={
+            "prob": 0.0,
+            "node_drop_rate": 0.0,
+            "edge_mask_rate": 0.0,
+            "removal_max": 0.0,
+            "removal_intensity": 0.0,
+            "rate_intensity": 0.0,
+        },
+    )
+    from SpecEmbedding.data.datasets_candidates import CandidateAlignDataset
+
+    dataset = CandidateAlignDataset(
+        base,
+        candidates,
+        dataset_manifest_sha256=manifest_sha,
+        negative_count=16,
+        seed=42,
+        graph_cache_size=16,
+    )
+    condition_rows = [
+        {
+            "raw_query_index": index,
+            "identity_2d": "target-identity",
+            "smiles": target_smiles,
+            "sequence_sha256": sequence_sha256(sequences[index]),
+            "adduct_id": 0,
+            "collision_energy_input_float32": 35.0,
+            "collision_energy_known": True,
+        }
+        for index in range(query_count)
+    ]
+    condition_metadata = SpectrumConditionMetadata(
+        {"split": "train", "rows": condition_rows},
+        {"source": {"dataset_manifest_sha256": manifest_sha}},
+    )
+    bind_candidate_spectrum_conditions(dataset, condition_metadata)
+    dataset.set_epoch(1)
+    loader = DataLoader(
+        dataset,
+        batch_size=128,
+        shuffle=False,
+        num_workers=0,
+        drop_last=False,
+        collate_fn=candidate_align_collate_fn,
+    )
+    batch = next(iter(loader))
+    assert len(batch.raw_query_indices) == 128
+    assert torch.equal(batch.negative_ptr[1:] - batch.negative_ptr[:-1], torch.full((128,), 16))
+    assert batch.collision_energy.dtype is torch.float32
+    assert batch.collision_energy_known.dtype is torch.bool
+
+    model = TinyCEModel()
+    trainer = probe._init_candidate_trainer(
+        model, loader, torch.device("cpu"), tmp_path / "trainer", candidate_loss_weight=2.0,
+    )
+    assert isinstance(trainer, CandidateTrainerAlign)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    for _ in range(2):
+        optimizer.zero_grad(set_to_none=True)
+        loss, count = trainer.training_batch_loss(batch)
+        assert count == 128 and torch.isfinite(loss)
+        loss.backward()
+        assert all(parameter.grad is None or torch.isfinite(parameter.grad).all()
+                   for parameter in model.parameters())
+        optimizer.step()
+
+    from SpecEmbedding.data.graph_utils import smiles_to_graph
+
+    pressure_graph = smiles_to_graph("C" * 24, graph_policy="rdkit_sanitized")
+    pressure = probe._pressure_step(model, trainer, optimizer, batch, pressure_graph, torch.device("cpu"))
+    assert pressure["state"] == "complete_componentwise_conservative_shape_pressure_step"
+    assert pressure["queries"] == 128 and pressure["negative_graphs"] == 128 * 16
+    assert pressure["optimizer_step"] is True and pressure["gradient_norm_finite"] is True
+
+    before_reload = {name: value.detach().clone() for name, value in model.state_dict().items()}
+    original_load = torch.load
+
+    def perturb_then_load(*args, **kwargs):
+        with torch.no_grad():
+            model.logit_scale.add_(1.0)
+        return original_load(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", perturb_then_load)
+    state = probe._roundtrip_resource_model_state(model, tmp_path / "resource_only_state.pt")
+    assert state["strict_reload_equal"] is True
+    assert state["resource_only"] is True and state["formal_checkpoint"] is False
+    assert state["promotable"] is False and state["optimizer_state_saved"] is False
+    assert all(torch.equal(model.state_dict()[name], value) for name, value in before_reload.items())
+
+
+def test_a35_synthetic_shape_store_scan_and_npz_archive_contract(tmp_path):
+    import hashlib
+
+    import numpy as np
+    import torch
+    from torch_geometric.data import Data
+
+    class TinyShapeStore:
+        def __init__(self, root, graphs):
+            self.root = root
+            self.graphs = graphs
+            self.manifest = {
+                "files": {
+                    "node_ptr": {"filename": "node_ptr.bin", "shape": [3]},
+                    "edge_ptr": {"filename": "edge_ptr.bin", "shape": [3]},
+                    "x": {"shape": [8, 9]},
+                    "edge_index": {"shape": [10, 2]},
+                },
+            }
+
+        def __len__(self):
+            return len(self.graphs)
+
+        def __getitem__(self, index):
+            return self.graphs[index]
+
+    root = tmp_path / "shape-store"
+    root.mkdir()
+    node_ptr_path, edge_ptr_path = root / "node_ptr.bin", root / "edge_ptr.bin"
+    np.asarray([0, 5, 8], dtype="<i8").tofile(node_ptr_path)
+    np.asarray([0, 2, 10], dtype="<i8").tofile(edge_ptr_path)
+    (root / "manifest.json").write_text("{}", encoding="utf-8")
+    (root / "audit.json").write_text("{}", encoding="utf-8")
+
+    def graph(nodes, edges):
+        edge_index = torch.zeros((2, edges), dtype=torch.long)
+        if edges:
+            edge_index[1] = torch.arange(edges, dtype=torch.long) % nodes
+        return Data(
+            x=torch.ones((nodes, 9), dtype=torch.long),
+            edge_index=edge_index,
+            edge_attr=torch.ones((edges, 3), dtype=torch.long),
+            graph_size_features=torch.zeros(4, dtype=torch.float32),
+        )
+
+    store = TinyShapeStore(root, [graph(5, 2), graph(3, 8)])
+    store.manifest["files"]["node_ptr"]["sha256"] = hashlib.sha256(node_ptr_path.read_bytes()).hexdigest()
+    store.manifest["files"]["edge_ptr"]["sha256"] = hashlib.sha256(edge_ptr_path.read_bytes()).hexdigest()
+    bounds = probe._scan_graph_store_shape(store)
+    assert bounds["state"] == "complete_full_graph_shape_scan"
+    assert bounds["molecules"] == bounds["scanned_molecules"] == 2
+    assert bounds["max_nodes"] == 5 and bounds["max_nodes_molecule_index"] == 0
+    assert bounds["max_edges"] == 8 and bounds["max_edges_molecule_index"] == 1
+
+    archive_path = tmp_path / "max_shape_graphs.npz"
+    receipt = probe._serialize_max_shape_graphs(archive_path, store[0], store[1])
+    assert receipt["format"] == "npz_allow_pickle_false"
+    with np.load(archive_path, allow_pickle=False) as arrays:
+        assert arrays["node_x"].shape == (5, 9)
+        assert arrays["edge_edge_index"].shape == (2, 8)
+        assert arrays["edge_edge_attr"].shape == (8, 3)
+
+
+def test_a35_recipe_accepts_exact_a12_model_dict_and_rejects_added_type_tag():
+    parent = {
+        "spec_encoder": {
+            "embedding_dim": 8,
+            "n_head": 2,
+            "n_layer": 1,
+            "dim_feedward": 16,
+            "dim_target": 8,
+            "feedward_activation": "relu",
+        },
+        "mol_encoder": {
+            "emb_dim": 8,
+            "n_layers": 2,
+            "dropout_rate": 0.0,
+            "size_feature_dim": 4,
+            "norm_type": "layernorm",
+            "norm_eps": 1e-5,
+            "graph_policy": "rdkit_sanitized",
+        },
+        "align": {"final_dim": 8, "dropout_rate": 0.0, "tau": 0.07},
+    }
+    runtime = {"model": {**parent, "spectrum_conditioning": dict(probe.CE_SETTINGS)}}
+    bindings = {
+        "baseline_parent": {
+            "model_config": parent,
+            "weights_loaded": False,
+            "training_initialization": "fresh_seed_42_constructor_only",
+        },
+    }
+    model, stripped = probe._assert_model_recipe(runtime, bindings)
+    assert stripped == parent
+    assert model["spectrum_conditioning"] == probe.CE_SETTINGS
+
+    tagged_parent = {**parent, "type": "gine"}
+    tagged_runtime = {"model": {**tagged_parent, "spectrum_conditioning": dict(probe.CE_SETTINGS)}}
+    with pytest.raises(probe.ProbeError, match="changes more than the CE-only"):
+        probe._assert_model_recipe(tagged_runtime, bindings)
+
+
+def test_fresh_model_comparison_follows_formal_molecule_then_spectrum_rng_order(monkeypatch):
+    import SpecEmbedding.models_align as align_module
+    import SpecEmbedding.models_precursor_delta as spectrum_module
+
+    parent = {
+        "spec_encoder": {
+            "embedding_dim": 8,
+            "n_head": 2,
+            "n_layer": 1,
+            "dim_feedward": 16,
+            "dim_target": 8,
+            "feedward_activation": "relu",
+        },
+        "mol_encoder": {
+            "emb_dim": 8,
+            "n_layers": 2,
+            "dropout_rate": 0.0,
+            "size_feature_dim": 4,
+            "norm_type": "layernorm",
+            "norm_eps": 1e-5,
+            "graph_policy": "rdkit_sanitized",
+        },
+        "align": {"final_dim": 8, "dropout_rate": 0.0, "tau": 0.07},
+    }
+    conditioned = {**parent, "spectrum_conditioning": dict(probe.CE_SETTINGS)}
+    events = []
+    original_gine = align_module.GINEEncoder
+    original_spec_builder = spectrum_module.build_spectrum_encoder
+    original_alignment_model = align_module.SpecMolAlignModel
+
+    def record_gine(*args, **kwargs):
+        events.append("molecule")
+        return original_gine(*args, **kwargs)
+
+    def record_spectrum(config):
+        events.append("spectrum")
+        return original_spec_builder(config)
+
+    class RecordingAlignmentModel(original_alignment_model):
+        def __init__(self, *args, **kwargs):
+            events.append("alignment")
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(align_module, "GINEEncoder", record_gine)
+    monkeypatch.setattr(spectrum_module, "build_spectrum_encoder", record_spectrum)
+    monkeypatch.setattr(align_module, "SpecMolAlignModel", RecordingAlignmentModel)
+
+    comparison = probe._compare_fresh_initializations(parent, conditioned)
+    assert events == ["molecule", "spectrum", "alignment"] * 2
+    assert comparison["state"] == "complete_fresh_seed_initialization_comparison"
+    assert comparison["parent_weights_loaded"] is False
+    assert comparison["copied_projection_columns_equal"] is True
+    assert comparison["projection_bias_equal"] is True
+
+
+def test_a12_parent_evidence_binds_fixed_promotion_audit_and_verification(tmp_path):
+    model_config = {
+        "spec_encoder": {"embedding_dim": 8},
+        "mol_encoder": {"emb_dim": 8},
+        "align": {"final_dim": 8},
+    }
+    checkpoint_path = str((tmp_path / "best_model_stage2.pth").resolve())
+    selection_path = str((tmp_path / "alignment_selection.json").resolve())
+    checkpoint_sha = "1" * 64
+    selection_sha = "2" * 64
+    checkpoint_record = {"path": checkpoint_path, "sha256": checkpoint_sha}
+    selection_record = {"path": selection_path, "sha256": selection_sha}
+    selection = {"model_config": model_config}
+
+    audit_path = tmp_path / "audit.json"
+    audit_path.write_text(json.dumps({
+        "state": "complete_validation_audit",
+        "selected_epoch": 22,
+        "test_evaluated_by_this_audit": False,
+    }))
+    audit_sha = probe.sha256_file(audit_path)
+    verification_path = tmp_path / "verification.json"
+    verification_path.write_text(json.dumps({
+        "state": "complete",
+        "scope": "Post-audit full artifact hashes and strict CPU checkpoint construction; no training/test or promotion",
+        "receipt_sha256": audit_sha,
+        "strict_model_loading": {
+            "checkpoint": checkpoint_path,
+            "checkpoint_sha256": checkpoint_sha,
+            "selection": selection_path,
+            "selection_sha256": selection_sha,
+            "expected_epoch_counts": probe.EXPECTED_ELIGIBLE_COUNTS,
+            "exclude_val_query_indices": probe.EXPECTED_EXCLUSIONS,
+            "tokenizer_config": {"max_len": 100, "show_progress_bar": True},
+            "model_type": "gine",
+            "model_config": model_config,
+        },
+    }))
+    verification_sha = probe.sha256_file(verification_path)
+    decision_path = tmp_path / "decision.json"
+    decision = {
+        "state": "complete_finalization",
+        "incumbent": "A12",
+        "decisions": {
+            "a12": {
+                "state": "final_decision",
+                "promoted": True,
+                "selected_epoch": 22,
+                "selected_checkpoint": checkpoint_path,
+                "checkpoint_sha256": checkpoint_sha,
+                "selection_sha256": selection_sha,
+                "seed": 42,
+                "split": "validation",
+                "test_used": False,
+                "audit": str(audit_path.resolve()),
+                "audit_sha256": audit_sha,
+                "verification_sha256": verification_sha,
+            },
+        },
+    }
+    decision_path.write_text(json.dumps(decision))
+    pins = {
+        "checkpoint": checkpoint_sha,
+        "selection": selection_sha,
+        "decision": probe.sha256_file(decision_path),
+        "audit": audit_sha,
+        "verification": verification_sha,
+    }
+    evidence = probe._validate_a12_parent_evidence(
+        checkpoint_record=checkpoint_record,
+        selection_record=selection_record,
+        selection=selection,
+        decision_path=decision_path,
+        audit_path=audit_path,
+        verification_path=verification_path,
+        expected_hashes=pins,
+    )
+    assert evidence["decision"]["sha256"] == pins["decision"]
+    assert evidence["audit_receipt"]["sha256"] == pins["audit"]
+
+    decision["decisions"]["a12"]["selected_epoch"] = 23
+    decision_path.write_text(json.dumps(decision))
+    pins["decision"] = probe.sha256_file(decision_path)
+    with pytest.raises(probe.ProbeError, match="final decision does not bind"):
+        probe._validate_a12_parent_evidence(
+            checkpoint_record=checkpoint_record,
+            selection_record=selection_record,
+            selection=selection,
+            decision_path=decision_path,
+            audit_path=audit_path,
+            verification_path=verification_path,
+            expected_hashes=pins,
+        )
+

@@ -99,7 +99,7 @@ GPU训练A34既有任务RSS20.18 GiB只作外推，不是A35验收；不为未�
 现有内存supervisor通过PID/starttime绑定，超时仅通知其自身supervisor清理原任务；
 内部Python计时不能代替DataLoader挂起时的外部截止。每阶段回执须绑定实际输入、
 A12固定配方与parent、同一preflight及保护终态，最终资源审计重新核验工件哈希。
-这些是待验收条件，不代表保护脚本已通过或允许自动重试。
+这些是真实运行的待验收条件；工具检查通过不代表资源通过，也不允许自动重试。
 
 必要实现验收说明：CE链路专项42项通过；正式配置、选优审计、adduct、v1.5入口和
 检索验证回归136项通过，另1项既有两worker缓存验证在当前及未修改的固定源码上均
@@ -107,6 +107,10 @@ A12固定配方与parent、同一preflight及保护终态，最终资源审计�
 数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
 专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
 也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
+资源探针与外层截止控制器合并39项受限synthetic测试、Ruff及限定编译通过；其中真实
+小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
+替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
+实现检查与源码哈希集中保存于下表的`resource_tool_checks_01/receipt.json`。
 
 ## 预登记诊断与验收
 
@@ -145,6 +149,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
+| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_01/receipt.json`；不含真实数据或GPU资源验收 |
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
 | 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，独立于正式模型运行根；尚未创建 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
@@ -153,4 +158,4 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 完成审计及决定 | 上述审计根内，实际文件名待执行回填 |
 | 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_20261024/` |
 
-最终决定：尚无；实现、训练、资源与模型收益均待验收。
+最终决定：尚无；实现通过有界检查，真实资源、正式训练与模型收益仍待验收。
