@@ -321,6 +321,100 @@ def test_shape_union_takes_independent_maxima_and_names_both_sources():
     assert union["coverage"] == "complete training candidate graph cache plus complete validation graph cache"
 
 
+def test_condition_file_bindings_use_public_loaded_provenance(tmp_path, monkeypatch):
+    import hashlib
+    import pickle
+
+    import numpy as np
+    from matchms import Spectrum
+
+    import SpecEmbedding.utils.spectrum_condition_metadata as metadata_module
+    from SpecEmbedding.utils.massspecgym_v15 import identity
+    from SpecEmbedding.utils.spectrum_condition_metadata import (
+        audit_spectrum_condition_cache,
+        load_spectrum_condition_cache,
+        prepare_spectrum_condition_cache,
+    )
+
+    data = tmp_path / "data"
+    cache = tmp_path / "condition-cache"
+    data.mkdir()
+    smiles = ("CCO", "CC", "CCC")
+    condition_rows = (("[M+H]+", "30.0"), ("[M+Na]+", ""), ("[M+H]+", "0.0"))
+    spectra = [
+        Spectrum(
+            mz=np.asarray([30.0, 40.0], dtype=np.float32),
+            intensities=np.asarray([0.3, 1.0], dtype=np.float32),
+            metadata={
+                "smiles": smile,
+                "precursor_mz": 80.0,
+                "identity_2d": identity(smile),
+                "identifier": f"q{index}",
+                "adduct": adduct,
+                "collision_energy": collision_energy,
+            },
+            metadata_harmonization=False,
+        )
+        for index, (smile, (adduct, collision_energy)) in enumerate(
+            zip(smiles, condition_rows, strict=True)
+        )
+    ]
+    for split in ("train", "val"):
+        with (data / f"{split}.pkl").open("wb") as handle:
+            pickle.dump(spectra, handle)
+
+    source_tsv = data / "MassSpecGym1.5.tsv"
+    with source_tsv.open("w", encoding="utf-8") as handle:
+        handle.write("identifier\tfold\tadduct\tcollision_energy\n")
+        for split in ("train", "val"):
+            for index, (adduct, collision_energy) in enumerate(condition_rows):
+                handle.write(f"q{index}\t{split}\t{adduct}\t{collision_energy}\n")
+    source_sha = hashlib.sha256(source_tsv.read_bytes()).hexdigest()
+    (data / "dataset_manifest.json").write_text(json.dumps({
+        "sources": {"MassSpecGym1.5.tsv": {"path": str(source_tsv), "sha256": source_sha}},
+    }), encoding="utf-8")
+
+    # The full MassSpecGym inventory is outside this tiny fixture; all public
+    # condition-cache preparation, audit, and load validation remains real.
+    monkeypatch.setattr(metadata_module, "verify_dataset", lambda *_args: {})
+    expected_counts = {"train": 3, "val": 3, "test": 0}
+    exclusions = [1]
+    tokenizer_config = {"max_len": 8, "show_progress_bar": False}
+    settings = copy.deepcopy(probe.CE_SETTINGS)
+    prepare_spectrum_condition_cache(
+        data, cache, expected_counts, exclusions, tokenizer_config, settings,
+    )
+    audit_spectrum_condition_cache(
+        data, cache, expected_counts, exclusions, tokenizer_config, settings,
+    )
+    train = load_spectrum_condition_cache(
+        data, cache, "train", expected_counts, exclusions, tokenizer_config, settings,
+    )
+    val = load_spectrum_condition_cache(
+        data, cache, "val", expected_counts, exclusions, tokenizer_config, settings,
+    )
+
+    # The serialized schema has no provenance field. Provenance is attached by
+    # the public loader after it validates the complete cache binding.
+    for split in ("train", "val"):
+        payload = json.loads((cache / f"{split}.json").read_text(encoding="utf-8"))
+        assert payload["split"] == split
+        assert "provenance" not in payload
+    records = probe._conditions_files(cache, train.provenance, val.provenance)
+    assert records["spectrum_condition_metadata_train.json"] == {
+        "path": str((cache / "train.json").resolve()),
+        "sha256": train.provenance["payload_sha256"],
+    }
+    assert records["spectrum_condition_metadata_val.json"] == {
+        "path": str((cache / "val.json").resolve()),
+        "sha256": val.provenance["payload_sha256"],
+    }
+    assert records["spectrum_condition_train_payload"]["sha256"] == train.provenance["payload_sha256"]
+    assert records["spectrum_condition_val_payload"]["sha256"] == val.provenance["payload_sha256"]
+    with pytest.raises(probe.ProbeError, match="provenance directory differs"):
+        probe._conditions_files(tmp_path / "wrong-cache", train.provenance, val.provenance)
+
+
 def _synthetic_guard_dir(root, phase, pid, starttime):
     guard_dir = root / "guards" / phase
     guard_dir.mkdir(parents=True)

@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**准备中，受保护CPU准备已派发，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**准备中，CPU验收接口已修复待复验，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；真实输入、真实旧权重加载与本轮资源验收尚未完成。
 
@@ -110,10 +110,15 @@ A12固定配方与parent、同一preflight及保护终态，最终资源审计�
 数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
 专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
 也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
-资源探针与外层截止控制器合并39项受限synthetic测试、Ruff及限定编译通过；其中真实
+资源探针与外层截止控制器修复后合并43项受限synthetic测试、Ruff及限定编译通过；其中真实
 小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
 替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
-实现检查与源码哈希集中保存于下表的`resource_tool_checks_01/receipt.json`。
+实现检查与源码哈希集中保存于下表的`resource_tool_checks_02/receipt.json`。
+首次真实CPU准备在收集条件缓存文件回执时因错误读取payload中的`provenance`字段退出；
+该字段应取自已验证的metadata对象。保护及清理通过，无OOM证据；部分阶段采样RSS峰值
+3.46 GiB、耗时约154秒，不代表完整阶段通过。原工件保留；接口修复及公共缓存API
+合成测试已通过，需在新源码/新目录显式复验，详见`cpu_prepare_failure_01.json`；
+不记作模型失败或新增attempt。
 
 ## 预登记诊断与验收
 
@@ -152,11 +157,11 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
-| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_01/receipt.json`；不含真实数据或GPU资源验收 |
+| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_02/receipt.json`；保留01历史回执，不含真实数据或GPU资源验收 |
 | 已生成的CPU准备请求 | 上述审计根内`prepare_control_01.json`、`source_and_prepare_request_01.json`；固定命令、预算、源码与配置，生成请求不代表任务已启动 |
 | CPU准备派发与完成证据 | 上述审计根内`cpu_prepare_prelaunch_01.json`、`cpu_prepare_dispatch_01.json`；终态以`cpu_prepare_guard_01/receipt.json`、`deadlines/prepare_01.json`及阶段报告联合核验，派发不代表完成 |
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
-| 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，独立于正式模型运行根；CPU准备已派发，完成待核验 |
+| 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，首次CPU准备失败并保留；诊断见`cpu_prepare_failure_01.json`，复验目录待修复验收后绑定 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |

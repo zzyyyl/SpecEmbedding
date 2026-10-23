@@ -471,13 +471,19 @@ def _shape_union(left: Mapping[str, Any], right: Mapping[str, Any]) -> dict[str,
     }
 
 
-def _conditions_files(root: Path) -> dict[str, dict[str, Any]]:
+def _conditions_files(
+    root: Path, train_provenance: Mapping[str, Any], val_provenance: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
     from SpecEmbedding.utils.spectrum_condition_metadata import condition_metadata_files
 
-    train = json.loads((root / "train.json").read_text(encoding="utf-8"))
-    val = json.loads((root / "val.json").read_text(encoding="utf-8"))
+    root = root.resolve()
+    require(
+        train_provenance.get("directory") == str(root)
+        and val_provenance.get("directory") == str(root),
+        "Loaded condition provenance directory differs from the resource cache root",
+    )
     return condition_metadata_files({
-        "train": train["provenance"], "val": val["provenance"],
+        "train": dict(train_provenance), "val": dict(val_provenance),
     }) | {
         "spectrum_condition_manifest": json_file_record(root / "manifest.json"),
         "spectrum_condition_audit": json_file_record(root / "audit.json"),
@@ -849,7 +855,9 @@ def prepare_phase(args) -> dict[str, Any]:
             "train": train_conditions.provenance,
             "val": val_conditions.provenance,
         }
-        condition_file_bindings = _conditions_files(condition_root)
+        condition_file_bindings = _conditions_files(
+            condition_root, train_conditions.provenance, val_conditions.provenance,
+        )
         for name, record in condition_file_bindings.items():
             file_bindings[name] = record
         require(condition_provenance["train"]["source"]["settings"] == settings
