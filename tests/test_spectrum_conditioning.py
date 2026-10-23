@@ -71,6 +71,39 @@ def condition_settings():
     }
 
 
+def ce_only_settings():
+    return {
+        "schema": "msalign_v2_ce_only_v1",
+        "collision_energy_dim": 64,
+        "collision_energy_encoding": "sinusoidal",
+        "collision_energy_input": "raw_reported_float32",
+        "collision_energy_scale_divisor": 100.0,
+        "collision_energy_unknown_policy": "learned",
+        "collision_energy_unknown_std": 0.02,
+        "initialization_seed": 3500042,
+    }
+
+
+def test_condition_cache_cli_presets_keep_a26_default_schema_and_select_ce_only_explicitly():
+    from prepare_spectrum_condition_cache import condition_settings_for_preset
+    from SpecEmbedding.config import config
+
+    a26 = condition_settings_for_preset("a26_global_adduct_ce")
+    a35 = condition_settings_for_preset("a35_ce_only")
+    assert set(a26) == {
+        "adducts", "adduct_dim", "adduct_unknown_id", "adduct_unknown_policy",
+        "collision_energy_dim", "collision_energy_encoding", "collision_energy_transform",
+        "collision_energy_unknown_policy", "initialization_seed",
+    }
+    assert a26 == config.spectrum_conditioning_encoder.to_dict()
+    assert a35 == config.ce_only_spectrum_conditioning_encoder.to_dict()
+    assert a35 == ce_only_settings()
+    with pytest.raises(ValueError, match="Unknown spectrum-condition preset"):
+        condition_settings_for_preset("inferred")
+    with pytest.raises(ValueError, match="absent from the active config"):
+        condition_settings_for_preset("a35_ce_only", SimpleNamespace())
+
+
 def peaks():
     mz = torch.tensor([[300.0, 45.0, 80.0, 0.0], [400.0, 70.0, 120.0, 160.0]])
     intensity = torch.tensor([[2.0, 0.4, 1.0, 0.0], [2.0, 0.2, 1.0, 0.7]])
@@ -93,6 +126,184 @@ def test_condition_configuration_is_strict_and_unknown_is_not_zero():
         condition(torch.tensor([0]), torch.tensor([1.0]), torch.tensor([1]))
     with pytest.raises(ValueError, match="invalid adduct ID"):
         condition(torch.tensor([3]), torch.tensor([1.0]), torch.tensor([True]))
+
+
+def test_ce_only_schema_matches_msalign_v2_float32_formula_and_rejects_adduct():
+    import SpecEmbedding.models_spectrum_conditioning as conditioning_module
+
+    settings = ce_only_settings()
+    conditioning_module.validate_spectrum_conditioning(settings)
+    condition = GlobalSpectrumConditioning(settings)
+    values = torch.tensor([100.0, 0.0, float("nan")], dtype=torch.float32)
+    known = torch.tensor([True, True, False])
+    encoded = condition(collision_energy=values, collision_energy_known=known)
+
+    # Independent transcription of the official d=64 float32 formula.
+    exponent = torch.arange(0, 64, 2, dtype=torch.float32) / 64
+    denominator = 10000.0 ** exponent
+    phase = (torch.tensor(100.0, dtype=torch.float32) / 100.0) / denominator
+    expected = torch.empty(64, dtype=torch.float32)
+    expected[0::2], expected[1::2] = phase.sin(), phase.cos()
+    torch.testing.assert_close(encoded[0], expected, rtol=0, atol=1e-7)
+    torch.testing.assert_close(encoded[0, :2], torch.tensor([0.84147096, 0.54030228]),
+                                rtol=0, atol=1e-7)
+    assert torch.equal(encoded[1, 0::2], torch.zeros(32))
+    assert torch.equal(encoded[1, 1::2], torch.ones(32))
+    assert torch.equal(encoded[2], condition.ce_unknown)
+    assert condition.output_dim == 64
+    assert not hasattr(condition, "adduct_embedding")
+    assert not torch.equal(encoded[1], encoded[2])
+    with pytest.raises(ValueError, match="rejects adduct"):
+        condition(torch.tensor([0]), values[:1], known[:1])
+    with pytest.raises(ValueError, match="must be finite"):
+        condition(collision_energy=torch.tensor([float("inf")]),
+                  collision_energy_known=torch.tensor([True]))
+    with pytest.raises(ValueError, match="exactly 64"):
+        conditioning_module.validate_spectrum_conditioning({**settings, "collision_energy_dim": 128})
+    with pytest.raises(ValueError, match="Incomplete or ambiguous"):
+        conditioning_module.validate_spectrum_conditioning({**settings, "adducts": ["[M+H]+", "[M+Na]+"]})
+    with pytest.raises(ValueError, match="Incomplete or ambiguous"):
+        conditioning_module.validate_spectrum_conditioning({**condition_settings(), "schema": "a35"})
+
+
+def test_ce_only_forward_helper_keeps_adduct_metadata_out_of_model_kwargs():
+    from SpecEmbedding.data.datasets_adduct import forward_alignment_batch
+
+    class Model:
+        spectrum_conditioning = SimpleNamespace(mode="ce_only")
+
+        def __call__(self, mz, intensity, mask, molecules, **kwargs):
+            self.kwargs = kwargs
+            return (torch.zeros((len(mz), 2)), torch.zeros((len(molecules), 2)), torch.tensor(1.0))
+
+    model = Model()
+    anchor = (
+        torch.ones((2, 3)), torch.ones((2, 3)), torch.zeros((2, 3), dtype=torch.bool),
+        torch.zeros((2, 1), dtype=torch.long), torch.arange(2),
+    )
+    forward_alignment_batch(
+        model, anchor, torch.device("cpu"), adduct_ids=torch.tensor([0, 1]),
+        collision_energy=torch.tensor([30.0, float("nan")]),
+        collision_energy_known=torch.tensor([True, False]),
+    )
+    assert "adduct_ids" not in model.kwargs
+    assert model.kwargs["collision_energy"].tolist()[0] == 30.0
+    assert torch.isnan(model.kwargs["collision_energy"][1])
+    assert model.kwargs["collision_energy_known"].tolist() == [True, False]
+
+
+def test_ce_only_projection_preserves_a12_init_rng_and_uses_private_unknown_stream():
+    parent_config = base_config()
+    conditioned_config = {**copy.deepcopy(parent_config), "spectrum_conditioning": ce_only_settings()}
+    torch.manual_seed(42)
+    parent = build_formal_alignment(parent_config).eval()
+    parent_rng = torch.get_rng_state().clone()
+    torch.manual_seed(42)
+    conditioned = build_formal_alignment(conditioned_config).eval()
+    assert torch.equal(parent_rng, torch.get_rng_state())
+    assert conditioned.spec_proj[0].weight.shape == (8, 72)
+    torch.testing.assert_close(conditioned.spec_proj[0].weight[:, :8], parent.spec_proj[0].weight)
+    torch.testing.assert_close(conditioned.spec_proj[0].bias, parent.spec_proj[0].bias)
+    torch.testing.assert_close(conditioned.spec_proj[3].weight, parent.spec_proj[3].weight)
+    torch.testing.assert_close(conditioned.mol_proj[0].weight, parent.mol_proj[0].weight)
+    assert not any("adduct_embedding" in name for name in conditioned.state_dict())
+
+    generator = torch.Generator(device="cpu").manual_seed(3_500_042)
+    expected_unknown = torch.randn((64,), generator=generator, dtype=torch.float32) * 0.02
+    assert torch.equal(conditioned.spectrum_conditioning.ce_unknown.detach(), expected_unknown)
+    mz, intensity, mask = peaks()
+    unconditioned = parent.encode_spec(mz, intensity, mask)
+    conditioned_out = conditioned.encode_spec(
+        mz, intensity, mask, collision_energy=torch.tensor([30.0, float("nan")]),
+        collision_energy_known=torch.tensor([True, False]),
+    )
+    torch.testing.assert_close(conditioned_out, unconditioned, rtol=0, atol=1e-6)
+    with pytest.raises(ValueError, match="rejects adduct"):
+        conditioned.encode_spec(
+            mz, intensity, mask, adduct_ids=torch.tensor([0, 1]),
+            collision_energy=torch.tensor([30.0, 40.0]),
+            collision_energy_known=torch.tensor([True, True]),
+        )
+    descriptor = condition_initialization_descriptor(
+        conditioned, ce_only_settings(), alignment_seed=42)
+    assert descriptor["schema"] == "msalign_v2_ce_only_v1"
+    assert descriptor["stream"] == "independent_cpu_generator_single_draw"
+    assert descriptor["distribution"] == "normal_float32_std_0.02"
+    assert descriptor["draw_order"] == ["ce_unknown"]
+    assert descriptor["condition_features"] == 64
+    assert descriptor["projection"]["added_columns_zero"] is True
+
+
+def test_ce_only_checkpoint_round_trip_and_a26_strict_state_keys():
+    a26 = {**base_config(), "spectrum_conditioning": condition_settings()}
+    a35 = {**base_config(), "spectrum_conditioning": ce_only_settings()}
+    model_a26 = build_formal_alignment(a26)
+    model_a35 = build_formal_alignment(a35)
+    assert set(model_a26.state_dict()) >= {
+        "spectrum_conditioning.adduct_embedding.weight", "spectrum_conditioning.ce_unknown",
+    }
+    assert set(model_a35.state_dict()) >= {"spectrum_conditioning.ce_unknown"}
+    assert "spectrum_conditioning.adduct_embedding.weight" not in model_a35.state_dict()
+    restored_a26 = build_formal_alignment(a26)
+    restored_a26.load_state_dict(model_a26.state_dict(), strict=True)
+    restored_a35 = build_formal_alignment(a35)
+    restored_a35.load_state_dict(model_a35.state_dict(), strict=True)
+    assert all(torch.equal(value, restored_a26.state_dict()[key])
+               for key, value in model_a26.state_dict().items())
+    assert all(torch.equal(value, restored_a35.state_dict()[key])
+               for key, value in model_a35.state_dict().items())
+
+
+def test_ce_only_initialization_receipt_is_audited_with_preserved_a12_projection(tmp_path):
+    from SpecEmbedding.utils.optimization_audit import audit_condition_initialization
+    from SpecEmbedding.utils.weight_averaging import (
+        canonical_state_dict_sha256,
+        parameter_names_sha256,
+        state_tensor_sha256,
+    )
+
+    parent_config = base_config()
+    conditioned_config = {**copy.deepcopy(parent_config), "spectrum_conditioning": ce_only_settings()}
+    torch.manual_seed(42)
+    parent = build_formal_alignment(parent_config)
+    torch.manual_seed(42)
+    conditioned = build_formal_alignment(conditioned_config)
+    torch.testing.assert_close(conditioned.spec_proj[0].weight[:, :8], parent.spec_proj[0].weight,
+                                rtol=0, atol=0)
+    torch.testing.assert_close(conditioned.spec_proj[0].bias, parent.spec_proj[0].bias, rtol=0, atol=0)
+
+    state = conditioned.state_dict()
+    names = [name for name, _ in conditioned.named_parameters()]
+    descriptor = condition_initialization_descriptor(conditioned, ce_only_settings(), alignment_seed=42)
+    assert descriptor["projection"]["copied_input_features"] == 8
+    audit_dir = tmp_path / "audit_run" / "alignment42_topk256"
+    audit_dir.mkdir(parents=True)
+    receipt = {
+        "state": "complete_random_initialization_audit", "protocol": "full_v15_conditioned",
+        "profile": None, "formal_fulltrain": True, "formal_profile": False,
+        "simulation_profile": None, "seed": 42, "parent_checkpoint": None,
+        "parent_selection": None, "inherited_weights": False, "pretrained_spec": None,
+        "loaded_checkpoint_paths": [], "initialization_sources": [],
+        "state_dict_sha256": canonical_state_dict_sha256(state),
+        "state_tensor_sha256": state_tensor_sha256(state),
+        "parameter_names": names, "parameter_names_sha256": parameter_names_sha256(names),
+        "model_type": "gine", "construction": [
+            "GINEEncoder", "build_spectrum_encoder", "SpecMolAlignModel(ce_only_spectrum_conditioning)",
+        ], "construction_order_note": "synthetic CE-only initialization receipt",
+        "model_config": conditioned_config, "condition_initialization": descriptor,
+    }
+    receipt_path = audit_dir / "initialization_receipt.json"
+    receipt_path.write_text(json.dumps(receipt))
+    selection = {"seed": 42, "model_config": conditioned_config, "initialization": {
+        "path": str(receipt_path.resolve()), "sha256": sha256_file(receipt_path),
+        "state_dict_sha256": receipt["state_dict_sha256"],
+        "state_tensor_sha256": receipt["state_tensor_sha256"],
+        "parameter_names": names, "parameter_names_sha256": receipt["parameter_names_sha256"],
+        "condition_initialization": descriptor,
+    }}
+    report, hashes = audit_condition_initialization(tmp_path / "audit_run", selection)
+    assert report["condition_initialization"] == descriptor
+    assert hashes[str(receipt_path.resolve())] == selection["initialization"]["sha256"]
 
 
 def test_prepared_ce_float64_rounding_requires_float32_equivalence(tmp_path, monkeypatch):
@@ -254,6 +465,22 @@ def test_condition_cache_preserves_raw_ce_mask_and_complete_order(tmp_path, monk
     assert train.payload["rows"][1]["collision_energy_input_float32"] is None
     assert val.raw_query_indices.tolist() == [0, 2]
     assert val.collision_energy.tolist() == [30.0, 0.0]
+
+    # The CE-only cache is a separate schema/fingerprint while retaining the
+    # original raw CE input and explicit missingness mask.
+    ce_only_root = tmp_path / "condition_ce_only"
+    ce_only_options = (*options[:3], ce_only_settings())
+    prepare_spectrum_condition_cache(data, ce_only_root, *ce_only_options)
+    audit_spectrum_condition_cache(data, ce_only_root, *ce_only_options)
+    ce_only_train = load_spectrum_condition_cache(data, ce_only_root, "train", *ce_only_options)
+    ce_only_val = load_spectrum_condition_cache(data, ce_only_root, "val", *ce_only_options)
+    assert ce_only_train.provenance["source"]["settings"] == ce_only_settings()
+    assert ce_only_train.collision_energy_known.tolist() == [True, False, True]
+    assert ce_only_train.payload["rows"][0]["collision_energy_input_float32"] == 30.0
+    assert ce_only_train.payload["rows"][1]["collision_energy_raw_text"] == ""
+    assert ce_only_train.payload["rows"][1]["collision_energy_input_float32"] is None
+    with pytest.raises(ValueError, match="provenance mismatch"):
+        load_spectrum_condition_cache(data, root, "train", *ce_only_options)
     selection = {
         "data_path": str(data),
         "model_config": {"spectrum_conditioning": settings},
@@ -282,6 +509,12 @@ def test_condition_cache_preserves_raw_ce_mask_and_complete_order(tmp_path, monk
     changed = dict(index, sequences=[{**index["sequences"][0], "smiles": "CO"}, index["sequences"][1]])
     with pytest.raises(ValueError, match="token binding mismatch"):
         load_spectrum_condition_cache(data, root, "val", *options, index=changed)
+    from SpecEmbedding.data.datasets_adduct import SpectrumConditionValidationSpectra
+    ce_only_validation_spectra = SpectrumConditionValidationSpectra(
+        [{"query": 0}, {"query": 2}], index, ce_only_val)
+    assert "adduct_id" not in ce_only_validation_spectra[0]
+    assert ce_only_validation_spectra[0]["collision_energy"] == 30.0
+    assert ce_only_validation_spectra[1]["collision_energy_known"] is True
 
     # Exercise the production checkpoint reader with the condition receipts,
     # then verify that an old unconditioned parent cannot consume them.
@@ -381,6 +614,15 @@ def test_condition_cache_preserves_raw_ce_mask_and_complete_order(tmp_path, monk
     result = validator(restored, torch.device("cpu"), 1, "synthetic")
     assert result["queries"] == 2
     assert "spectrum_condition_metadata" in validator.snapshot_metadata()
+    ce_only_model = build_formal_alignment(
+        {**base_config(), "spectrum_conditioning": ce_only_settings()}).eval()
+    ce_only_validator = AlignmentRetrievalValidator(
+        validation_index,
+        SimpleNamespace(mol_batch_size=2, spec_batch_size=2, num_workers=0, top_k=(1, 5, 10, 20)),
+        tmp_path / "condition_ce_only_validation", spectrum_condition_metadata=ce_only_val)
+    ce_only_result = ce_only_validator(ce_only_model, torch.device("cpu"), 1, "synthetic")
+    assert ce_only_result["queries"] == 2
+    assert "adduct_id" not in ce_only_validator.spectra[0]
 
     from SpecEmbedding.utils.optimization_audit import audit_condition_initialization
     from SpecEmbedding.utils.weight_averaging import canonical_state_dict_sha256, parameter_names_sha256
@@ -461,7 +703,9 @@ def test_grouped_condition_receipt_records_forwarded_float32_value():
     assert observed["collision_energy_source"] == "raw_reported"
 
 
-def test_candidate_trainer_conditioned_epoch_and_auditor_replay(tmp_path, monkeypatch):
+@pytest.mark.parametrize("settings_factory", [condition_settings, ce_only_settings],
+                         ids=["a26_adduct_ce", "a35_ce_only"])
+def test_candidate_trainer_conditioned_epoch_and_auditor_replay(tmp_path, monkeypatch, settings_factory):
     from matchms import Spectrum
 
     import SpecEmbedding.utils.spectrum_condition_metadata as metadata_module
@@ -497,7 +741,7 @@ def test_candidate_trainer_conditioned_epoch_and_auditor_replay(tmp_path, monkey
     expected_counts = {"train": 3, "val": 3, "test": 0}
     exclusions = [1]
     tokenizer_config = {"max_len": 8, "show_progress_bar": False}
-    settings = condition_settings()
+    settings = settings_factory()
     prepare_spectrum_condition_cache(data, condition_root, expected_counts, exclusions,
                                      tokenizer_config, settings)
     audit_spectrum_condition_cache(data, condition_root, expected_counts, exclusions,

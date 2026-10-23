@@ -13,7 +13,12 @@ import torch
 import yaml
 
 from SpecEmbedding.loss_align import LEGACY_INBATCH_LOSS, resolve_inbatch_loss_binding
-from SpecEmbedding.models_spectrum_conditioning import CONDITION_INITIALIZATION_SEED_OFFSET
+from SpecEmbedding.models_spectrum_conditioning import (
+    CE_ONLY_INITIALIZATION_SEED_OFFSET,
+    CE_ONLY_SCHEMA,
+    CONDITION_INITIALIZATION_SEED_OFFSET,
+    spectrum_conditioning_kind,
+)
 from SpecEmbedding.utils.adduct_alignment_inputs import (
     adduct_model_settings,
     audit_model_spectrum_metadata,
@@ -62,12 +67,14 @@ def compare_metrics(candidate, baseline):
 
 
 def audit_condition_initialization(run, selection):
-    """Verify the A26 fresh constructor receipt and its selection binding."""
+    """Verify a schema-specific fresh condition constructor receipt and binding."""
     settings = condition_model_settings(selection.get("model_config", {}))
     if settings is None:
         return None, {}
     path = Path(run).resolve() / "alignment42_topk256" / "initialization_receipt.json"
-    require(path.is_file(), "A26 run has no random-initialization receipt")
+    condition_kind = spectrum_conditioning_kind(settings)
+    label = "CE-only" if condition_kind == "ce_only" else "A26"
+    require(path.is_file(), f"{label} run has no random-initialization receipt")
     digest = sha256_file(path)
     receipt = json.loads(path.read_text(encoding="utf-8"))
     require(receipt.get("state") == "complete_random_initialization_audit"
@@ -81,39 +88,60 @@ def audit_condition_initialization(run, selection):
             and receipt.get("pretrained_spec") is None
             and receipt.get("loaded_checkpoint_paths") == []
             and receipt.get("initialization_sources") == [],
-            "A26 initialization receipt is not an independent fresh full-protocol start")
+            f"{label} initialization receipt is not an independent fresh full-protocol start")
     require(receipt.get("seed") == selection.get("seed") == 42
             and receipt.get("model_config") == selection.get("model_config"),
-            "A26 initialization model or seed differs from selected runtime")
+            f"{label} initialization model or seed differs from selected runtime")
     for key in ("state_dict_sha256", "state_tensor_sha256"):
         value = receipt.get(key)
         require(isinstance(value, str) and len(value) == 64 and not set(value) - set("0123456789abcdef"),
-                f"A26 initialization {key} is malformed")
+                f"{label} initialization {key} is malformed")
     names = receipt.get("parameter_names")
     require(isinstance(names, list) and all(isinstance(name, str) for name in names)
             and len(names) == len(set(names))
             and receipt.get("parameter_names_sha256") == parameter_names_sha256(names),
-            "A26 initialization parameter list is malformed")
+            f"{label} initialization parameter list is malformed")
     descriptor = receipt.get("condition_initialization")
-    require(isinstance(descriptor, dict)
-            and descriptor.get("schema") == "global_spectrum_conditioning_v1"
-            and descriptor.get("alignment_seed") == selection["seed"]
-            and descriptor.get("initialization_seed") == settings["initialization_seed"]
-            and descriptor.get("initialization_seed") == selection["seed"] + CONDITION_INITIALIZATION_SEED_OFFSET
-            and descriptor.get("seed_rule") == "alignment_seed+2600000"
-            and descriptor.get("stream") == "single_cpu_generator_sequential"
-            and descriptor.get("distribution") == "standard_normal_float32"
-            and descriptor.get("draw_order") == ["adduct_embedding.weight", "ce_unknown"],
-            "A26 condition initialization stream receipt is incomplete")
+    if condition_kind == "ce_only":
+        expected_seed = selection["seed"] + CE_ONLY_INITIALIZATION_SEED_OFFSET
+        require(isinstance(descriptor, dict)
+                and descriptor.get("schema") == CE_ONLY_SCHEMA
+                and descriptor.get("alignment_seed") == selection["seed"]
+                and descriptor.get("initialization_seed") == settings["initialization_seed"] == expected_seed
+                and descriptor.get("seed_rule") == "alignment_seed+3500000"
+                and descriptor.get("stream") == "independent_cpu_generator_single_draw"
+                and descriptor.get("distribution") == "normal_float32_std_0.02"
+                and descriptor.get("unknown_std") == settings["collision_energy_unknown_std"] == 0.02
+                and descriptor.get("draw_order") == ["ce_unknown"],
+                "CE-only condition initialization stream receipt is incomplete")
+        expected_features = 64
+    else:
+        expected_seed = selection["seed"] + CONDITION_INITIALIZATION_SEED_OFFSET
+        require(isinstance(descriptor, dict)
+                and descriptor.get("schema") == "global_spectrum_conditioning_v1"
+                and descriptor.get("alignment_seed") == selection["seed"]
+                and descriptor.get("initialization_seed") == settings["initialization_seed"] == expected_seed
+                and descriptor.get("seed_rule") == "alignment_seed+2600000"
+                and descriptor.get("stream") == "single_cpu_generator_sequential"
+                and descriptor.get("distribution") == "standard_normal_float32"
+                and descriptor.get("draw_order") == ["adduct_embedding.weight", "ce_unknown"],
+                "A26 condition initialization stream receipt is incomplete")
+        expected_features = settings["adduct_dim"] + settings["collision_energy_dim"]
     projection = descriptor.get("projection")
     require(isinstance(projection, dict)
             and projection.get("layer") == "spec_proj.0"
-            and descriptor.get("condition_features") == settings["adduct_dim"] + settings["collision_energy_dim"]
-            and projection.get("added_input_features") == settings["adduct_dim"] + settings["collision_energy_dim"]
+            and descriptor.get("condition_features") == expected_features
+            and projection.get("added_input_features") == expected_features
             and projection.get("added_columns_zero") is True
             and projection.get("added_columns_nonzero") == 0
             and projection.get("bias_copied") is True,
-            "A26 added projection-column initialization receipt is incomplete")
+            f"{label} added projection-column initialization receipt is incomplete")
+    if condition_kind == "ce_only":
+        spec_config = selection.get("model_config", {}).get("spec_encoder", {})
+        require(projection.get("copied_input_features") == spec_config.get("dim_target")
+                and "spectrum_conditioning.adduct_embedding.weight" not in names
+                and "spectrum_conditioning.ce_unknown" in names,
+                "CE-only initialization receipt has an adduct parameter or wrong copied projection width")
     binding = selection.get("initialization")
     require(isinstance(binding, dict)
             and binding.get("path") == str(path)
@@ -123,7 +151,7 @@ def audit_condition_initialization(run, selection):
             and binding.get("parameter_names") == names
             and binding.get("parameter_names_sha256") == receipt.get("parameter_names_sha256")
             and binding.get("condition_initialization") == descriptor,
-            "A26 selection does not bind its initialization receipt")
+            f"{label} selection does not bind its initialization receipt")
     return {
         "state": receipt["state"],
         "path": str(path),
@@ -228,6 +256,17 @@ def audit_trajectory(directory, index, stage, baseline, *, expected_graph_cache=
             'Adduct weights and explicit input configuration disagree')
     require(any(key.startswith('spectrum_conditioning.') for key in selected) == conditioned,
             'Global spectrum condition weights and explicit input configuration disagree')
+    if conditioned:
+        condition_settings = expected_spectrum_condition_metadata.get('source', {}).get('settings')
+        condition_kind = spectrum_conditioning_kind(condition_settings)
+        has_adduct_embedding = any(key.startswith('spectrum_conditioning.adduct_embedding.') for key in selected)
+        has_ce_unknown = 'spectrum_conditioning.ce_unknown' in selected
+        if condition_kind == 'ce_only':
+            require(not has_adduct_embedding and has_ce_unknown,
+                    'CE-only checkpoint must contain only the CE unknown condition parameter')
+        else:
+            require(has_adduct_embedding and has_ce_unknown,
+                    'A26 checkpoint is missing its adduct or CE condition parameter')
     require(any(key.startswith('mol_encoder.context_branches.') for key in selected) == expected_graph_context,
             'Graph context weights and explicit model configuration disagree')
     require(any(key.startswith('spectrum_auxiliary.') for key in selected) == expected_spectrum_auxiliary,

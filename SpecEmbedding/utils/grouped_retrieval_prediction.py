@@ -102,24 +102,42 @@ def prediction_conditions(manifest, *, adduct_settings=None, spectrum_conditioni
     if adduct_settings is not None and spectrum_conditioning is not None:
         raise ValueError('Global spectrum conditioning cannot combine with peak-level adduct settings')
     if spectrum_conditioning is not None:
+        from SpecEmbedding.models_spectrum_conditioning import spectrum_conditioning_kind
         from SpecEmbedding.utils.grouped_retrieval import original_collision_energy
 
-        if spectrum_conditioning.get('adducts') != ['[M+H]+', '[M+Na]+']:
+        condition_kind = spectrum_conditioning_kind(spectrum_conditioning)
+        if condition_kind != 'ce_only' and spectrum_conditioning.get('adducts') != ['[M+H]+', '[M+Na]+']:
             raise ValueError('Global spectrum condition vocabulary does not match the fixed manifest protocol')
         result = []
         for query in manifest['queries']:
             ce = original_collision_energy(query['collision_energy_raw_text'])
             ce_input = (float(torch.tensor(ce, dtype=torch.float32).item())
                         if ce is not None else None)
-            result.append(unused_conditions() | {
-                'adduct_actual': query['adduct'],
-                'adduct_source': 'observed_manifest',
-                # Keep the manifest's raw text/float64 value in the query record;
-                # this field records the exact float32 tensor value forwarded to
-                # the model.
+            common = {
+                # Keep original raw fields on the query record. This field is the
+                # exact float32 raw CE forwarded to the model.
                 'collision_energy_actual': ce_input,
                 'collision_energy_source': 'raw_reported' if ce is not None else 'missing_unknown',
-            })
+            }
+            if condition_kind == 'ce_only':
+                normalized = (float((torch.tensor(ce_input, dtype=torch.float32) / 100.0).item())
+                              if ce_input is not None else None)
+                common.update({
+                    'adduct_actual': None,
+                    'adduct_source': 'unused_by_model',
+                    'adduct_used': None,
+                    'collision_energy_model_input_raw_float32': ce_input,
+                    'collision_energy_encoding_argument_float32': normalized,
+                    'collision_energy_encoding_transform': (
+                        'raw_reported_float32_divided_by_100_numeric_scale_only'
+                    ),
+                })
+            else:
+                common.update({
+                    'adduct_actual': query['adduct'],
+                    'adduct_source': 'observed_manifest',
+                })
+            result.append(unused_conditions() | common)
         return result
     if adduct_settings is None:
         return [unused_conditions() | {'adduct_actual': None, 'adduct_source': 'unused_by_model'}
@@ -308,9 +326,14 @@ def audit_prediction_artifacts(prediction_dir, input_dir, manifest_path, output,
         expected_conditions = prediction_conditions(
             manifest, adduct_settings=model_config['spec_encoder'].get('adduct_conditioning'),
             spectrum_conditioning=model_config.get('spectrum_conditioning'))
-        condition_keys = ('collision_energy_actual', 'collision_energy_source', 'instrument_actual',
-                          'instrument_source', 'adduct_actual', 'adduct_source')
+        base_condition_keys = ('collision_energy_actual', 'collision_energy_source', 'instrument_actual',
+                               'instrument_source', 'adduct_actual', 'adduct_source')
         for record, expected in zip(saved, expected_conditions, strict=True):
+            condition_keys = base_condition_keys + tuple(
+                key for key in ('adduct_used', 'collision_energy_model_input_raw_float32',
+                                'collision_energy_encoding_argument_float32',
+                                'collision_energy_encoding_transform') if key in expected
+            )
             if any(record.get(key) != expected[key] for key in condition_keys):
                 raise ValueError('Formal prediction conditions differ from the fixed model/manifest binding')
         conditions = expected_conditions
@@ -319,7 +342,10 @@ def audit_prediction_artifacts(prediction_dir, input_dir, manifest_path, output,
         for record in saved:
             condition = unused_conditions()
             for key in ('collision_energy_actual', 'collision_energy_source', 'instrument_actual',
-                        'instrument_source', 'adduct_actual', 'adduct_source'):
+                        'instrument_source', 'adduct_actual', 'adduct_source', 'adduct_used',
+                        'collision_energy_model_input_raw_float32',
+                        'collision_energy_encoding_argument_float32',
+                        'collision_energy_encoding_transform'):
                 if key in record:
                     condition[key] = record[key]
             conditions.append(condition)

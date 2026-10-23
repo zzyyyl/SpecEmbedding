@@ -196,6 +196,16 @@ class SpecMolAlignModel(nn.Module):
         if self.spectrum_conditioning is None:
             if collision_energy is not None or collision_energy_known is not None:
                 raise ValueError('Collision-energy input supplied to an unconditioned alignment model')
+        elif self.spectrum_conditioning.mode == "ce_only":
+            if adduct_ids is not None:
+                raise ValueError('CE-only spectrum conditioning rejects adduct model inputs')
+            if collision_energy is None or collision_energy_known is None:
+                raise ValueError('CE-only spectrum conditioning requires CE and an explicit known mask')
+            condition = self.spectrum_conditioning(
+                collision_energy=collision_energy.to(f_spec.device),
+                collision_energy_known=collision_energy_known.to(f_spec.device),
+            )
+            f_spec = torch.cat((f_spec, condition.to(dtype=f_spec.dtype)), dim=-1)
         else:
             if adduct_ids is None or collision_energy is None or collision_energy_known is None:
                 raise ValueError('Global spectrum conditioning requires adduct, CE and explicit CE mask inputs')

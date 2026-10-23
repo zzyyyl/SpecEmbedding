@@ -166,11 +166,18 @@ def forward_alignment_batch(model, batch, device, *, adduct_ids=None, collision_
                 'Duplicate adduct batch input')
         adduct_ids, batch = batch.adduct_ids, batch.anchor
     mz, intensity, mask, molecules, labels = batch
-    kwargs = {} if adduct_ids is None else {'adduct_ids': adduct_ids.to(device)}
+    conditioner = getattr(model, 'spectrum_conditioning', None)
+    ce_only = getattr(conditioner, 'mode', None) == 'ce_only'
+    # Candidate/validation batches retain observed adducts for binding and
+    # provenance, but CE-only must never expose them as model inputs.
+    kwargs = {} if adduct_ids is None or ce_only else {'adduct_ids': adduct_ids.to(device)}
     if collision_energy is not None:
         require(collision_energy_known is not None, 'Collision-energy mask is required with condition values')
         kwargs['collision_energy'] = collision_energy.to(device)
         kwargs['collision_energy_known'] = collision_energy_known.to(device)
+    if ce_only:
+        require(collision_energy is not None and collision_energy_known is not None,
+                'CE-only model batches require raw CE and an explicit known mask')
     result = model(mz.to(device), intensity.to(device), mask.to(device), molecules.to(device), **kwargs)
     return result, labels, mz.shape[0]
 
@@ -195,14 +202,18 @@ class SpectrumConditionValidationSpectra(Dataset):
                 'Validation spectrum condition metadata has not been verified')
         self.base = base
         self.adduct_ids, self.collision_energy, self.collision_energy_known = metadata.bind_index(index)
+        from SpecEmbedding.models_spectrum_conditioning import spectrum_conditioning_kind
+        self.conditioning_kind = spectrum_conditioning_kind(metadata.provenance['source']['settings'])
 
     def __len__(self):
         return len(self.base)
 
     def __getitem__(self, index):
-        return {
+        item = {
             **self.base[index],
-            'adduct_id': int(self.adduct_ids[index]),
             'collision_energy': float(self.collision_energy[index]),
             'collision_energy_known': bool(self.collision_energy_known[index]),
         }
+        if self.conditioning_kind != 'ce_only':
+            item['adduct_id'] = int(self.adduct_ids[index])
+        return item

@@ -7,6 +7,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from SpecEmbedding.data.datasets_eval import SpecSequenceDataset, mol_collate_fn
+from SpecEmbedding.models_spectrum_conditioning import spectrum_conditioning_kind
 from SpecEmbedding.utils.adduct_metadata import observed_adduct
 from SpecEmbedding.utils.fingerprint_validation import ValidationFingerprints
 from SpecEmbedding.utils.graph_fingerprint_validation import GraphFingerprintValidationMolecules
@@ -103,16 +104,18 @@ def encode_test_scores(model, device, index, settings, *, molecules, model_kind,
             if spectrum_conditioning is not None:
                 if adduct_settings is not None:
                     raise ValueError('Global spectrum conditioning cannot combine with peak-level adduct input')
+                condition_kind = spectrum_conditioning_kind(spectrum_conditioning)
                 ce_values, ce_known = [], []
                 for query in manifest['queries'][offset:offset + size]:
                     ce = original_collision_energy(query['collision_energy_raw_text'])
                     ce_values.append(float(ce) if ce is not None else float('nan'))
                     ce_known.append(ce is not None)
-                kwargs['adduct_ids'] = torch.tensor(
-                    [0 if q['adduct'] == spectrum_conditioning['adducts'][0]
-                     else 1 if q['adduct'] == spectrum_conditioning['adducts'][1]
-                     else spectrum_conditioning['adduct_unknown_id']
-                     for q in manifest['queries'][offset:offset + size]], dtype=torch.long, device=device)
+                if condition_kind != 'ce_only':
+                    kwargs['adduct_ids'] = torch.tensor(
+                        [0 if q['adduct'] == spectrum_conditioning['adducts'][0]
+                         else 1 if q['adduct'] == spectrum_conditioning['adducts'][1]
+                         else spectrum_conditioning['adduct_unknown_id']
+                         for q in manifest['queries'][offset:offset + size]], dtype=torch.long, device=device)
                 kwargs['collision_energy'] = torch.tensor(ce_values, dtype=torch.float32, device=device)
                 kwargs['collision_energy_known'] = torch.tensor(ce_known, dtype=torch.bool, device=device)
             spec = model.encode_spec(batch['spec_mz'].to(device), batch['spec_intensity'].to(device),

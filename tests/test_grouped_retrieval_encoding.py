@@ -154,6 +154,68 @@ def test_observed_adduct_ids_are_the_only_conditioning_input():
     assert model.adduct_ids == [0, 1]
 
 
+def test_ce_only_grouped_encoder_passes_raw_float32_ce_without_adduct():
+    class CEOnlyDummyModel(DummyModel):
+        def __init__(self):
+            super().__init__()
+            self.collision_energy = []
+            self.collision_energy_known = []
+
+        def encode_spec(self, mz, intensity, mask, normalize=True, *, adduct_ids=None,
+                        collision_energy=None, collision_energy_known=None):
+            if adduct_ids is not None:
+                raise AssertionError('CE-only grouped inference passed adduct IDs to the model')
+            self.spectrum_calls += 1
+            self.collision_energy.extend(collision_energy.detach().cpu().tolist())
+            self.collision_energy_known.extend(collision_energy_known.detach().cpu().tolist())
+            return torch.ones((len(mz), 3), dtype=torch.float32, device=mz.device)
+
+    manifest = grouped_manifest()
+    raw = raw_queries(manifest)
+    candidates = pools()
+    index = build_validation_index(
+        raw, candidates, [], {}, {'max_len': 8, 'show_progress_bar': False})
+    index.update(candidate_type='mass', query_metadata=candidate_query_metadata(raw, candidates, index))
+    model = CEOnlyDummyModel()
+    ce_only_settings = {
+        'schema': 'msalign_v2_ce_only_v1', 'collision_energy_dim': 64,
+        'collision_energy_encoding': 'sinusoidal',
+        'collision_energy_input': 'raw_reported_float32',
+        'collision_energy_scale_divisor': 100.0,
+        'collision_energy_unknown_policy': 'learned',
+        'collision_energy_unknown_std': 0.02, 'initialization_seed': 3500042,
+    }
+    result = encode_test_scores(
+        model, torch.device('cpu'), index, settings(),
+        molecules=Molecules(range(len(index['mol_smiles']))), model_kind='fingerprint',
+        final_dim=3, manifest=manifest,
+        spectrum_conditioning=ce_only_settings,
+    )
+    expected = [
+        float(torch.tensor(float(query['collision_energy_raw']), dtype=torch.float32).item())
+        if query['collision_energy_raw'] is not None else float('nan')
+        for query in manifest['queries']
+    ]
+    assert result['execution_error'] is None
+    assert model.adduct_ids == []
+    assert model.collision_energy_known == [value is not None for value in
+                                             (query['collision_energy_raw'] for query in manifest['queries'])]
+    assert all((torch.isnan(torch.tensor(actual)) and torch.isnan(torch.tensor(wanted)))
+               or actual == wanted for actual, wanted in zip(model.collision_energy, expected, strict=True))
+    conditions = prediction_conditions(manifest, spectrum_conditioning=ce_only_settings)
+    records = records_from_scores(
+        result['scores'], result['candidate_predicted'], result['query_encoded'], result['failure_reasons'],
+        index, manifest, checkpoint_sha256='a' * 64,
+        evaluator={'protocol': PROTOCOL, 'sha256': 'b' * 64}, conditions=conditions)
+    assert records[0]['adduct'] == manifest['queries'][0]['adduct']
+    assert records[0]['adduct_actual'] is None and records[0]['adduct_used'] is None
+    assert records[0]['collision_energy_model_input_raw_float32'] == expected[0]
+    assert records[0]['collision_energy_encoding_argument_float32'] == float(
+        (torch.tensor(expected[0], dtype=torch.float32) / 100.0).item())
+    assert records[0]['collision_energy_encoding_transform'] == (
+        'raw_reported_float32_divided_by_100_numeric_scale_only')
+
+
 @pytest.mark.parametrize('mutation, message', [
     ('missing_target', 'canonical target fields are incomplete'),
     ('missing_identity', 'canonical target fields are incomplete'),

@@ -126,11 +126,14 @@ def formal_model_config():
                                                      'unknown_id': 2, 'unknown_policy': 'identity'}}}
 
 
-def formal_snapshot(tmp_path, *, state_override=None):
+def formal_snapshot(tmp_path, *, state_override=None, model_config=None):
     m, index, scores, valid = fixture()
     manifest_path, input_dir, index_path, receipt = input_artifacts(tmp_path, m, index)
-    config = formal_model_config()
-    conditions = prediction_conditions(m, adduct_settings=config['spec_encoder']['adduct_conditioning'])
+    config = formal_model_config() if model_config is None else model_config
+    if config.get('spectrum_conditioning') is not None:
+        conditions = prediction_conditions(m, spectrum_conditioning=config['spectrum_conditioning'])
+    else:
+        conditions = prediction_conditions(m, adduct_settings=config['spec_encoder']['adduct_conditioning'])
     records = records_from_scores(
         scores, valid, torch.ones(5, dtype=torch.bool), [None] * 5, index, m,
         checkpoint_sha256='a' * 64, evaluator=evaluator_provenance(), conditions=conditions)
@@ -153,6 +156,29 @@ def test_formal_conditions_are_rebuilt_during_cpu_snapshot_replay(tmp_path):
     rows = [json.loads(line) for line in (output / 'records.jsonl').read_text().splitlines()]
     rows[0]['adduct_actual'] = '[M+Na]+'
     (output / 'records.jsonl').write_text('\n'.join(json.dumps(row) for row in rows) + '\n')
+    receipt['files']['records.jsonl'] = file_sha256(output / 'records.jsonl')
+    (output / 'receipt.json').write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match='conditions'):
+        audit_prediction_artifacts(output, input_dir, manifest_path, tmp_path / 'audit_changed')
+
+
+def test_ce_only_condition_transform_is_bound_during_cpu_snapshot_replay(tmp_path):
+    settings = {
+        'schema': 'msalign_v2_ce_only_v1', 'collision_energy_dim': 64,
+        'collision_energy_encoding': 'sinusoidal',
+        'collision_energy_input': 'raw_reported_float32',
+        'collision_energy_scale_divisor': 100.0,
+        'collision_energy_unknown_policy': 'learned',
+        'collision_energy_unknown_std': 0.02, 'initialization_seed': 3500042,
+    }
+    config = {'spec_encoder': {}, 'spectrum_conditioning': settings}
+    output, input_dir, manifest_path, _ = formal_snapshot(tmp_path, model_config=config)
+    audit = audit_prediction_artifacts(output, input_dir, manifest_path, tmp_path / 'audit')
+    assert audit['formal_report_eligible'] is True
+    rows = [json.loads(line) for line in (output / 'records.jsonl').read_text().splitlines()]
+    rows[0]['collision_energy_encoding_argument_float32'] += 0.25
+    (output / 'records.jsonl').write_text('\n'.join(json.dumps(row) for row in rows) + '\n')
+    receipt = json.loads((output / 'receipt.json').read_text())
     receipt['files']['records.jsonl'] = file_sha256(output / 'records.jsonl')
     (output / 'receipt.json').write_text(json.dumps(receipt))
     with pytest.raises(ValueError, match='conditions'):

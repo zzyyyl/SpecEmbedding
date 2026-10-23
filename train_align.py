@@ -940,12 +940,17 @@ def train_align(
                 "model_config": config.model.to_dict(),
             }
             if condition_initialization_receipt is not None:
+                condition_constructor = (
+                    "SpecMolAlignModel(ce_only_spectrum_conditioning)"
+                    if condition_initialization_receipt["schema"] == "msalign_v2_ce_only_v1"
+                    else "SpecMolAlignModel(global_spectrum_conditioning)"
+                )
                 initial_payload.update(
                     protocol="full_v15_conditioned",
                     condition_initialization=condition_initialization_receipt,
                     construction=[
                         "GINEEncoder", "build_spectrum_encoder",
-                        "SpecMolAlignModel(global_spectrum_conditioning)",
+                        condition_constructor,
                     ],
                     construction_order_note=(
                         "This records the actual train_align construction order: molecular encoder, "

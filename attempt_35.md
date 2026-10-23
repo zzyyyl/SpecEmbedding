@@ -3,7 +3,8 @@
 ## 状态与主要假设
 
 状态：**准备中，未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
-的新增授权；已核验其arXiv v2及官方编码器，尚未通过本轮实现与资源验收。
+的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
+静态检查和独立代码审查；真实输入、真实旧权重加载与本轮资源验收尚未完成。
 
 唯一主要假设：保留A12两塔与训练配方，在谱图全局表示后增加MSAlign v2的CE编码，
 能够改善完整验证检索，而不会重现A26联合条件输入的深层排名退步。
@@ -61,10 +62,10 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 | 阶段 | RAM峰值初估 | VRAM初估 | 时间预算与依据 |
 | --- | --- | --- | --- |
 | 公式/保存重载synthetic检查 | 1–4 GiB，单进程 | 无GPU | 1–5分钟；小张量，不加载完整数据 |
-| 全量元数据/输入准备 | 4–12 GiB任务RSS，候选有界映射 | 无GPU | 10–60分钟；参考既有受保护GINE与条件准备，待实际测量 |
-| 完整训练 | 8–20 GiB任务RSS，包含所有worker与预取 | allocated约4–8、reserved约8–14 GiB | 每轮训练+验证暂估15–45分钟；A26历史约11.4分钟/轮但未采用本阶段全部保护，需复测 |
-| 完整验证/fresh parent | 6–16 GiB任务RSS | allocated约4–8、reserved约8–14 GiB | 每次5–20分钟，依完整候选编码吞吐复核 |
-| 保存/重载、独立审计 | 4–12 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟；最终审计0.5–2小时 |
+| 全量元数据/输入准备 | 8–24 GiB任务RSS，含共享页重复计数 | 无GPU | 10–60分钟；A34同类准备RSS13.119 GiB，但未包含A35条件缓存，须复测 |
+| 完整训练 | 16–32 GiB任务RSS，包含所有worker与预取 | allocated约4–8、reserved约8–14 GiB | 每轮训练+验证+保存暂估15–45分钟；A26历史约11.4分钟/轮但未采用本阶段全部保护，需复测 |
+| 完整验证/fresh parent | 8–24 GiB任务RSS | allocated约4–8、reserved约8–14 GiB | 每次5–20分钟，依完整候选编码吞吐复核 |
+| 保存/重载、独立审计 | 4–16 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟，已含在整轮预算；最终审计0.5–2小时 |
 | 冻结后完整Mass/Formula测试与分组 | 6–16 GiB任务RSS | 同验证，必须实测实际最大图形状 | 暂估1–4小时，分块逐query落盘 |
 
 训练上限100轮对应25–75小时，另加准备、fresh parent、审计及测试约2–7小时；
@@ -73,11 +74,18 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 显存预算须覆盖batch128、16负例、最大图/峰序列、完整optimizer step与全部验证编码，
 同时报告allocated/reserved及设备实际占用。首个小batch不足以通过正式启动门槛。
 
-受限验收拟使用现有用户态保护：CPU AS32 GiB/DATA16 GiB，CUDA AS64 TiB/DATA16 GiB，
-任务RSS停止阈值24 GiB；最多4个受管子进程，每个绑定后DATA8 GiB。
-启动瞬态按主进程和4个子进程各16 GiB计80 GiB，而非绑定后的低限额；
+受限验收拟使用现有用户态保护：CPU准备候选AS16 GiB/DATA8 GiB，CUDA候选
+AS64 TiB/DATA32 GiB，任务RSS停止阈值48 GiB；最多4个受管子进程，每个绑定后DATA8 GiB。
+CPU准备启动瞬态为main与4个子进程各8 GiB、合计40 GiB；GPU阶段瞬态按各32 GiB
+计160 GiB，而非绑定后的低限额；
 另留系统128 GiB和其他负载32 GiB，主机MemAvailable门槛保守沿用321 GiB。
 这不是整项任务cgroup硬限；须验收真实rlimit、哨兵、全部进程覆盖与身份限定清理。
+依据为`/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/`
+内`cpu_prepare_guard_04/receipt.json`、`formal_alignment42_guard_03/receipt.json`及
+`full_validation_guard_03/receipt.json`，三阶段均退出0且保护清理通过。
+CPU准备RSS13.119 GiB/PSS3.266 GiB来自其snapshots；不将主进程或低频PSS当任务RSS峰值。
+GPU训练A34既有任务RSS20.18 GiB只作外推，不是A35验收；不为未测CE准备直接放宽分配限额。
+通用runner的A34 CPU leaf拒绝条件缓存，因此另用A35专用受保护叶子，不放宽旧scope。
 若需调整worker/prefetch/pinned memory或缓存预算，在排队前回填实际值和影响。
 
 只恢复单卡，显式cuda:N；GPU阈值暂按空闲至少16,000 MiB、利用率仅记录、
@@ -85,6 +93,13 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 复用现有每卡claim/单次派发机制，启动前核验现有任务、队列、锁、UUID及固定源码；
 不重复启动监测器，不修改活跃源码，不因OOM/超限自动重试或减少正式数据/负例。
 当前决定：仅允许有界synthetic实现验收；完整准备/资源测量待配置与保护核验后执行。
+
+必要实现验收说明：CE链路专项42项通过；正式配置、选优审计、adduct、v1.5入口和
+检索验证回归136项通过，另1项既有两worker缓存验证在当前及未修改的固定源码上均
+超时（DataLoader等数据）。不将其记为通过，也不归因为CE收益或回归；正式四worker
+数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
+专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
+也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
 
 ## 预登记诊断与验收
 

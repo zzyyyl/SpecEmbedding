@@ -133,6 +133,18 @@ spectrum_conditioning_encoder:
   collision_energy_unknown_policy: learned
   initialization_seed: 2600042
 
+# Inactive A35 preset. This separate schema carries only raw reported CE;
+# the divisor is numeric encoding scale, not physical-unit harmonization.
+ce_only_spectrum_conditioning_encoder:
+  schema: msalign_v2_ce_only_v1
+  collision_energy_dim: 64
+  collision_energy_encoding: sinusoidal
+  collision_energy_input: raw_reported_float32
+  collision_energy_scale_divisor: 100.0
+  collision_energy_unknown_policy: learned
+  collision_energy_unknown_std: 0.02
+  initialization_seed: 3500042
+
 # Inactive A15 component preset; formal construction does not accept this feature yet.
 attention_output_gate_encoder:
   granularity: headwise
