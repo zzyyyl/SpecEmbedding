@@ -197,6 +197,26 @@ dropout的具体轨迹，不宣称两种布局逐位一致。配置与证据边�
 仪器分组的Mass/Formula结果和逐query记录；失败计入完整分母。测试不用于选择本项
 架构、增强或超参数。单seed与反复使用验证集的选择偏差边界保留。
 
+补测先执行独立尾图资源预检`analysis/a33_grouped_test_tail_preflight.py`（`1ca8482`），
+正式模型/evaluator继续绑定生产源码`7412b7d`，不修改其文件。Mass和Formula分别全序扫描
+固定test图缓存的node/edge偏移，按正式512分子批次与原greedy分块计划定位最大图、
+最大batch节点/边、最大chunk padding等关键批及末批；不得把验证集尾图当test保证。
+CPU scan预算RAM 2–8 GiB（Torch/PyG导入、元数据、只读偏移与有界分块计划），
+AS32 GiB/DATA16 GiB、RSS停止24 GiB、主机余量321 GiB、worker0/无预取；最多四个
+临时子进程沿用主进程分配限制，瞬态名义DATA合计仍按80 GiB规划。VRAM为0，
+每种候选预计1–15分钟，单阶段超时30分钟；无index反序列化、模型构造或候选评分。
+之后仅对扫描选出的关键批做真实选中checkpoint的CUDA eval/inference forward，
+预算RAM 8–16 GiB、VRAM 8–16 GiB，每种候选5–45分钟、超时90分钟，含完整index/
+缓存/模型加载和重新校验；显存预算由完整验证及训练实测保守外推，尚无test尾图实测。
+该阶段AS64 TiB/DATA16 GiB，其余RAM/线程/worker约束同scan，显式物理GPU0 UUID到
+`cuda:0`、至少20,000 MiB空闲、利用率仅记录、30秒/连续120秒及共享claim不变。
+预检不产生排名或持久化embedding、不更新权重；如超限保留工件并排查，不降低batch/
+pair预算或自动重试。固定源码、输入SHA、完整资源回执和实测耗时峰值完成后集中回填。
+完整两种候选预测初步预算各RAM 8–16 GiB、VRAM 8–16 GiB、20–90分钟，最终CPU
+重放/分组/配对比较各5–45分钟；上述未实测范围在尾图结果后复核，未通过不派发。
+旧A12预测只有同query、候选池、正例mask、二维身份及evaluator的配对门槛全部通过
+才复用；否则以当前输入和同一evaluator重新评价已冻结A12，不另选模型。
+
 ## 工件位置与当前缺项
 
 正式启动预算（当前成本已获接受，仍须逐阶段核验）：准备/导入/CPU审计各预算RAM
