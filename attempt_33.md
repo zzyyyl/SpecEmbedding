@@ -2,7 +2,27 @@
 
 ## 状态与预期决定
 
-状态：**隔离重跑训练已正常退出，按既定规则早停；CPU完成审计进行中，尚未完成选优审计、最终决定与补测，暂无最终结果**。
+状态：**正式训练与完整验证审计已完成，未晋升；机制诊断及完整/分组test补测进行中，尝试尚未全部完成**。
+
+既定Top-1优先、MRR破同分规则选中同一checkpoint：epoch29，SHA-256
+`63043378631195d124a0d130f7efb0e45cf0f642c6535718870ac112cd90eb32`。
+以下均为seed42、完整19,423条有效Mass验证query，本轮重新编码的fresh A12为唯一对照。
+
+| 指标 | 选中A33 | fresh A12 | A33−A12 |
+| --- | ---: | ---: | ---: |
+| Top-1 | 13.3553% | 17.3815% | −4.0262 pp |
+| Top-5 | 33.8053% | 40.8382% | −7.0329 pp |
+| Top-10 | 45.0909% | 55.7123% | −10.6214 pp |
+| Top-20 | 57.0973% | 67.6106% | −10.5133 pp |
+| MRR | 0.236454 | 0.293079 | −0.056625 |
+
+五项均超过原容差退步，冻结决定为不晋升、保留A12；没有用test作决定。
+证据为当前正式审计子根`public_audit_02.json`、`root_public_audit_verification_01.json`、
+`validation_decision_01.json`及`test_selection_freeze_01.json`。34轮全量训练/采样回放、完整
+验证及checkpoint选择已核验；这些是验证结论，不是test或机制解释。
+本次r3训练guard耗时40.53小时，每轮70.38–75.44分钟、中位71.19分钟；采样任务树RSS/PSS
+峰11.40/11.37 GiB，主进程生命周期HWM11.42 GiB，CUDA allocated/reserved峰13.70/15.24 GiB。
+计量范围和排队/旧失败运行/补测费用边界见`training_cost_summary_01.json`；采样不是瞬时总RAM硬限证明。
 2026-10-19开始的详细OOM报告、参数候选、分阶段预算及可启动验收清单集中于
 [硬件恢复报告](analysis/a33_oom_hardware_recovery_20261019.md)。旧主机RAM事故具体分配路径
 没有确定，旧A33 CUDA测量成功不能替代新配置验收；原两倍成本筛选线未通过的证据保留，
@@ -285,14 +305,14 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 | fresh parent | 运行根下`baseline_validation/metrics.json`、`baseline_epoch000.pt`；CPU审计与训练前复查已完成，独立核验为正式审计根`root_pretrain_verification_01.json` |
 | 日志与成本 | 运行根下`alignment42_topk256/align_train.log`、`resources/` |
 | 历史输入/资源预检 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_graphormer_20260916/` |
-| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/`；`alignment_registration_01.json`、`alignment_dispatch_01.json`、`alignment_guard_01/`、`root_alignment_start_verification_01.json`；CPU/fresh parent回执同根，最终决定尚未生成 |
+| 正式预检、保护及完成决定 | `/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/`；`alignment_registration_01.json`、`alignment_guard_01/`、`completion_audit_01/`、`public_audit_02.json`、`root_public_audit_verification_01.json`、`validation_decision_01.json`及`test_selection_freeze_01.json`；CPU/fresh parent回执同根 |
 | 正式配置与可写缓存 | `/data1/zyl/SpecEmbedding/graphormer_recovery/20261022-a33-formal-r3/`；CPU/runtime及GPU各阶段runtime独立绑定于正式审计子根 |
 | 失败运行保留 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261020_topk256/`和`/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a33_20261021_r2_topk256/`；故障证据见下文，不复用或覆盖 |
 
-当前决定：在用户已接受成本的目标内，从修复后的741生产版本完成同一A33；不扩展模型扫描。
+当前决定：741生产版本的A33验证结果未通过原晋升标准，保留A12；补全预登记诊断与测试，不扩展模型扫描。
 本次r3完整CPU输入、fresh A12和训练前复查均通过；`root_alignment_start_verification_01.json`
 核验真实Stage2入口、源码argv、CUDA UUID、完整train/val计数、runtime与继承共享锁。
-原中断运行全部保留，本轮已核验原launcher/main退出及训练保护回执正常，尚无最终选优与完成审计。正式runner已实现
+原中断运行全部保留，本轮原launcher/main退出、训练保护、全量选优及完成审计均已核验。正式runner已实现
 可选共享GPU claim及子进程继承锁，合成子进程测试覆盖异常与互斥；用法见
 [GPU入口说明](docs/gpu_tmux_monitor_zh.md)。正式启动须使用包含此实现的新固定源码并
 显式启用共享锁；已退出预检的源码、锁、请求和工件保留，不复用原运行目录。
@@ -300,9 +320,11 @@ GPU资源测量请求为审计根下`probe_launch_request.json`，控制日志�
 为`7ef10b2`，当前入口适配为`e5b6740`，89项定向测试及Ruff通过。固定审计源码位于
 `/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261022-r3/`；对252个运行时Python
 文件的来源比较已通过，仅允许已列明的审计差异，不修改活跃源码或放宽采样/身份校验。
-这些是实现和源码核验；真实完成审计已以独立保护/runtime启动，回执入口为当前审计子根
-`completion_dispatch_01.json`、`completion_guard_01/`及`completion_audit_01/`。当前无A33最终模型指标、
-正式训练完成审计或晋升决定。
+真实完成审计回执为当前审计子根`completion_audit_01/completion_audit_receipt.json`；公开验证
+审计为`public_audit_02.json`。首次公开审计因手工status漏记已固定的候选输入SHA而拒绝，
+输入文件、manifest、selection与训练前回执核验后仅补齐状态字段；证据为
+`candidate_input_status_reconciliation_01.json`，旧失败工件保留，没有放宽审计或更改训练。
+为保留公开审计的输入指纹，不事后改写其绑定的status；最终当前状态以独立root复核及冻结决定为准。
 
 训练后CPU完成审计预登记：采用独立固定审计源码，明确区分生产commit与审计commit，
 逐文件核验非审计运行时代码等价；不修改活跃源码，不绕过原入口的版本绑定。
@@ -366,7 +388,7 @@ helper最多4个且DATA8 GiB；GPU阶段AS64 TiB/DATA16 GiB，单卡0、空闲20
 `6a67516`只修复stat读取的ESRCH，未覆盖pidfd获取前后的进程消失；后续`edb9f43`
 补齐打开/probe/发送信号的原身份复核和观察/清理接线，59项保护测试及Ruff通过，包含
 真实有界fork/退出压力、身份复用及权限/I/O失败拒绝。不修改预算或按PID回退杀活进程。
-当前全部正式GPU阶段保持停止，工件和锁保留。
+该r2失败阶段已停止，工件和锁保留。
 独立完成审计适配`f0611dd`已通过82项定向测试；固定审计源码为
 `/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261022-r2/`，模型代码与829生产版本的
 来源比较已通过。这些仍是实现核验，不能审计失败的运行或替代最终模型结果。
@@ -392,7 +414,7 @@ CPU32 GiB规划；321 GiB准入更保守，仍非总RAM硬限制。实际主机�
 该运行CPU五阶段已由`root_cpu_verification_01.json`独立核验；fresh parent及训练前检查
 由`root_pretrain_verification_01.json`核验通过。实际模型入口的身份、argv、CUDA和claim
 核验见`root_alignment_start_verification_01.json`；训练终态见`alignment_terminal_01.json`与
-`alignment_guard_01/receipt.json`，完成审计进行中，尚无最终审计/决定。
+`alignment_guard_01/receipt.json`，完成审计及不晋升决定见本卡开头的集中工件入口。
 等待复用既有只读子代理，不重复监测或派发。新匹配审计源码为
 `/data1/zyl/repos/SpecEmbedding-a33-completion-audit-20261022-r3/`，commit `e5b6740`，
-89项审计定向测试及252个运行时文件的生产/审计来源比较已通过；真实完成审计尚未完成。
+89项审计定向测试及252个运行时文件的生产/审计来源比较已通过，真实完成审计亦已通过。
