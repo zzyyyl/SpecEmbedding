@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**准备中，未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**准备中，受保护CPU准备已派发，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；真实输入、真实旧权重加载与本轮资源验收尚未完成。
 
@@ -154,8 +154,9 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
 | 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_01/receipt.json`；不含真实数据或GPU资源验收 |
 | 已生成的CPU准备请求 | 上述审计根内`prepare_control_01.json`、`source_and_prepare_request_01.json`；固定命令、预算、源码与配置，生成请求不代表任务已启动 |
+| CPU准备派发与完成证据 | 上述审计根内`cpu_prepare_prelaunch_01.json`、`cpu_prepare_dispatch_01.json`；终态以`cpu_prepare_guard_01/receipt.json`、`deadlines/prepare_01.json`及阶段报告联合核验，派发不代表完成 |
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
-| 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，独立于正式模型运行根；尚未创建 |
+| 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，独立于正式模型运行根；CPU准备已派发，完成待核验 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
