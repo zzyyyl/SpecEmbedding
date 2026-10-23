@@ -26,7 +26,15 @@ from typing import Any, Mapping
 SCHEMA_VERSION = "a33-grouped-test-graphormer-tail-preflight-v1"
 FORMAL_TEST_QUERIES = 17_556
 FORMAL_MOLECULE_BATCH_SIZE = 512
-MAX_DISTINCT_TIED_CRITICAL_SHAPES = 16
+_RESOURCE_TIE_BREAK_FIELDS = (
+    "max_chunk_padded_pairs",
+    "max_chunk_nodes",
+    "max_chunk_edges",
+    "nodes",
+    "edges",
+    "max_graph_nodes",
+    "max_chunk_graphs",
+)
 _SHA256_CHARS = frozenset("0123456789abcdef")
 _HASH_BLOCK_BYTES = 4 * 1024 * 1024
 
@@ -574,19 +582,12 @@ def _batch_summary(
     return summary
 
 
-def _resource_shape_signature(batch: Mapping[str, Any]) -> str:
-    """Collapse repeated size-equivalent batches while retaining edge load and chunk shapes."""
+def _resource_tie_break_key(batch: Mapping[str, Any]) -> tuple[int, ...]:
+    """Prefer the most resource-heavy batch among equal maxima; scan order breaks full ties."""
 
-    chunk_fields = ("graphs", "nodes", "edges", "max_nodes", "sum_squared_nodes", "padded_pairs")
-    shape = {
-        key: batch[key]
-        for key in ("graphs", "nodes", "edges", "min_graph_nodes", "max_graph_nodes")
-    }
-    shape["chunk_plan"] = [
-        {key: chunk[key] for key in chunk_fields}
-        for chunk in batch["chunk_plan"]
-    ]
-    return _sha256_value(shape)
+    # An over-budget batch has no valid greedy chunk summary. Keep absent chunk
+    # dimensions below valid chunks instead of treating a single graph as a chunk.
+    return tuple(int(batch.get(name, 0)) for name in _RESOURCE_TIE_BREAK_FIELDS)
 
 
 def scan_offset_arrays(
@@ -640,6 +641,7 @@ def scan_offset_arrays(
         "max_chunk_edges": None,
         "max_chunk_graphs": None,
     }
+    maxima_tie_counts = {name: 0 for name in maxima}
     global_min_nodes: int | None = None
     global_max_nodes: int | None = None
     global_max_graph_index: int | None = None
@@ -647,17 +649,24 @@ def scan_offset_arrays(
     worst_over_budget: dict[str, int] | None = None
     batch_count = 0
 
-    def retain(metric: str, value: int, batch: dict[str, Any], shape_signature: str) -> None:
+    def retain(metric: str, value: int, batch: dict[str, Any]) -> None:
+        tie_breaker_key = _resource_tie_break_key(batch)
         current = maxima[metric]
         if current is None or value > current:
             maxima[metric] = value
-            critical_candidates[metric] = {shape_signature: batch}
+            maxima_tie_counts[metric] = 1
+            critical_candidates[metric] = {
+                "batch": batch,
+                "tie_breaker_key": list(tie_breaker_key),
+            }
         elif value == current:
-            shapes = critical_candidates.setdefault(metric, {})
-            if shape_signature not in shapes:
-                _require(len(shapes) < MAX_DISTINCT_TIED_CRITICAL_SHAPES,
-                         f"More than {MAX_DISTINCT_TIED_CRITICAL_SHAPES} distinct batches tie for {metric}; refusing an incomplete conservative tail set")
-                shapes[shape_signature] = batch
+            maxima_tie_counts[metric] += 1
+            selected = critical_candidates[metric]
+            if tie_breaker_key > tuple(selected["tie_breaker_key"]):
+                critical_candidates[metric] = {
+                    "batch": batch,
+                    "tie_breaker_key": list(tie_breaker_key),
+                }
 
     for batch_index, start in enumerate(range(0, molecule_count, molecule_batch_size)):
         stop = min(start + molecule_batch_size, molecule_count)
@@ -680,6 +689,12 @@ def scan_offset_arrays(
         if global_max_nodes is None or batch_max > global_max_nodes:
             global_max_nodes = batch_max
             global_max_graph_index = batch["max_graph_index"]
+        for metric, value in (
+            ("max_graph_nodes", batch_max),
+            ("max_batch_nodes", batch["nodes"]),
+            ("max_batch_edges", batch["edges"]),
+        ):
+            retain(metric, value, batch)
         if "over_budget_graph_index" in batch:
             over_budget_graph_count += int(((node_counts_array + 1) ** 2 > execution["max_padded_pairs"]).sum())
             value = batch["over_budget_single_graph_padded_pairs"]
@@ -690,14 +705,10 @@ def scan_offset_arrays(
                     "single_graph_padded_pairs": value,
                 }
         else:
-            shape_signature = _resource_shape_signature(batch)
-            retain("max_graph_nodes", batch_max, batch, shape_signature)
-            retain("max_batch_nodes", batch["nodes"], batch, shape_signature)
-            retain("max_batch_edges", batch["edges"], batch, shape_signature)
-            retain("max_chunk_padded_pairs", batch["max_chunk_padded_pairs"], batch, shape_signature)
-            retain("max_chunk_nodes", batch["max_chunk_nodes"], batch, shape_signature)
-            retain("max_chunk_edges", batch["max_chunk_edges"], batch, shape_signature)
-            retain("max_chunk_graphs", batch["max_chunk_graphs"], batch, shape_signature)
+            for metric in (
+                "max_chunk_padded_pairs", "max_chunk_nodes", "max_chunk_edges", "max_chunk_graphs",
+            ):
+                retain(metric, batch[metric], batch)
         plan_digest.update(json.dumps(batch, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8"))
         plan_digest.update(b"\n")
 
@@ -707,10 +718,17 @@ def scan_offset_arrays(
     _require(sha256_file(node_path) == node_hash and sha256_file(edge_path) == edge_hash,
              "Test graph-cache offset files changed after the scan")
     critical_by_batch: dict[int, dict[str, Any]] = {}
-    for metric, candidates in critical_candidates.items():
-        for batch in candidates.values():
-            stored = critical_by_batch.setdefault(batch["batch_index"], {**batch, "critical_reasons": []})
-            stored["critical_reasons"].append(metric)
+    critical_batch_selection: dict[str, dict[str, Any]] = {}
+    for metric, selected in critical_candidates.items():
+        batch = selected["batch"]
+        stored = critical_by_batch.setdefault(batch["batch_index"], {**batch, "critical_reasons": []})
+        stored["critical_reasons"].append(metric)
+        critical_batch_selection[metric] = {
+            "maximum": maxima[metric],
+            "tied_formal_batch_count": maxima_tie_counts[metric],
+            "selected_batch_index": batch["batch_index"],
+            "tie_breaker_key": selected["tie_breaker_key"],
+        }
     tail_start = ((molecule_count - 1) // molecule_batch_size) * molecule_batch_size
     tail_index = batch_count - 1
     tail_record = None
@@ -730,10 +748,13 @@ def scan_offset_arrays(
     if "last_molecule_batch" not in tail_record["critical_reasons"]:
         tail_record["critical_reasons"].append("last_molecule_batch")
 
+    for batch in critical_by_batch.values():
+        batch["critical_reasons"].sort()
     critical_batches = [critical_by_batch[key] for key in sorted(critical_by_batch)]
-    maxima["max_graph_nodes"] = global_max_nodes
-    _require(len(critical_batches) <= MAX_DISTINCT_TIED_CRITICAL_SHAPES * len(maxima) + 1,
-             "Critical batch receipt exceeded the bounded shape allowance")
+    _require(maxima["max_graph_nodes"] == global_max_nodes,
+             "Recorded maximum graph size differs from the full ordered scan")
+    _require(len(critical_batches) <= len(maxima) + 1,
+             "Critical batch receipt exceeded one representative per resource maximum plus the tail")
     del node_ptr, edge_ptr
     return {
         "state": "blocked_single_graph_exceeds_pair_budget" if over_budget_graph_count else "complete_scan",
@@ -744,6 +765,13 @@ def scan_offset_arrays(
         "node_count_max": global_max_nodes,
         "node_count_max_graph_index": global_max_graph_index,
         "maxima": maxima,
+        "maxima_tie_counts": maxima_tie_counts,
+        "maxima_tie_count_unit": "formal_order_molecule_batches",
+        "critical_batch_selection_by_metric": critical_batch_selection,
+        "maxima_scope": (
+            "max_graph_nodes and max_batch_* cover every formal-order batch; max_chunk_* cover batches "
+            "with a valid production greedy chunk plan. Any over-budget graph blocks CUDA measurement."
+        ),
         "over_budget_graph_count": over_budget_graph_count,
         "worst_over_budget_graph": worst_over_budget,
         "full_order_batch_plan_sha256": plan_digest.hexdigest(),
@@ -751,7 +779,15 @@ def scan_offset_arrays(
         "edge_ptr": {"path": str(edge_path), "sha256": edge_hash, "read_only_scan": True},
         "execution_settings": execution,
         "critical_batches": critical_batches,
-        "critical_selection": "all distinct shapes tied for each recorded maximum plus the final formal-order batch; fail closed if the bounded tie set is exceeded",
+        "critical_selection": {
+            "rule": "one actual batch representative per registered maximum plus the actual final formal-order batch",
+            "tie_breaker_fields_in_order": list(_RESOURCE_TIE_BREAK_FIELDS),
+            "tie_breaker_order": "lexicographically largest resource tuple",
+            "fully_equal_tie": "earliest formal-order batch",
+            "all_tied_batches_enumerated": False,
+            "actual_final_batch_always_retained": True,
+            "oom_guarantee": False,
+        },
         "attention_bias_bytes_note": "Per-chunk single fp32 attention-bias allocation only; not a total VRAM estimate or OOM guarantee.",
     }
 

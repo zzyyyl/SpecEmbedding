@@ -40,7 +40,10 @@ def _offset_file(root: Path, name: str, counts: list[int]) -> tuple[Path, str]:
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _scan(root: Path, node_counts: list[int], edge_counts: list[int], *, pair_budget: int = 20_000) -> dict:
+def _scan(
+    root: Path, node_counts: list[int], edge_counts: list[int], *, pair_budget: int = 20_000,
+    max_graphs: int = 512,
+) -> dict:
     node_path, node_sha = _offset_file(root, "node_ptr", node_counts)
     edge_path, edge_sha = _offset_file(root, "edge_ptr", edge_counts)
     return preflight.scan_offset_arrays(
@@ -51,13 +54,15 @@ def _scan(root: Path, node_counts: list[int], edge_counts: list[int], *, pair_bu
         edge_count=sum(edge_counts),
         node_ptr_sha256=node_sha,
         edge_ptr_sha256=edge_sha,
-        execution_settings=_execution_settings(max_padded_pairs=pair_budget),
+        execution_settings=_execution_settings(max_graphs=max_graphs, max_padded_pairs=pair_budget),
         molecule_batch_size=512,
         n_heads=2,
     )
 
 
-def test_scan_hashes_full_offsets_and_keeps_tied_shapes_and_actual_final_batch(tmp_path: Path) -> None:
+def test_scan_hashes_full_offsets_and_keeps_maximum_representative_and_actual_final_batch(
+    tmp_path: Path,
+) -> None:
     node_counts = [5] * 1_024 + [3]
     edge_counts = [8] * 512 + [9] * 512 + [4]
 
@@ -71,12 +76,93 @@ def test_scan_hashes_full_offsets_and_keeps_tied_shapes_and_actual_final_batch(t
     assert len(result["full_order_batch_plan_sha256"]) == 64
     assert result["node_ptr"]["read_only_scan"] is True
     assert result["edge_ptr"]["read_only_scan"] is True
-    assert [batch["batch_index"] for batch in result["critical_batches"]] == [0, 1, 2]
-    assert "max_chunk_padded_pairs" in result["critical_batches"][0]["critical_reasons"]
-    assert "max_chunk_padded_pairs" in result["critical_batches"][1]["critical_reasons"]
-    assert result["critical_batches"][2]["critical_reasons"] == ["last_molecule_batch"]
-    assert result["critical_batches"][2]["graph_index_start"] == 1_024
-    assert result["critical_batches"][2]["graphs"] == 1
+    critical_by_index = {batch["batch_index"]: batch for batch in result["critical_batches"]}
+    assert list(critical_by_index) == [1, 2]
+    assert "max_chunk_padded_pairs" in critical_by_index[1]["critical_reasons"]
+    assert result["critical_batch_selection_by_metric"]["max_chunk_padded_pairs"] == {
+        "maximum": 18_432,
+        "tied_formal_batch_count": 2,
+        "selected_batch_index": 1,
+        "tie_breaker_key": [18_432, 2_560, 4_608, 2_560, 4_608, 5, 512],
+    }
+    assert result["maxima_tie_count_unit"] == "formal_order_molecule_batches"
+    assert critical_by_index[2]["critical_reasons"] == ["last_molecule_batch"]
+    assert critical_by_index[2]["graph_index_start"] == 1_024
+    assert critical_by_index[2]["graphs"] == 1
+    assert result["critical_selection"]["all_tied_batches_enumerated"] is False
+    assert result["critical_selection"]["oom_guarantee"] is False
+
+
+def test_scan_bounds_more_than_sixteen_tied_max_graph_chunks_and_represents_every_maximum(
+    tmp_path: Path,
+) -> None:
+    node_counts = [nodes for nodes in range(1, 21) for _ in range(512)]
+    edge_counts = [edges for edges in range(1, 21) for _ in range(512)]
+
+    result = _scan(tmp_path, node_counts, edge_counts, pair_budget=100_000, max_graphs=128)
+
+    assert result["state"] == "complete_scan"
+    assert result["batch_count"] == 20
+    assert len(result["full_order_batch_plan_sha256"]) == 64
+    assert result["maxima"]["max_chunk_graphs"] == 128
+    assert result["maxima_tie_counts"]["max_chunk_graphs"] == 20
+    assert result["critical_batch_selection_by_metric"]["max_chunk_graphs"] == {
+        "maximum": 128,
+        "tied_formal_batch_count": 20,
+        "selected_batch_index": 19,
+        "tie_breaker_key": [56_448, 2_560, 2_560, 10_240, 10_240, 20, 128],
+    }
+    assert result["critical_selection"] == {
+        "rule": "one actual batch representative per registered maximum plus the actual final formal-order batch",
+        "tie_breaker_fields_in_order": [
+            "max_chunk_padded_pairs",
+            "max_chunk_nodes",
+            "max_chunk_edges",
+            "nodes",
+            "edges",
+            "max_graph_nodes",
+            "max_chunk_graphs",
+        ],
+        "tie_breaker_order": "lexicographically largest resource tuple",
+        "fully_equal_tie": "earliest formal-order batch",
+        "all_tied_batches_enumerated": False,
+        "actual_final_batch_always_retained": True,
+        "oom_guarantee": False,
+    }
+
+    selected_batch_by_index = {batch["batch_index"]: batch for batch in result["critical_batches"]}
+    field_by_metric = {
+        "max_graph_nodes": "max_graph_nodes",
+        "max_batch_nodes": "nodes",
+        "max_batch_edges": "edges",
+        "max_chunk_padded_pairs": "max_chunk_padded_pairs",
+        "max_chunk_nodes": "max_chunk_nodes",
+        "max_chunk_edges": "max_chunk_edges",
+        "max_chunk_graphs": "max_chunk_graphs",
+    }
+    assert len(selected_batch_by_index) <= len(result["maxima"]) + 1
+    for metric, selection in result["critical_batch_selection_by_metric"].items():
+        selected_batch = selected_batch_by_index[selection["selected_batch_index"]]
+        assert selected_batch[field_by_metric[metric]] == result["maxima"][metric] == selection["maximum"]
+        assert selection["tied_formal_batch_count"] == result["maxima_tie_counts"][metric]
+
+    assert result["critical_batches"][-1]["batch_index"] == 19
+    assert "last_molecule_batch" in result["critical_batches"][-1]["critical_reasons"]
+
+
+def test_scan_uses_earliest_batch_when_maximum_and_tie_break_tuple_are_equal(tmp_path: Path) -> None:
+    result = _scan(tmp_path, [5] * 1_024, [8] * 1_024)
+
+    assert result["maxima_tie_counts"]["max_chunk_graphs"] == 2
+    assert result["critical_batch_selection_by_metric"]["max_chunk_graphs"] == {
+        "maximum": 512,
+        "tied_formal_batch_count": 2,
+        "selected_batch_index": 0,
+        "tie_breaker_key": [18_432, 2_560, 4_096, 2_560, 4_096, 5, 512],
+    }
+    assert [batch["batch_index"] for batch in result["critical_batches"]] == [0, 1]
+    assert "max_chunk_graphs" in result["critical_batches"][0]["critical_reasons"]
+    assert "last_molecule_batch" in result["critical_batches"][1]["critical_reasons"]
 
 
 def test_metadata_plan_matches_production_greedy_contiguous_spans() -> None:
