@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**准备中，CPU完整准备及官方预检通过，修复后的CUDA资源测量等待显存准入，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**准备中，CPU完整准备及官方预检通过，CUDA资源测量因同卡显存竞争失败，显存准入与单卡绑定适配中，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；CPU完整输入准备通过，CUDA资源、真实权重重编码与模型收益尚待验收。
 
@@ -65,7 +65,7 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 | 公式/保存重载synthetic检查 | 1–4 GiB，单进程 | 无GPU | 1–5分钟；小张量，不加载完整数据 |
 | 全量元数据/输入准备 | CPU02已测任务RSS3.49 GiB、低频PSS3.40 GiB；官方预检RSS3.95 GiB、低频PSS2.76 GiB | 无GPU | CPU02含守卫约162秒，官方预检约59.6秒；暖缓存观测，冷启动仍留10–60分钟预算 |
 | 正式运行CPU输入导入 | 已测任务RSS1.17 GiB、低频PSS0.76 GiB；AS16/DATA8 GiB、任务RSS停止16 GiB、无worker | 无GPU | 含guard约32.1秒，完整复制和复核通过；暖缓存观测，冷I/O仍有不确定性，不读取测试指标 |
-| 完整训练 | 16–32 GiB任务RSS，包含所有worker与预取 | allocated约4–8、reserved约8–14 GiB | 每轮训练+验证+保存暂估15–45分钟；A26历史约11.4分钟/轮但未采用本阶段全部保护，需复测 |
+| 完整训练及最大形状压力 | 16–32 GiB任务RSS，包含所有worker与预取；02部分实测RSS16.13/PSS7.12 GiB | 暂估allocated 8–20、reserved 10–22 GiB；02失败时本任务设备占9.34 GiB，完整压力峰值尚未测得，不作已证明上界 | 每轮训练+验证+保存暂估15–45分钟；02扫描及部分GPU计算约12.5分钟后失败，不能替代完整轮耗时 |
 | 完整验证/fresh parent | 8–24 GiB任务RSS | allocated约4–8、reserved约8–14 GiB | 每次5–20分钟，依完整候选编码吞吐复核 |
 | 保存/重载、独立审计 | 4–16 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟，已含在整轮预算；最终审计0.5–2小时 |
 | 冻结后完整Mass/Formula测试与分组 | 6–16 GiB任务RSS | 同验证，必须实测实际最大图形状 | 暂估1–4小时，分块逐query落盘 |
@@ -94,8 +94,13 @@ GPU训练A34既有任务RSS20.18 GiB只作外推，不是A35验收；不为未�
 通用runner的A34 CPU leaf拒绝条件缓存，因此另用A35专用受保护叶子，不放宽旧scope。
 若需调整worker/prefetch/pinned memory或缓存预算，在排队前回填实际值和影响。
 
-只恢复单卡，显式cuda:N；GPU阈值暂按空闲至少16,000 MiB、利用率仅记录、
-每30秒连续120秒及派发前复查，待实际VRAM验收确认是否足够。
+只恢复单卡，显式cuda:N；02失败后拟将资源验收门槛提高为空闲至少23,000 MiB，
+利用率仅记录，每30秒连续120秒及派发前复查。优先使用物理GPU1的显式UUID，
+仅显露该UUID并使用逻辑`cuda:0`，保留科学manifest/runtime/argv的逻辑设备配置；
+manifest中的`gpu=0`保留为原计划设备，实际物理索引、UUID及逻辑映射须单独绑定并审计。
+相同测量与完整验证必须使用同一物理UUID，不能把两张卡容量相加。
+此门槛按391节点/420边、128×16合成压力及部分实测保守外推，完整峰值仍待验收，
+不是资源独占或无OOM保证；适配实现、测试与复审通过前不重新派发。
 复用现有每卡claim/单次派发机制，启动前核验现有任务、队列、锁、UUID及固定源码；
 不重复启动监测器，不修改活跃源码，不因OOM/超限自动重试或减少正式数据/负例。
 当前决定：实现及独立代码复审通过，允许按上述预算执行受保护的全量CPU准备；
@@ -136,6 +141,11 @@ CUDA测量01在自然小候选池处失败：探针错误要求每query恰有16�
 修复后逐query重放原采样器，比较实际负例数量、候选索引及来源位置，再审计完整训练
 直方图和摘要；合成压力仍为128×16。新guard使用独立`resource_workspace`保存临时
 runtime、progress和trainer目录，成功phase/state仍要求独占创建，不覆盖旧失败工件。
+测量02随后因CUDA OOM失败，本任务当时约9.34 GiB，同卡另一进程约14.23 GiB；
+主机RAM未超限，保护清理通过。新workspace进度显示已扫描194,119 query/1,517批，
+但未生成最终phase报告，不能称完整资源或采样审计通过。证据集中于
+`gpu_measure_failure_02.json`；后续按更高准入门槛及显式单卡映射重新验收，
+不降低batch、完整数据或负例预算，也不干预其他任务。
 
 ## 预登记诊断与验收
 
@@ -183,7 +193,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
 | 实际预检接口验收 | 上述审计根内`preflight_contract_01.json`、`preflight_contract_guard_01/receipt.json`；13项绑定匹配，退出0及保护清理通过，不代表GPU验收 |
 | 正式CPU输入导入完成证据 | 上述审计根内`cpu_input_import_plan_01.json`、`cpu_input_import_dispatch_01.json`、`cpu_input_import_guard_01/receipt.json`及`snapshots.jsonl`；运行根内`formal_cpu_input_import_receipt.json`和`cpu_leaf_receipts/{import_v15,import_validation}.json`，退出0、完整计数及保护清理通过，未加载权重或启动训练 |
-| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；修复后的CUDA测量02已派发，尚未通过资源验收，失败01全部工件保留 |
+| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；CUDA测量02 OOM失败，01/02全部工件保留，尚未通过资源验收 |
 | CUDA测量派发与终态入口 | 上述审计根内`measure_control_02.json`、`gpu_measure_prelaunch_02.json`、`gpu_measure_dispatch_02.json`；完成时核对`gpu_measure_guard_02/receipt.json`、`deadlines/measure_02.json`和资源根内`phases/measure.json`，派发不代表验收通过 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
