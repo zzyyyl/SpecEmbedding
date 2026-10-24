@@ -41,7 +41,8 @@ seed42从头随机初始化两塔，不加载parent权重续训；parent只作�
 CE字段来源、raw文本/数值、known mask及实际float32输入分别保留；非有限已知值拒绝。
 adduct和instrument仅作分组记录，不进入模型；A26旧配置/权重必须保持原行为。
 
-继承A12：原Transformer谱图塔、GINE分子塔、batch128、质量block32、均匀自然负例16、
+继承A12：原Transformer谱图塔、GINE分子塔、batch128、质量block32、均匀自然负例预算16
+（小池按原采样器取可用负例，不补采、不丢query）、
 候选交叉熵权重2、原双向批内目标、AdamW学习率1e-4/weight decay1e-4、余弦周期100、
 最大100轮、patience5及原增强/裁剪。候选交叉熵的CE缩写与collision energy是不同概念。
 不引入外部训练数据、额外模型、reranker或生成路径。
@@ -115,10 +116,10 @@ A12固定配方与parent、同一preflight及保护终态，最终资源审计�
 数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
 专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
 也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
-资源探针、CLI与外层截止控制器修复后合并53项受限synthetic测试、Ruff及限定编译通过；其中真实
+资源探针、CLI与外层截止控制器修复后合并59项受限synthetic测试、Ruff及限定编译通过；其中真实
 小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
 替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
-实现检查与源码哈希集中保存于下表的`resource_tool_checks_03/receipt.json`。
+实现检查与源码哈希集中保存于下表的`resource_tool_checks_04/receipt.json`。
 首次CPU准备因误读缓存payload的`provenance`字段失败；接口已修复，02完整准备及
 guard/deadline交叉封存通过，完整train194,119和可用val19,423及CE缓存已绑定。
 01失败和清理工件保留于`cpu_prepare_failure_01.json`，不记作模型失败或新增attempt。
@@ -132,6 +133,9 @@ CUDA测量01在自然小候选池处失败：探针错误要求每query恰有16�
 返回`min(16, 可用二维负例身份数)`，保留所有query。修复仅使探针按原协议计数，
 不扩大/缩减负例预算、不补采、不改变训练；原始失败、保护与清理证据为
 `gpu_measure_failure_01.json`。本次未完成资源扫描，不是OOM或模型失败，不自动重试。
+修复后逐query重放原采样器，比较实际负例数量、候选索引及来源位置，再审计完整训练
+直方图和摘要；合成压力仍为128×16。新guard使用独立`resource_workspace`保存临时
+runtime、progress和trainer目录，成功phase/state仍要求独占创建，不覆盖旧失败工件。
 
 ## 预登记诊断与验收
 
@@ -172,7 +176,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
-| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_03/receipt.json`；保留旧回执，不代表CUDA资源验收 |
+| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_04/receipt.json`；保留旧回执，不代表CUDA资源验收 |
 | 当前CPU准备请求 | 上述审计根内`prepare_control_02.json`、`cpu_prepare_prelaunch_02.json`；同模型、数据和预算，固定新源码与独立输出，01回执保留 |
 | CPU准备完成证据 | 上述审计根内`cpu_prepare_guard_02/receipt.json`、`deadlines/prepare_02.json`、`resource_probe_02/phases/prepare.json`与`prepare.guard_binding.json`；完成、保护及清理均通过 |
 | 官方CPU预检完成证据 | 上述审计根内`runner_preflight_guard_01/receipt.json`、`snapshots.jsonl`；退出0、保护与清理通过；命令为`runner_preflight_command_03.json`，01/02仅为未执行的旧计划 |

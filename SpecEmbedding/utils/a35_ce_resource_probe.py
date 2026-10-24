@@ -370,6 +370,16 @@ def _configure_runtime_dirs(run_root: Path, phase: str) -> None:
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 
+def _new_measure_workspace(guard_output_dir: str | Path) -> Path:
+    guard_dir = Path(guard_output_dir).expanduser().resolve(strict=True)
+    require(guard_dir.is_dir(), "A35 measure guard output must be an existing directory")
+    workspace = guard_dir / "resource_workspace"
+    require(not workspace.exists() and not workspace.is_symlink(),
+            f"A35 measure resource workspace already exists: {workspace}")
+    workspace.mkdir(mode=0o700)
+    return workspace
+
+
 def _assert_json_equal_file(path: str | Path, expected: Mapping[str, Any], name: str) -> dict[str, Any]:
     file_path = Path(path).expanduser().resolve(strict=True)
     observed = json.loads(file_path.read_text(encoding="utf-8"))
@@ -1342,8 +1352,8 @@ def _batch_shape_record(batch) -> dict[str, Any]:
     counts = (batch.negative_ptr[1:] - batch.negative_ptr[:-1]).tolist()
     require(batch_size == len(counts) and positive.num_graphs == batch_size,
             "A35 candidate batch lost its one-positive-per-query binding")
-    require(all(count == LOADER_PROTOCOL["negative_count"] for count in counts),
-            "At least one natural training query has fewer than 16 negatives")
+    require(all(0 <= count <= LOADER_PROTOCOL["negative_count"] for count in counts),
+            "A35 natural training batch exceeds its 16-negative sampling budget")
     require(token_width == LOADER_PROTOCOL["token_width"], "A35 batch token width is not 100")
     positive_nodes, positive_edges, positive_total_nodes = _shape_counts(positive)
     if negative is None:
@@ -1351,6 +1361,8 @@ def _batch_shape_record(batch) -> dict[str, Any]:
     else:
         negative_count = int(negative.num_graphs)
         negative_nodes, negative_edges, negative_total_nodes = _shape_counts(negative)
+    require(negative_count == sum(counts),
+            "A35 flattened negative graphs differ from per-query negative_ptr counts")
     valid_tokens = int((~anchor[2]).sum(dim=1).max().item())
     return {
         "queries": batch_size,
@@ -1360,6 +1372,7 @@ def _batch_shape_record(batch) -> dict[str, Any]:
         "negative_graphs": negative_count,
         "negative_count_min": min(counts),
         "negative_count_max": max(counts),
+        "negative_count_histogram": _negative_count_histogram(counts),
         "positive_max_nodes": positive_nodes,
         "positive_max_edges": positive_edges,
         "positive_total_nodes": positive_total_nodes,
@@ -1368,6 +1381,161 @@ def _batch_shape_record(batch) -> dict[str, Any]:
         "negative_total_nodes": negative_total_nodes,
         "combined_graphs": int(positive.num_graphs) + negative_count,
     }
+
+
+def _negative_count_histogram(counts) -> dict[str, int]:
+    budget = LOADER_PROTOCOL["negative_count"]
+    histogram = {str(count): 0 for count in range(budget + 1)}
+    for value in counts:
+        count = int(value)
+        require(0 <= count <= budget, "A35 sampled negative count exceeds its 16-negative budget")
+        histogram[str(count)] += 1
+    return histogram
+
+
+def _sample_binding_bytes(raw_query: int, molecule_indices, source_positions) -> bytes:
+    import numpy as np
+
+    molecules = np.asarray(molecule_indices, dtype="<i8")
+    positions = np.asarray(source_positions, dtype="<i8")
+    require(molecules.ndim == 1 and positions.ndim == 1 and len(molecules) == len(positions),
+            "A35 sampler binding arrays have inconsistent dimensions")
+    return (np.asarray([int(raw_query), len(molecules)], dtype="<i8").tobytes()
+            + molecules.tobytes() + positions.tobytes())
+
+
+def _verify_natural_sampling_batch(
+    batch, candidate_index, expected_digest, observed_digest,
+) -> list[int]:
+    import numpy as np
+
+    raw_queries = batch.raw_query_indices.detach().cpu().numpy()
+    candidate_indices = batch.candidate_indices.detach().cpu().numpy()
+    source_positions = batch.source_positions.detach().cpu().numpy()
+    pointers = batch.negative_ptr.detach().cpu().numpy()
+    require(raw_queries.ndim == 1 and raw_queries.dtype.kind in "iu",
+            "A35 batch raw query bindings are not an integer vector")
+    require(candidate_indices.ndim == 1 and candidate_indices.dtype.kind in "iu"
+            and source_positions.ndim == 1 and source_positions.dtype.kind in "iu",
+            "A35 batch candidate indices/source positions are not integer vectors")
+    require(pointers.ndim == 1 and pointers.dtype.kind in "iu"
+            and len(pointers) == len(raw_queries) + 1 and pointers[0] == 0
+            and np.all(pointers[1:] >= pointers[:-1]), "A35 batch negative_ptr is malformed")
+    counts = np.diff(pointers).astype(np.int64).tolist()
+    require(int(pointers[-1]) == len(candidate_indices) == len(source_positions),
+            "A35 flattened candidate bindings differ from negative_ptr")
+    require(all(0 <= count <= LOADER_PROTOCOL["negative_count"] for count in counts),
+            "A35 natural training batch exceeds its 16-negative sampling budget")
+
+    cursor = 0
+    expected_counts = []
+    for raw_query, count in zip(raw_queries.tolist(), counts, strict=True):
+        sampled = candidate_index.sample(
+            int(raw_query), negative_count=LOADER_PROTOCOL["negative_count"], seed=42, epoch=1,
+        )
+        expected_molecules = np.asarray(sampled.molecule_indices)
+        expected_positions = np.asarray(sampled.source_positions)
+        require(len(expected_molecules) == len(expected_positions) == count,
+                "A35 batch negative count differs from TrainingCandidateIndex.sample")
+        actual_molecules = candidate_indices[cursor:cursor + count]
+        actual_positions = source_positions[cursor:cursor + count]
+        require(np.array_equal(actual_molecules, expected_molecules)
+                and np.array_equal(actual_positions, expected_positions),
+                "A35 batch candidate indices/source positions differ from the natural sampler")
+        expected_digest.update(_sample_binding_bytes(raw_query, expected_molecules, expected_positions))
+        observed_digest.update(_sample_binding_bytes(raw_query, actual_molecules, actual_positions))
+        expected_counts.append(count)
+        cursor += count
+    require(cursor == len(candidate_indices), "A35 natural sampler verification left unbound candidates")
+    return expected_counts
+
+
+def _valid_negative_count_histogram(value: Any, *, queries: int, total: int | None = None) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    budget = LOADER_PROTOCOL["negative_count"]
+    if set(value) != {str(count) for count in range(budget + 1)}:
+        return False
+    if any(type(value[str(count)]) is not int or value[str(count)] < 0 for count in range(budget + 1)):
+        return False
+    if sum(value.values()) != queries:
+        return False
+    weighted_total = sum(count * value[str(count)] for count in range(budget + 1))
+    return total is None or weighted_total == total
+
+
+def _valid_natural_sampling_evidence(train_scan: Mapping[str, Any]) -> bool:
+    if not isinstance(train_scan, Mapping):
+        return False
+    evidence = train_scan.get("natural_sampling")
+    if not isinstance(evidence, Mapping) or set(evidence) != {
+        "state", "protocol", "negative_count_budget", "seed", "epoch",
+        "candidate_index_sha256", "candidate_indices_and_source_positions_matched",
+        "expected_all_query", "observed_all_query", "maximum_negative_count",
+    }:
+        return False
+    if (evidence.get("state") != "verified_all_query_training_candidate_index_sample"
+            or evidence.get("protocol") !=
+            "TrainingCandidateIndex.sample(raw_query_index, negative_count=16, seed=42, epoch=1)"
+            or type(evidence.get("negative_count_budget")) is not int
+            or evidence.get("negative_count_budget") != LOADER_PROTOCOL["negative_count"]
+            or type(evidence.get("seed")) is not int or evidence.get("seed") != 42
+            or type(evidence.get("epoch")) is not int or evidence.get("epoch") != 1
+            or evidence.get("candidate_index_sha256") != train_scan.get("candidate_index_sha256")
+            or not isinstance(evidence.get("candidate_index_sha256"), str)
+            or len(evidence["candidate_index_sha256"]) != 64
+            or any(character not in "0123456789abcdef" for character in evidence["candidate_index_sha256"])
+            or evidence.get("candidate_indices_and_source_positions_matched") is not True):
+        return False
+    expected, observed = evidence.get("expected_all_query"), evidence.get("observed_all_query")
+    required_summary = {"queries", "negative_graphs", "negative_count_histogram", "sample_binding_sha256"}
+    if (not isinstance(expected, Mapping) or not isinstance(observed, Mapping)
+            or set(expected) != required_summary or set(observed) != required_summary):
+        return False
+    queries = EXPECTED_ELIGIBLE_COUNTS["train"]
+    for summary in (expected, observed):
+        if (type(summary.get("queries")) is not int or summary["queries"] != queries
+                or type(summary.get("negative_graphs")) is not int or summary["negative_graphs"] < 0
+                or not _valid_negative_count_histogram(
+                    summary.get("negative_count_histogram"), queries=queries,
+                    total=summary.get("negative_graphs"),
+                )):
+            return False
+        digest = summary.get("sample_binding_sha256")
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(character not in "0123456789abcdef" for character in digest)):
+            return False
+    if (expected["negative_graphs"] != observed["negative_graphs"]
+            or expected["negative_count_histogram"] != observed["negative_count_histogram"]
+            or expected["sample_binding_sha256"] != observed["sample_binding_sha256"]
+            or expected["negative_graphs"] != train_scan.get("natural_negative_graphs")
+            or type(evidence.get("maximum_negative_count")) is not int
+            or evidence["maximum_negative_count"] != max(
+                count for count in range(LOADER_PROTOCOL["negative_count"] + 1)
+                if observed["negative_count_histogram"][str(count)] > 0
+            )):
+        return False
+    return evidence["maximum_negative_count"] <= LOADER_PROTOCOL["negative_count"]
+
+
+def _valid_canonical_training_steps(training_steps: Mapping[str, Any]) -> bool:
+    if (not isinstance(training_steps, Mapping)
+            or training_steps.get("state") != "complete_two_canonical_optimizer_steps"
+            or type(training_steps.get("canonical_steps")) is not int
+            or training_steps.get("canonical_steps") != 2
+            or training_steps.get("canonical_batch_queries") != [128, 128]
+            or any(type(value) is not int for value in training_steps.get("canonical_batch_queries", []))):
+        return False
+    totals = training_steps.get("canonical_batch_natural_negative_graphs")
+    histograms = training_steps.get("canonical_batch_negative_count_histograms")
+    if (not isinstance(totals, list) or len(totals) != 2 or not isinstance(histograms, list)
+            or len(histograms) != 2):
+        return False
+    for total, histogram in zip(totals, histograms, strict=True):
+        if (type(total) is not int or not 0 <= total <= 128 * LOADER_PROTOCOL["negative_count"]
+                or not _valid_negative_count_histogram(histogram, queries=128, total=total)):
+            return False
+    return True
 
 
 def _update_shape_maximum(maximum: dict[str, Any], record: Mapping[str, Any]) -> None:
@@ -1432,6 +1600,7 @@ def _pressure_step(model, trainer, optimizer, batch, graph, device) -> dict[str,
         "queries": queries,
         "positive_graphs": queries,
         "negative_graphs": negatives,
+        "synthetic_negatives_per_query": LOADER_PROTOCOL["negative_count"],
         "maxshape_graphs": queries + negatives,
         "graph_nodes_each": int(graph.x.shape[0]),
         "graph_edges_each": int(graph.edge_index.shape[1]),
@@ -1596,7 +1765,6 @@ def measure_phase(args) -> dict[str, Any]:
     run_root = Path(args.run_root).expanduser().resolve(strict=True)
     bindings, prepare_seal = _verify_prepare_binding(run_root)
     output_file = require_new_phase_file(_stage_file(run_root, "measure"))
-    require(not (run_root / "runtime" / "measure").exists(), "Measure runtime directory already exists")
     require(not (run_root / "artifacts" / "resource_only_model_state.pt").exists(),
             "Refusing an existing resource-only model state")
     preflight_path = Path(args.preflight_manifest).expanduser().resolve(strict=True)
@@ -1605,8 +1773,9 @@ def measure_phase(args) -> dict[str, Any]:
     runtime_recipe_binding = _preflight_recipe_binding(preflight_receipt, runtime, args.device)
     align_settings = _runtime_alignment_settings(runtime)
     model_config, parent_model_config = _assert_model_recipe(runtime, bindings)
-    _configure_runtime_dirs(run_root, "measure")
-    progress_path = run_root / "progress" / "measure.json"
+    workspace = _new_measure_workspace(args.guard_output_dir)
+    _configure_runtime_dirs(workspace, "measure")
+    progress_path = workspace / "progress" / "measure.json"
     write_progress(progress_path, {"phase": "measure", "state": "running", "completed_queries": 0,
                                    "expected_queries": EXPECTED_ELIGIBLE_COUNTS["train"]})
     started = time.monotonic()
@@ -1659,7 +1828,7 @@ def measure_phase(args) -> dict[str, Any]:
             config, runtime, data_path, candidate_index, train_conditions, run_root,
         )
         training_loss_weight = float(align_settings["candidate_supervision"]["loss_weight"])
-        trainer_dir = run_root / "artifacts" / "trainer_internal"
+        trainer_dir = workspace / "artifacts" / "trainer_internal"
         trainer_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         trainer_dir.mkdir(mode=0o700, exist_ok=False)
         trainer = _init_candidate_trainer(model, loader, device, trainer_dir, training_loss_weight)
@@ -1675,9 +1844,19 @@ def measure_phase(args) -> dict[str, Any]:
         first_batches = []
         shape_max = {}
         positive_graphs_seen = negative_graphs_seen = query_seen = batches_seen = 0
+        natural_queries_verified = natural_expected_negative_graphs = 0
+        expected_negative_histogram = _negative_count_histogram([])
+        observed_negative_histogram = _negative_count_histogram([])
+        expected_sample_digest = hashlib.sha256()
+        observed_sample_digest = hashlib.sha256()
         max_batch_shape = None
         for batch in loader:
+            expected_counts = _verify_natural_sampling_batch(
+                batch, candidate_index, expected_sample_digest, observed_sample_digest,
+            )
             record = _batch_shape_record(batch)
+            require(expected_counts == (batch.negative_ptr[1:] - batch.negative_ptr[:-1]).tolist(),
+                    "A35 sampler replay and batch shape counts differ")
             raws = batch.raw_query_indices.numpy()
             positions = []
             for raw in raws.tolist():
@@ -1688,6 +1867,12 @@ def measure_phase(args) -> dict[str, Any]:
             query_seen += record["queries"]
             positive_graphs_seen += record["positive_graphs"]
             negative_graphs_seen += record["negative_graphs"]
+            natural_queries_verified += len(expected_counts)
+            natural_expected_negative_graphs += sum(expected_counts)
+            for count in expected_counts:
+                expected_negative_histogram[str(count)] += 1
+            for count, frequency in record["negative_count_histogram"].items():
+                observed_negative_histogram[count] += frequency
             batches_seen += 1
             _update_shape_maximum(shape_max, record)
             if (max_batch_shape is None or
@@ -1703,17 +1888,22 @@ def measure_phase(args) -> dict[str, Any]:
                 })
         require(bool(coverage.all()) and query_seen == EXPECTED_ELIGIBLE_COUNTS["train"],
                 "A35 resource scan did not visit every eligible training query exactly once")
+        require(natural_queries_verified == query_seen
+                and natural_expected_negative_graphs == negative_graphs_seen
+                and expected_negative_histogram == observed_negative_histogram
+                and expected_sample_digest.digest() == observed_sample_digest.digest()
+                and _valid_negative_count_histogram(
+                    expected_negative_histogram, queries=query_seen, total=natural_expected_negative_graphs,
+                ), "A35 all-query natural sampler evidence differs from the observed training batches")
         require(len(first_batches) == 2 and all(int(batch.anchor[0].shape[0]) == 128 for batch in first_batches),
                 "A35 needs two complete natural batch128 training steps")
-        require(positive_graphs_seen == query_seen and negative_graphs_seen == query_seen * 16,
-                "A35 training scan did not encode one positive and sixteen natural negatives/query")
+        require(positive_graphs_seen == query_seen,
+                "A35 training scan did not retain one positive graph per query")
         require(max_batch_shape is not None and shape_max.get("token_width", 100) == 100,
                 "A35 full training scan has no maximum-shape record")
 
         trainer._candidate_seen = torch.zeros(len(dataset), dtype=torch.long)
         trainer._candidate_counts = torch.zeros(len(dataset), dtype=torch.long)
-        import hashlib
-
         trainer._candidate_sample_hash = hashlib.sha256()
         trainer._candidate_loss_sum = 0.0
         trainer._candidate_query_order = []
@@ -1778,6 +1968,7 @@ def measure_phase(args) -> dict[str, Any]:
             "state": "complete",
             "run_root": str(run_root),
             "guard_output_dir": str(Path(args.guard_output_dir).expanduser().resolve()),
+            "resource_workspace": str(workspace),
             "guard_context": guard_context,
             "payload_command": [sys.executable, sys.argv[0], *sys.argv[1:]],
             "payload_command_sha256": sha256_json([sys.executable, sys.argv[0], *sys.argv[1:]]),
@@ -1797,7 +1988,32 @@ def measure_phase(args) -> dict[str, Any]:
                 "batches": batches_seen,
                 "positive_graphs": positive_graphs_seen,
                 "natural_negative_graphs": negative_graphs_seen,
-                "negative_count_per_query": 16,
+                "negative_count_budget": LOADER_PROTOCOL["negative_count"],
+                "natural_sampling": {
+                    "state": "verified_all_query_training_candidate_index_sample",
+                    "protocol": "TrainingCandidateIndex.sample(raw_query_index, negative_count=16, seed=42, epoch=1)",
+                    "negative_count_budget": LOADER_PROTOCOL["negative_count"],
+                    "seed": 42,
+                    "epoch": 1,
+                    "candidate_index_sha256": candidate_index.provenance["sha256"],
+                    "candidate_indices_and_source_positions_matched": True,
+                    "expected_all_query": {
+                        "queries": natural_queries_verified,
+                        "negative_graphs": natural_expected_negative_graphs,
+                        "negative_count_histogram": expected_negative_histogram,
+                        "sample_binding_sha256": expected_sample_digest.hexdigest(),
+                    },
+                    "observed_all_query": {
+                        "queries": query_seen,
+                        "negative_graphs": negative_graphs_seen,
+                        "negative_count_histogram": observed_negative_histogram,
+                        "sample_binding_sha256": observed_sample_digest.hexdigest(),
+                    },
+                    "maximum_negative_count": max(
+                        count for count in range(LOADER_PROTOCOL["negative_count"] + 1)
+                        if observed_negative_histogram[str(count)] > 0
+                    ),
+                },
                 "actual_sampled_epoch_only": True,
                 "does_not_bound_future_epoch_negative_draws": True,
                 "maximum_batch_shape": max_batch_shape,
@@ -1811,7 +2027,14 @@ def measure_phase(args) -> dict[str, Any]:
                 "state": "complete_two_canonical_optimizer_steps",
                 "canonical_steps": 2,
                 "canonical_batch_queries": [128, 128],
-                "canonical_batches_natural_negatives": [2048, 2048],
+                "canonical_batch_natural_negative_graphs": [
+                    int(batch.negative_ptr[-1]) for batch in first_batches
+                ],
+                "canonical_batch_negative_count_histograms": [
+                    _negative_count_histogram(
+                        (batch.negative_ptr[1:] - batch.negative_ptr[:-1]).tolist(),
+                    ) for batch in first_batches
+                ],
                 "losses_resource_only": actual_step_losses,
                 "stress_optimizer_steps": int(pressure_record.get("optimizer_step") is True),
                 "no_epoch_metrics_or_selection": True,
@@ -2339,13 +2562,19 @@ def audit_resource_only(args) -> dict[str, Any]:
         and measure.get("maximum_shape_pressure", {}).get("state") ==
         "complete_componentwise_conservative_shape_pressure_step"
     )
+    train_scan = measure.get("train_scan")
+    training_steps = measure.get("training_steps")
     train_scan_ok = (
-        measure.get("train_scan", {}).get("state") == "complete_full_training_query_scan"
-        and measure.get("train_scan", {}).get("queries") == EXPECTED_ELIGIBLE_COUNTS["train"]
-        and measure.get("train_scan", {}).get("unique_queries") == EXPECTED_ELIGIBLE_COUNTS["train"]
-        and measure.get("train_scan", {}).get("negative_count_per_query") == 16
-        and measure.get("training_steps", {}).get("canonical_steps") == 2
-        and measure.get("training_steps", {}).get("canonical_batch_queries") == [128, 128]
+        isinstance(train_scan, Mapping)
+        and train_scan.get("state") == "complete_full_training_query_scan"
+        and type(train_scan.get("queries")) is int
+        and train_scan.get("queries") == EXPECTED_ELIGIBLE_COUNTS["train"]
+        and type(train_scan.get("unique_queries")) is int
+        and train_scan.get("unique_queries") == EXPECTED_ELIGIBLE_COUNTS["train"]
+        and type(train_scan.get("negative_count_budget")) is int
+        and train_scan.get("negative_count_budget") == LOADER_PROTOCOL["negative_count"]
+        and _valid_natural_sampling_evidence(train_scan)
+        and _valid_canonical_training_steps(training_steps)
         and measure.get("resource_model_state", {}).get("strict_reload_equal") is True
         and measure.get("resource_model_state", {}).get("promotable") is False
     )
@@ -2369,7 +2598,7 @@ def audit_resource_only(args) -> dict[str, Any]:
         "checks": {
             "identity_bound_external_deadline_for_every_heavy_phase": deadlines_ok,
             "same_revalidated_preflight_and_runtime_recipe_for_gpu_phases": runtime_recipe_ok,
-            "complete_training_query_scan_and_two_canonical_steps": train_scan_ok,
+            "complete_training_query_natural_sampler_evidence_and_two_canonical_steps": train_scan_ok,
             "complete_candidate_and_validation_shape_upper_bound_with_pressure": shape_ok,
             "complete_19423_query_fresh_validation": validation_ok,
         },
@@ -2378,7 +2607,7 @@ def audit_resource_only(args) -> dict[str, Any]:
                 (not missing, f"Unsealed/missing phases: {missing}"),
                 (deadlines_ok, f"Missing/invalid identity-bound external deadline receipts: {missing_deadlines}"),
                 (runtime_recipe_ok, "Measure and full-validation do not share the same revalidated preflight/runtime recipe/device"),
-                (train_scan_ok, "Full train scan, 16 negatives, two batch128 steps, or strict state roundtrip incomplete"),
+                (train_scan_ok, "Full train scan, budget-16 natural sampler evidence, two natural batch128 steps, or strict state roundtrip incomplete"),
                 (shape_ok, "Complete graph-cache maximum shape proof and conservative pressure are missing"),
                 (validation_ok, "Full fresh 19,423-query validation is incomplete or selection outputs exist"),
             ) if not condition

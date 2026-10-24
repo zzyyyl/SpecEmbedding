@@ -872,7 +872,10 @@ def _synthetic_complete_audit_run(root, monkeypatch):
     bindings = _synthetic_bindings(root)
     bindings_path = root / "bindings.json"
     probe.write_json_exclusive(bindings_path, bindings)
-    _synthetic_sealed_phase(root, "prepare", bindings_record=probe.json_file_record(bindings_path))
+    _synthetic_sealed_phase(
+        root, "prepare", bindings_record=probe.json_file_record(bindings_path), deadline=True,
+        extras={"phase_deadline_seconds": 3600},
+    )
     runtime_binding = {
         "preflight": {"path": str(root / "preflight.json"), "sha256": "b" * 64},
         "runtime_recipe_sha256": "c" * 64,
@@ -881,6 +884,31 @@ def _synthetic_complete_audit_run(root, monkeypatch):
     monkeypatch.setattr(
         probe, "_verify_stage_preflight", lambda stage, _bindings: stage["runtime_recipe_binding"],
     )
+    train_queries = probe.EXPECTED_ELIGIBLE_COUNTS["train"]
+    full_histogram = {str(count): int(count == 16) * train_queries for count in range(17)}
+    natural_sampling = {
+        "state": "verified_all_query_training_candidate_index_sample",
+        "protocol": "TrainingCandidateIndex.sample(raw_query_index, negative_count=16, seed=42, epoch=1)",
+        "negative_count_budget": 16,
+        "seed": 42,
+        "epoch": 1,
+        "candidate_index_sha256": "b" * 64,
+        "candidate_indices_and_source_positions_matched": True,
+        "expected_all_query": {
+            "queries": train_queries,
+            "negative_graphs": train_queries * 16,
+            "negative_count_histogram": full_histogram,
+            "sample_binding_sha256": "a" * 64,
+        },
+        "observed_all_query": {
+            "queries": train_queries,
+            "negative_graphs": train_queries * 16,
+            "negative_count_histogram": full_histogram,
+            "sample_binding_sha256": "a" * 64,
+        },
+        "maximum_negative_count": 16,
+    }
+    batch_histogram = {str(count): int(count == 16) * 128 for count in range(17)}
     measure_extras = {
         "shape_bounds": {
             "coverage": "complete training candidate graph cache plus complete validation graph cache",
@@ -888,11 +916,20 @@ def _synthetic_complete_audit_run(root, monkeypatch):
         "maximum_shape_pressure": {"state": "complete_componentwise_conservative_shape_pressure_step"},
         "train_scan": {
             "state": "complete_full_training_query_scan",
-            "queries": probe.EXPECTED_ELIGIBLE_COUNTS["train"],
-            "unique_queries": probe.EXPECTED_ELIGIBLE_COUNTS["train"],
-            "negative_count_per_query": 16,
+            "queries": train_queries,
+            "unique_queries": train_queries,
+            "negative_count_budget": 16,
+            "natural_negative_graphs": train_queries * 16,
+            "candidate_index_sha256": "b" * 64,
+            "natural_sampling": natural_sampling,
         },
-        "training_steps": {"canonical_steps": 2, "canonical_batch_queries": [128, 128]},
+        "training_steps": {
+            "state": "complete_two_canonical_optimizer_steps",
+            "canonical_steps": 2,
+            "canonical_batch_queries": [128, 128],
+            "canonical_batch_natural_negative_graphs": [2048, 2048],
+            "canonical_batch_negative_count_histograms": [batch_histogram, batch_histogram],
+        },
         "resource_model_state": {"strict_reload_equal": True, "promotable": False},
     }
     _synthetic_sealed_phase(
@@ -934,6 +971,49 @@ def test_audit_replays_sealed_artifacts_and_rejects_replacement(tmp_path, monkey
         probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
 
 
+def test_audit_accepts_complete_natural_sampler_count_evidence(tmp_path, monkeypatch):
+    root = _synthetic_complete_audit_run(tmp_path / "complete-run", monkeypatch)
+    report = probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
+    assert report["resource_acceptance"] == "passed_resource_only", report["pending_reasons"]
+    assert report["checks"]["complete_training_query_natural_sampler_evidence_and_two_canonical_steps"] is True
+
+
+def test_audit_rejects_inconsistent_natural_count_histogram_and_budget():
+    queries = probe.EXPECTED_ELIGIBLE_COUNTS["train"]
+    histogram = {str(count): int(count == 16) * queries for count in range(17)}
+    summary = {
+        "queries": queries,
+        "negative_graphs": queries * 16,
+        "negative_count_histogram": histogram.copy(),
+        "sample_binding_sha256": "a" * 64,
+    }
+    scan = {
+        "natural_negative_graphs": queries * 16,
+        "candidate_index_sha256": "b" * 64,
+        "natural_sampling": {
+            "state": "verified_all_query_training_candidate_index_sample",
+            "protocol": "TrainingCandidateIndex.sample(raw_query_index, negative_count=16, seed=42, epoch=1)",
+            "negative_count_budget": 16,
+            "seed": 42,
+            "epoch": 1,
+            "candidate_index_sha256": "b" * 64,
+            "candidate_indices_and_source_positions_matched": True,
+            "expected_all_query": copy.deepcopy(summary),
+            "observed_all_query": copy.deepcopy(summary),
+            "maximum_negative_count": 16,
+        },
+    }
+    assert probe._valid_natural_sampling_evidence(scan)
+
+    scan["natural_sampling"]["expected_all_query"]["negative_count_histogram"]["15"] = 1
+    scan["natural_sampling"]["expected_all_query"]["negative_count_histogram"]["16"] -= 1
+    assert not probe._valid_natural_sampling_evidence(scan)
+
+    scan["natural_sampling"]["expected_all_query"] = copy.deepcopy(summary)
+    scan["natural_sampling"]["maximum_negative_count"] = 17
+    assert not probe._valid_natural_sampling_evidence(scan)
+
+
 def test_cli_imports_resource_utility_without_importing_torch():
     script = Path(__file__).resolve().parents[1] / "probe_a35_ce_resources.py"
     command = [
@@ -944,6 +1024,144 @@ def test_cli_imports_resource_utility_without_importing_torch():
     ]
     result = subprocess.run(command, cwd=script.parent, capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
+
+
+def _synthetic_natural_sampling_batch():
+    import numpy as np
+    import torch
+
+    from SpecEmbedding.utils.training_candidates import TrainingCandidateIndex
+
+    pool_sizes = [1, 3, 0, 16]
+    query_count = len(pool_sizes)
+    row_width = 1 + max(pool_sizes)
+    candidate_indices = np.full((query_count, row_width), -1, dtype=np.int32)
+    source_positions = np.full((query_count, row_width), -1, dtype=np.int16)
+    positive_mask = np.zeros((query_count, row_width), dtype=np.bool_)
+    target_identities = [f"target-{query}" for query in range(query_count)]
+    molecule_identities = list(target_identities)
+    molecule_smiles = ["C"] * query_count
+    next_molecule = query_count
+    for query, pool_size in enumerate(pool_sizes):
+        candidate_indices[query, 0] = query
+        source_positions[query, 0] = 5
+        positive_mask[query, 0] = True
+        for offset in range(pool_size):
+            candidate_indices[query, offset + 1] = next_molecule
+            source_positions[query, offset + 1] = offset + 10
+            molecule_identities.append(f"negative-{next_molecule}")
+            molecule_smiles.append("C")
+            next_molecule += 1
+    for array in (candidate_indices, source_positions, positive_mask):
+        array.setflags(write=False)
+    raw_queries = np.asarray([101, 102, 103, 104], dtype=np.int64)
+    query_target_rows = np.arange(query_count, dtype=np.int32)
+    query_target_rows.setflags(write=False)
+    raw_queries.setflags(write=False)
+    candidate_index = TrainingCandidateIndex(
+        {
+            "graph_policy": "rdkit_sanitized",
+            "target_smiles": ["C"] * query_count,
+            "target_identity_2d": target_identities,
+            "mol_smiles": molecule_smiles,
+            "mol_identity_2d": molecule_identities,
+            "candidate_indices": candidate_indices,
+            "source_positions": source_positions,
+            "positive_mask": positive_mask,
+            "query_target_rows": query_target_rows,
+            "raw_query_indices": raw_queries,
+        },
+        {"dataset_manifest_sha256": "d" * 64},
+        pool_cache_size=128,
+    )
+    samples = [
+        candidate_index.sample(raw, negative_count=16, seed=42, epoch=1)
+        for raw in raw_queries.tolist()
+    ]
+    sampled_counts = [len(sample.molecule_indices) for sample in samples]
+    molecule_bindings = np.concatenate([sample.molecule_indices for sample in samples])
+    position_bindings = np.concatenate([sample.source_positions for sample in samples])
+    pointers = np.asarray([0, *np.cumsum(sampled_counts).tolist()], dtype=np.int64)
+    return candidate_index, SimpleNamespace(
+        raw_query_indices=torch.as_tensor(raw_queries.copy()),
+        candidate_indices=torch.as_tensor(molecule_bindings.copy()),
+        source_positions=torch.as_tensor(position_bindings.copy()),
+        negative_ptr=torch.as_tensor(pointers),
+    )
+
+
+def test_a35_natural_sampler_replays_small_and_empty_pools():
+    import hashlib
+
+    import torch
+    from torch_geometric.data import Batch, Data
+
+    candidate_index, batch = _synthetic_natural_sampling_batch()
+    expected_digest = hashlib.sha256()
+    observed_digest = hashlib.sha256()
+    assert probe._verify_natural_sampling_batch(
+        batch, candidate_index, expected_digest, observed_digest,
+    ) == [1, 3, 0, 16]
+    assert expected_digest.digest() == observed_digest.digest()
+
+    def graph():
+        return Data(x=torch.ones((1, 1), dtype=torch.long), edge_index=torch.empty((2, 0), dtype=torch.long))
+
+    batch.anchor = (
+        torch.zeros((4, 100)), None, torch.zeros((4, 100), dtype=torch.bool),
+        Batch.from_data_list([graph() for _ in range(4)]), None,
+    )
+    batch.negative_graphs = Batch.from_data_list([graph() for _ in range(20)])
+    shape = probe._batch_shape_record(batch)
+    expected_histogram = {str(count): 0 for count in range(17)}
+    expected_histogram.update({"0": 1, "1": 1, "3": 1, "16": 1})
+    assert shape["negative_graphs"] == 20
+    assert shape["negative_count_min"] == 0 and shape["negative_count_max"] == 16
+    assert shape["negative_count_histogram"] == expected_histogram
+
+
+def test_a35_natural_sampler_rejects_wrong_per_query_count():
+    import hashlib
+
+    import torch
+
+    candidate_index, batch = _synthetic_natural_sampling_batch()
+    batch.negative_ptr = torch.as_tensor([0, 1, 4, 4, 19])
+    batch.candidate_indices = batch.candidate_indices[:-1]
+    batch.source_positions = batch.source_positions[:-1]
+    with pytest.raises(probe.ProbeError, match="differs from TrainingCandidateIndex.sample"):
+        probe._verify_natural_sampling_batch(
+            batch, candidate_index, hashlib.sha256(), hashlib.sha256(),
+        )
+
+
+def test_a35_measure_workspace_is_guard_scoped_and_must_be_fresh(tmp_path):
+    guard_dir = tmp_path / "guard02"
+    guard_dir.mkdir()
+    workspace = probe._new_measure_workspace(guard_dir)
+    assert workspace == guard_dir / "resource_workspace"
+    assert workspace.is_dir()
+    with pytest.raises(probe.ProbeError, match="workspace already exists"):
+        probe._new_measure_workspace(guard_dir)
+
+
+def test_a35_measure_hashlib_uses_module_scope_before_scan():
+    import ast
+    import inspect
+
+    function = ast.parse(inspect.getsource(probe.measure_phase)).body[0]
+    local_hashlib_imports = [
+        alias.name
+        for node in ast.walk(function)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "hashlib"
+    ] + [
+        node.module
+        for node in ast.walk(function)
+        if isinstance(node, ast.ImportFrom) and node.module == "hashlib"
+    ]
+    assert local_hashlib_imports == []
 
 
 def test_a35_cpu_synthetic_candidate_trainer_pressure_and_reload_contract(tmp_path, monkeypatch):
@@ -1106,6 +1324,7 @@ def test_a35_cpu_synthetic_candidate_trainer_pressure_and_reload_contract(tmp_pa
     pressure = probe._pressure_step(model, trainer, optimizer, batch, pressure_graph, torch.device("cpu"))
     assert pressure["state"] == "complete_componentwise_conservative_shape_pressure_step"
     assert pressure["queries"] == 128 and pressure["negative_graphs"] == 128 * 16
+    assert pressure["synthetic_negatives_per_query"] == 16
     assert pressure["optimizer_step"] is True and pressure["gradient_norm_finite"] is True
 
     before_reload = {name: value.detach().clone() for name, value in model.state_dict().items()}
