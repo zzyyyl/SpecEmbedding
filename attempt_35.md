@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**准备中，CPU完整准备及官方预检通过，CUDA资源测量因同卡显存竞争失败，显存准入与单卡绑定适配中，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**准备中，CPU完整准备及官方预检通过，修正准入后的物理GPU1资源测量已派发，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；CPU完整输入准备通过，CUDA资源、真实权重重编码与模型收益尚待验收。
 
@@ -186,8 +186,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | --- | --- |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a35_20261024_topk256/` |
 | 科学配置与预检固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r2-20261024/`，detached commit `c2a4371bdc90df056b00ebbf929dba95ffe119e5`；已有源码保留不改 |
-| 当前资源验收固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r4-20261025/`，detached commit `d686469dc7d3edc308676ace12ae8ecc65c9a40a`；科学模型、loader和条件缓存构造不变的证据为审计根内`compute_equivalence_02.json`，旧固定源码保留不改 |
-| 正式阶段派发器固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-gpu-20261025/`，detached commit `fe5d1ecd356f432ba536fc7f91b802602f4da29a`；只包装原manifest中的R2科学命令，正式派发仍依赖资源验收与root准入回执 |
+| 当前资源验收与正式派发固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r5-20261025/`，detached commit `9aaded35f3ddbdd66bdf7f26cf33fe90228c4d8a`；科学模型、loader、缓存及evaluator不变的证据为审计根内`compute_equivalence_03.json`；正式阶段只包装原manifest中的R2命令，旧固定源码保留不改 |
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
@@ -198,8 +197,8 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
 | 实际预检接口验收 | 上述审计根内`preflight_contract_01.json`、`preflight_contract_guard_01/receipt.json`；13项绑定匹配，退出0及保护清理通过，不代表GPU验收 |
 | 正式CPU输入导入完成证据 | 上述审计根内`cpu_input_import_plan_01.json`、`cpu_input_import_dispatch_01.json`、`cpu_input_import_guard_01/receipt.json`及`snapshots.jsonl`；运行根内`formal_cpu_input_import_receipt.json`和`cpu_leaf_receipts/{import_v15,import_validation}.json`，退出0、完整计数及保护清理通过，未加载权重或启动训练 |
-| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；CUDA测量02 OOM失败，01/02全部工件保留，尚未通过资源验收 |
-| CUDA测量派发与终态入口 | 上述审计根内`measure_control_02.json`、`gpu_measure_prelaunch_02.json`、`gpu_measure_dispatch_02.json`；完成时核对`gpu_measure_guard_02/receipt.json`、`deadlines/measure_02.json`和资源根内`phases/measure.json`，派发不代表验收通过 |
+| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；物理GPU1的CUDA测量03已派发，01/02失败工件保留，尚未通过资源验收 |
+| CUDA测量派发与终态入口 | 上述审计根内`measure_control_03.json`、`gpu_measure_prelaunch_03.json`、`gpu_measure_dispatch_03.json`；完成时核对`gpu_measure_guard_03/receipt.json`、`deadlines/measure_03.json`和资源根内`phases/measure.json`，派发不代表验收通过 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
