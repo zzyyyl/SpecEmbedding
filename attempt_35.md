@@ -124,6 +124,10 @@ guard/deadline交叉封存通过，完整train194,119和可用val19,423及CE缓�
 01失败和清理工件保留于`cpu_prepare_failure_01.json`，不记作模型失败或新增attempt。
 CPU通过不代表CUDA或正式训练通过；官方runner已以`--write-preflight`生成命令，
 没有执行GPU阶段。CLI封存参数分发与canonical preflight格式的接口修复单独验证，不改配方。
+正式GPU单阶段派发器另有18项受限测试、静态检查及独立复审通过；在实际导入输入上
+以有界流式哈希核验manifest、数据、候选、验证索引及parent权重，不反序列化或启动GPU。
+回执为审计根内`gpu_stage_checks_01.json`，提交前EOF空白整理的源码等价核验为
+`gpu_stage_checks_final_source_01.json`；仅证明实现与内容绑定可用，不代表资源或模型通过。
 
 ## 预登记诊断与验收
 
