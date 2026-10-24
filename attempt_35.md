@@ -94,7 +94,7 @@ GPU训练A34既有任务RSS20.18 GiB只作外推，不是A35验收；不为未�
 通用runner的A34 CPU leaf拒绝条件缓存，因此另用A35专用受保护叶子，不放宽旧scope。
 若需调整worker/prefetch/pinned memory或缓存预算，在排队前回填实际值和影响。
 
-只恢复单卡，显式cuda:N；02失败后拟将资源验收门槛提高为空闲至少23,000 MiB，
+只恢复单卡，显式cuda:N；02失败后拟将资源验收门槛提高为空闲至少24,000 MiB，
 利用率仅记录，每30秒连续120秒及派发前复查。优先使用物理GPU1的显式UUID，
 仅显露该UUID并使用逻辑`cuda:0`，保留科学manifest/runtime/argv的逻辑设备配置；
 manifest中的`gpu=0`保留为原计划设备，实际物理索引、UUID及逻辑映射须单独绑定并审计。
@@ -121,19 +121,19 @@ A12固定配方与parent、同一preflight及保护终态，最终资源审计�
 数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
 专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
 也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
-资源探针、CLI与外层截止控制器修复后合并59项受限synthetic测试、Ruff及限定编译通过；其中真实
+资源探针、截止控制与单阶段派发器修复后合并91项受限synthetic测试、Ruff及限定编译通过；其中真实
 小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
 替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
-实现检查与源码哈希集中保存于下表的`resource_tool_checks_04/receipt.json`。
+实现检查与源码哈希集中保存于下表的`resource_tool_checks_05/receipt.json`。
 首次CPU准备因误读缓存payload的`provenance`字段失败；接口已修复，02完整准备及
 guard/deadline交叉封存通过，完整train194,119和可用val19,423及CE缓存已绑定。
 01失败和清理工件保留于`cpu_prepare_failure_01.json`，不记作模型失败或新增attempt。
 CPU通过不代表CUDA或正式训练通过；官方runner已以`--write-preflight`生成命令，
 没有执行GPU阶段。CLI封存参数分发与canonical preflight格式的接口修复单独验证，不改配方。
-正式GPU单阶段派发器另有18项受限测试、静态检查及独立复审通过；在实际导入输入上
+正式GPU单阶段派发器一并通过上述检查及独立复审；在实际导入输入上
 以有界流式哈希核验manifest、数据、候选、验证索引及parent权重，不反序列化或启动GPU。
-回执为审计根内`gpu_stage_checks_01.json`，提交前EOF空白整理的源码等价核验为
-`gpu_stage_checks_final_source_01.json`；仅证明实现与内容绑定可用，不代表资源或模型通过。
+当前回执为审计根内`resource_tool_checks_05/receipt.json`；旧版回执保留，
+仅证明实现与内容绑定可用，不代表资源或模型通过。
 CUDA测量01在自然小候选池处失败：探针错误要求每query恰有16个负例，而A12原采样器
 返回`min(16, 可用二维负例身份数)`，保留所有query。修复仅使探针按原协议计数，
 不扩大/缩减负例预算、不补采、不改变训练；原始失败、保护与清理证据为
@@ -146,6 +146,11 @@ runtime、progress和trainer目录，成功phase/state仍要求独占创建，�
 但未生成最终phase报告，不能称完整资源或采样审计通过。证据集中于
 `gpu_measure_failure_02.json`；后续按更高准入门槛及显式单卡映射重新验收，
 不降低batch、完整数据或负例预算，也不干预其他任务。
+GPU适配实现将实际物理索引/UUID、逻辑设备及准入样本独占记录在guard的
+`gpu_binding.json`，两阶段及正式派发前重新交叉核验。资源报告同时保存本进程
+PyTorch allocated/reserved当前值与峰值、设备期末瞬时用量及分阶段耗时，明确设备
+瞬时用量不是阶段峰值、可含其他进程。正式准入前人工复核非空阶段耗时为正、
+阶段跨度不超过总耗时；两步已取数的optimizer测量不能冒充完整epoch。
 
 ## 预登记诊断与验收
 
@@ -186,7 +191,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
-| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_04/receipt.json`；保留旧回执，不代表CUDA资源验收 |
+| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_05/receipt.json`；保留旧回执，不代表CUDA资源验收 |
 | 当前CPU准备请求 | 上述审计根内`prepare_control_02.json`、`cpu_prepare_prelaunch_02.json`；同模型、数据和预算，固定新源码与独立输出，01回执保留 |
 | CPU准备完成证据 | 上述审计根内`cpu_prepare_guard_02/receipt.json`、`deadlines/prepare_02.json`、`resource_probe_02/phases/prepare.json`与`prepare.guard_binding.json`；完成、保护及清理均通过 |
 | 官方CPU预检完成证据 | 上述审计根内`runner_preflight_guard_01/receipt.json`、`snapshots.jsonl`；退出0、保护与清理通过；命令为`runner_preflight_command_03.json`，01/02仅为未执行的旧计划 |

@@ -26,6 +26,26 @@ MIB = 1024 * 1024
 GIB = 1024 * MIB
 TIB = 1024 * GIB
 SCHEMA = "a35-ce-resource-probe-v1"
+GPU_BINDING_SCHEMA = "a35-gpu-binding-v1"
+GPU_ADMISSION_MIN_FREE_MIB = 24_000
+GPU_ADMISSION_MAX_UTILIZATION = 100
+GPU_ADMISSION_POLL_SECONDS = 30
+GPU_ADMISSION_HOLD_SECONDS = 120
+GPU_PHYSICAL_INDICES = (0, 1)
+CUDA_MEMORY_REPORT_SCHEMA = "a35-cuda-memory-report-v1"
+CANONICAL_STEP_TIMING_SCOPE = (
+    "Two already-fetched natural batch128 optimizer steps; excludes DataLoader fetch and is not a complete epoch."
+)
+RESOURCE_TIMING_SCOPES = {
+    "train_scan": "Full natural training-query DataLoader traversal and sampler/shape verification, including fetch.",
+    "canonical_step_1": CANONICAL_STEP_TIMING_SCOPE,
+    "canonical_step_2": CANONICAL_STEP_TIMING_SCOPE,
+    "synthetic_pressure": "Representative maximum-shape archive load, pressure step, and CUDA synchronization.",
+    "save_reload": "Resource-only model state save, strict reload verification, and CUDA synchronization.",
+}
+MEASURE_RESOURCE_TIMING_KEYS = (
+    "train_scan", "canonical_step_1", "canonical_step_2", "synthetic_pressure", "save_reload",
+)
 PHASES = ("prepare", "measure", "full-validation")
 EXPECTED_RAW_COUNTS = {"train": 194119, "val": 19429, "test": 17556}
 EXPECTED_EXCLUSIONS = [7686, 7687, 7688, 8464, 8465, 8466]
@@ -278,6 +298,229 @@ def write_progress(path: str | Path, payload: Mapping[str, Any]) -> None:
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temp, target)
+
+
+def _write_measure_progress(
+    path: Path,
+    resource_stage: str,
+    *,
+    completed_queries: int = 0,
+    expected_queries: int = EXPECTED_ELIGIBLE_COUNTS["train"],
+    batches_scanned: int = 0,
+    resource_stage_timings: Mapping[str, Any] | None = None,
+) -> None:
+    payload = {
+        "phase": "measure",
+        "state": "running",
+        "resource_stage": resource_stage,
+        "completed_queries": completed_queries,
+        "expected_queries": expected_queries,
+        "batches_scanned": batches_scanned,
+    }
+    if resource_stage_timings is not None:
+        payload["resource_stage_timings"] = dict(resource_stage_timings)
+        payload["resource_timing_scopes"] = dict(RESOURCE_TIMING_SCOPES)
+    write_progress(path, payload)
+
+
+def _reset_cuda_peak_memory_tracking(torch: Any, device: Any) -> None:
+    """Reset PyTorch allocator peaks only after explicitly selecting the phase device."""
+    torch.cuda.set_device(device)
+    torch.cuda.reset_peak_memory_stats(device)
+
+
+def _cuda_memory_report(torch: Any, device: Any) -> dict[str, Any]:
+    """Capture process allocator peaks and one device-wide point-in-time sample."""
+    torch.cuda.synchronize(device)
+    allocated_current = int(torch.cuda.memory_allocated(device))
+    allocated_peak = int(torch.cuda.max_memory_allocated(device))
+    reserved_current = int(torch.cuda.memory_reserved(device))
+    reserved_peak = int(torch.cuda.max_memory_reserved(device))
+    free_bytes, total_bytes = torch.cuda.mem_get_info(device)
+    free_bytes = int(free_bytes)
+    total_bytes = int(total_bytes)
+    report = {
+        "schema": CUDA_MEMORY_REPORT_SCHEMA,
+        "torch_allocator": {
+            "allocated_current_bytes": allocated_current,
+            "allocated_peak_bytes": allocated_peak,
+            "reserved_current_bytes": reserved_current,
+            "reserved_peak_bytes": reserved_peak,
+            "scope": "current_process_since_phase_start_peak_reset",
+        },
+        "device_sample": {
+            "free_bytes": free_bytes,
+            "total_bytes": total_bytes,
+            "used_bytes": total_bytes - free_bytes,
+            "sampled_at_monotonic_seconds": time.monotonic(),
+            "scope": "point_in_time_device_wide_after_phase_end_synchronization",
+        },
+        "interpretation": {
+            "torch_allocator_is_current_process": True,
+            "peak_stats_reset_immediately_after_set_device": True,
+            "device_sample_is_phase_peak": False,
+            "device_sample_may_include_other_processes": True,
+            "device_sample_includes_non_torch_allocations": True,
+        },
+    }
+    require(_valid_cuda_memory_report(report), "CUDA memory APIs returned an inconsistent resource sample")
+    return report
+
+
+def _valid_cuda_memory_report(report: Any) -> bool:
+    if not isinstance(report, Mapping) or set(report) != {
+        "schema", "torch_allocator", "device_sample", "interpretation",
+    } or report.get("schema") != CUDA_MEMORY_REPORT_SCHEMA:
+        return False
+    allocator = report.get("torch_allocator")
+    sample = report.get("device_sample")
+    interpretation = report.get("interpretation")
+    if not isinstance(allocator, Mapping) or set(allocator) != {
+        "allocated_current_bytes", "allocated_peak_bytes", "reserved_current_bytes",
+        "reserved_peak_bytes", "scope",
+    }:
+        return False
+    if not isinstance(sample, Mapping) or set(sample) != {
+        "free_bytes", "total_bytes", "used_bytes", "sampled_at_monotonic_seconds", "scope",
+    }:
+        return False
+    expected_interpretation = {
+        "torch_allocator_is_current_process": True,
+        "peak_stats_reset_immediately_after_set_device": True,
+        "device_sample_is_phase_peak": False,
+        "device_sample_may_include_other_processes": True,
+        "device_sample_includes_non_torch_allocations": True,
+    }
+    if not isinstance(interpretation, Mapping) or dict(interpretation) != expected_interpretation:
+        return False
+    if allocator.get("scope") != "current_process_since_phase_start_peak_reset":
+        return False
+    if sample.get("scope") != "point_in_time_device_wide_after_phase_end_synchronization":
+        return False
+    allocator_fields = (
+        "allocated_current_bytes", "allocated_peak_bytes", "reserved_current_bytes", "reserved_peak_bytes",
+    )
+    if any(type(allocator.get(key)) is not int or allocator[key] < 0 for key in allocator_fields):
+        return False
+    if (allocator["allocated_current_bytes"] > allocator["reserved_current_bytes"]
+            or allocator["allocated_peak_bytes"] > allocator["reserved_peak_bytes"]
+            or allocator["allocated_current_bytes"] > allocator["allocated_peak_bytes"]
+            or allocator["reserved_current_bytes"] > allocator["reserved_peak_bytes"]):
+        return False
+    if any(type(sample.get(key)) is not int or sample[key] < 0
+           for key in ("free_bytes", "total_bytes", "used_bytes")):
+        return False
+    sampled_at = sample.get("sampled_at_monotonic_seconds")
+    if (type(sampled_at) not in (int, float) or not math.isfinite(float(sampled_at)) or sampled_at < 0
+            or sample["total_bytes"] <= 0 or sample["free_bytes"] > sample["total_bytes"]
+            or sample["used_bytes"] != sample["total_bytes"] - sample["free_bytes"]
+            or sample["used_bytes"] < allocator["allocated_current_bytes"]
+            or allocator["reserved_peak_bytes"] > sample["total_bytes"]):
+        return False
+    return True
+
+
+def _valid_resource_stage_timings(value: Any, scopes: Any) -> bool:
+    if (not isinstance(value, Mapping) or set(value) != set(MEASURE_RESOURCE_TIMING_KEYS)
+            or not isinstance(scopes, Mapping) or dict(scopes) != RESOURCE_TIMING_SCOPES):
+        return False
+    records = []
+    for key in MEASURE_RESOURCE_TIMING_KEYS:
+        record = value.get(key)
+        if not isinstance(record, Mapping) or set(record) != {
+            "state", "started_monotonic_seconds", "completed_monotonic_seconds", "elapsed_seconds", "scope",
+        } or record.get("state") != "complete" or record.get("scope") != RESOURCE_TIMING_SCOPES[key]:
+            return False
+        started = record.get("started_monotonic_seconds")
+        completed = record.get("completed_monotonic_seconds")
+        elapsed = record.get("elapsed_seconds")
+        if any(type(item) not in (int, float) or not math.isfinite(float(item))
+               for item in (started, completed, elapsed)):
+            return False
+        if started < 0 or completed < started or elapsed < 0:
+            return False
+        if not math.isclose(float(elapsed), float(completed) - float(started), rel_tol=1e-9, abs_tol=1e-6):
+            return False
+        records.append((float(started), float(completed)))
+    return all(left[1] <= right[0] for left, right in zip(records, records[1:]))
+
+
+def _valid_elapsed_seconds(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(float(value)) and value > 0
+
+
+def _validate_gpu_binding_receipt(
+    guard_output_dir: str | Path,
+    *,
+    phase: str,
+    guard_context: Mapping[str, Any],
+    payload_command_sha256: str,
+    device: str,
+    expected_uuid: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    supplied_dir = Path(guard_output_dir).expanduser()
+    require(not supplied_dir.is_symlink(), "A35 GPU guard directory cannot be a symlink")
+    guard_dir = supplied_dir.resolve(strict=True)
+    require(guard_dir.is_dir(), "A35 GPU guard path is not a directory")
+    receipt_path = guard_dir / "gpu_binding.json"
+    require(not receipt_path.is_symlink() and receipt_path.is_file(),
+            "A35 GPU binding receipt is missing or is a symlink")
+    record = json_file_record(receipt_path)
+    value = _read_json_object(receipt_path, "A35 guard-owned GPU binding receipt")
+    required = {
+        "schema", "phase", "pid", "starttime", "resource_cli_sha256", "physical_index",
+        "physical_uuid", "logical_device", "min_free_mib", "max_utilization", "poll_seconds",
+        "hold_seconds", "final_memory_free_mib", "final_utilization_gpu_pct",
+    }
+    require(set(value) == required, "A35 GPU binding receipt fields do not match its schema")
+    physical_index = value.get("physical_index")
+    physical_uuid = value.get("physical_uuid")
+    require(
+        value.get("schema") == GPU_BINDING_SCHEMA
+        and value.get("phase") == phase
+        and type(value.get("pid")) is int and value["pid"] == guard_context.get("pid")
+        and type(value.get("starttime")) is int and value["starttime"] == guard_context.get("starttime")
+        and value.get("resource_cli_sha256") == payload_command_sha256
+        and type(physical_index) is int and physical_index in GPU_PHYSICAL_INDICES
+        and isinstance(physical_uuid, str) and physical_uuid.startswith("GPU-")
+        and (expected_uuid is None or physical_uuid == expected_uuid)
+        and value.get("logical_device") == device == "cuda:0"
+        and type(value.get("min_free_mib")) is int
+        and value["min_free_mib"] == GPU_ADMISSION_MIN_FREE_MIB
+        and type(value.get("max_utilization")) is int
+        and value["max_utilization"] == GPU_ADMISSION_MAX_UTILIZATION
+        and type(value.get("poll_seconds")) is int
+        and value["poll_seconds"] == GPU_ADMISSION_POLL_SECONDS
+        and type(value.get("hold_seconds")) is int
+        and value["hold_seconds"] == GPU_ADMISSION_HOLD_SECONDS
+        and type(value.get("final_memory_free_mib")) is int
+        and value["final_memory_free_mib"] >= GPU_ADMISSION_MIN_FREE_MIB
+        and type(value.get("final_utilization_gpu_pct")) is int
+        and 0 <= value["final_utilization_gpu_pct"] <= GPU_ADMISSION_MAX_UTILIZATION,
+        "A35 GPU binding receipt does not match the guarded CLI, physical UUID, cuda:0, or admission threshold",
+    )
+    return value, record
+
+
+def _verify_stage_gpu_binding(stage: Mapping[str, Any], phase: str) -> dict[str, Any]:
+    context = stage.get("guard_context")
+    require(isinstance(context, Mapping), f"A35 {phase} stage lacks its guarded process identity")
+    device = stage.get("device")
+    value, record = _validate_gpu_binding_receipt(
+        stage.get("guard_output_dir", ""),
+        phase=phase,
+        guard_context=context,
+        payload_command_sha256=str(stage.get("payload_command_sha256", "")),
+        device=str(device),
+    )
+    require(stage.get("gpu_binding") == record,
+            f"A35 {phase} stage report does not bind its guard-owned GPU receipt")
+    return value
+
+
+def _resource_cli_identity() -> tuple[list[str], str]:
+    command = [sys.executable, sys.argv[0], *sys.argv[1:]]
+    return command, sha256_json(command)
 
 
 def exclusive_output_root(path: str | Path, *, external_root: str | Path = "/data1") -> Path:
@@ -1762,6 +2005,19 @@ def _verify_condition_train_val(bindings: Mapping[str, Any], data_path: Path, va
 def measure_phase(args) -> dict[str, Any]:
     """Scan every training query and measure exact and conservative GINE batches."""
     guard_context = validate_guard_context("measure")
+    require(args.device == "cuda:0", "A35 measurement must keep its immutable logical device cuda:0")
+    payload_command, payload_command_sha256 = _resource_cli_identity()
+    expected_gpu_uuid = os.environ.get("SPECEMBEDDING_EXPECTED_CUDA_UUID")
+    require(isinstance(expected_gpu_uuid, str) and expected_gpu_uuid.startswith("GPU-"),
+            "A35 measurement has no admitted physical GPU UUID")
+    _gpu_binding, gpu_binding_record = _validate_gpu_binding_receipt(
+        args.guard_output_dir,
+        phase="measure",
+        guard_context=guard_context,
+        payload_command_sha256=payload_command_sha256,
+        device=args.device,
+        expected_uuid=expected_gpu_uuid,
+    )
     run_root = Path(args.run_root).expanduser().resolve(strict=True)
     bindings, prepare_seal = _verify_prepare_binding(run_root)
     output_file = require_new_phase_file(_stage_file(run_root, "measure"))
@@ -1776,8 +2032,7 @@ def measure_phase(args) -> dict[str, Any]:
     workspace = _new_measure_workspace(args.guard_output_dir)
     _configure_runtime_dirs(workspace, "measure")
     progress_path = workspace / "progress" / "measure.json"
-    write_progress(progress_path, {"phase": "measure", "state": "running", "completed_queries": 0,
-                                   "expected_queries": EXPECTED_ELIGIBLE_COUNTS["train"]})
+    _write_measure_progress(progress_path, "measure_setup_started")
     started = time.monotonic()
     with bounded_deadline(args.deadline_seconds, maximum_seconds=7200, phase="measure"):
         import numpy as np
@@ -1791,7 +2046,7 @@ def measure_phase(args) -> dict[str, Any]:
         require(device_text in ("cuda:0", "cuda:1"), "A35 measurement requires an explicit cuda:0 or cuda:1 device")
         require(torch.cuda.is_available(), "A35 GPU resource measurement cannot fall back to CPU")
         device = torch.device(device_text)
-        torch.cuda.set_device(device)
+        _reset_cuda_peak_memory_tracking(torch, device)
         config, fulltrain, raw_counts, exclusions, tokenizer_config, settings = _config_values(
             Path(bindings["config_path"]),
         )
@@ -1850,6 +2105,18 @@ def measure_phase(args) -> dict[str, Any]:
         expected_sample_digest = hashlib.sha256()
         observed_sample_digest = hashlib.sha256()
         max_batch_shape = None
+        resource_stage_timings: dict[str, dict[str, Any]] = {}
+        train_scan_started = time.monotonic()
+        resource_stage_timings["train_scan"] = {
+            "state": "running",
+            "started_monotonic_seconds": train_scan_started,
+            "scope": RESOURCE_TIMING_SCOPES["train_scan"],
+        }
+        _write_measure_progress(
+            progress_path, "train_scan_started", completed_queries=0,
+            expected_queries=len(dataset), batches_scanned=0,
+            resource_stage_timings=resource_stage_timings,
+        )
         for batch in loader:
             expected_counts = _verify_natural_sampling_batch(
                 batch, candidate_index, expected_sample_digest, observed_sample_digest,
@@ -1882,10 +2149,11 @@ def measure_phase(args) -> dict[str, Any]:
             if len(first_batches) < 2:
                 first_batches.append(batch)
             if query_seen % 4096 == 0 or query_seen == len(dataset):
-                write_progress(progress_path, {
-                    "phase": "measure", "state": "running", "completed_queries": query_seen,
-                    "expected_queries": len(dataset), "batches_scanned": batches_seen,
-                })
+                _write_measure_progress(
+                    progress_path, "train_scan_running", completed_queries=query_seen,
+                    expected_queries=len(dataset), batches_scanned=batches_seen,
+                    resource_stage_timings=resource_stage_timings,
+                )
         require(bool(coverage.all()) and query_seen == EXPECTED_ELIGIBLE_COUNTS["train"],
                 "A35 resource scan did not visit every eligible training query exactly once")
         require(natural_queries_verified == query_seen
@@ -1901,6 +2169,19 @@ def measure_phase(args) -> dict[str, Any]:
                 "A35 training scan did not retain one positive graph per query")
         require(max_batch_shape is not None and shape_max.get("token_width", 100) == 100,
                 "A35 full training scan has no maximum-shape record")
+        train_scan_completed = time.monotonic()
+        resource_stage_timings["train_scan"] = {
+            "state": "complete",
+            "started_monotonic_seconds": train_scan_started,
+            "completed_monotonic_seconds": train_scan_completed,
+            "elapsed_seconds": train_scan_completed - train_scan_started,
+            "scope": RESOURCE_TIMING_SCOPES["train_scan"],
+        }
+        _write_measure_progress(
+            progress_path, "natural_scan_complete", completed_queries=query_seen,
+            expected_queries=query_seen, batches_scanned=batches_seen,
+            resource_stage_timings=resource_stage_timings,
+        )
 
         trainer._candidate_seen = torch.zeros(len(dataset), dtype=torch.long)
         trainer._candidate_counts = torch.zeros(len(dataset), dtype=torch.long)
@@ -1913,7 +2194,24 @@ def measure_phase(args) -> dict[str, Any]:
         trainer._partition_order_hash = hashlib.sha256()
         trainer._distillation_loss_sum = 0.0
         actual_step_losses = []
+        _write_measure_progress(
+            progress_path, "canonical_step_started", completed_queries=query_seen,
+            expected_queries=query_seen, batches_scanned=batches_seen,
+            resource_stage_timings=resource_stage_timings,
+        )
         for step, batch in enumerate(first_batches, 1):
+            step_key = f"canonical_step_{step}"
+            step_started = time.monotonic()
+            resource_stage_timings[step_key] = {
+                "state": "running",
+                "started_monotonic_seconds": step_started,
+                "scope": RESOURCE_TIMING_SCOPES[step_key],
+            }
+            _write_measure_progress(
+                progress_path, f"{step_key}_started", completed_queries=query_seen,
+                expected_queries=query_seen, batches_scanned=batches_seen,
+                resource_stage_timings=resource_stage_timings,
+            )
             optimizer.zero_grad(set_to_none=True)
             loss, query_count = trainer.training_batch_loss(batch)
             require(query_count == 128 and bool(torch.isfinite(loss)),
@@ -1924,11 +2222,42 @@ def measure_phase(args) -> dict[str, Any]:
             require(bool(torch.isfinite(torch.as_tensor(gradient_norm))),
                     "A35 canonical training step produced a non-finite gradient norm")
             actual_step_losses.append(float(loss.detach().cpu()))
+            torch.cuda.synchronize(device)
+            step_completed = time.monotonic()
+            resource_stage_timings[step_key] = {
+                "state": "complete",
+                "started_monotonic_seconds": step_started,
+                "completed_monotonic_seconds": step_completed,
+                "elapsed_seconds": step_completed - step_started,
+                "scope": RESOURCE_TIMING_SCOPES[step_key],
+            }
+            _write_measure_progress(
+                progress_path, f"{step_key}_complete", completed_queries=query_seen,
+                expected_queries=query_seen, batches_scanned=batches_seen,
+                resource_stage_timings=resource_stage_timings,
+            )
         require(len(actual_step_losses) == 2, "A35 canonical resource measurement did not perform two optimizer steps")
+        torch.cuda.synchronize(device)
+        _write_measure_progress(
+            progress_path, "canonical_step_complete", completed_queries=query_seen,
+            expected_queries=query_seen, batches_scanned=batches_seen,
+            resource_stage_timings=resource_stage_timings,
+        )
 
         shape_bounds = bindings["shape_bounds"]
         pressure_record = {"state": "pending", "reason": "No complete audited training-candidate graph-cache shape bound"}
         if shape_bounds.get("representative_graphs"):
+            pressure_started = time.monotonic()
+            resource_stage_timings["synthetic_pressure"] = {
+                "state": "running",
+                "started_monotonic_seconds": pressure_started,
+                "scope": RESOURCE_TIMING_SCOPES["synthetic_pressure"],
+            }
+            _write_measure_progress(
+                progress_path, "synthetic_pressure_started", completed_queries=query_seen,
+                expected_queries=query_seen, batches_scanned=batches_seen,
+                resource_stage_timings=resource_stage_timings,
+            )
             archive_path = Path(shape_bounds["representative_graphs"]["path"])
             from torch_geometric.data import Data
 
@@ -1950,17 +2279,62 @@ def measure_phase(args) -> dict[str, Any]:
                                   graph_size_features=size_features)
             model.train()
             pressure_record = _pressure_step(model, trainer, optimizer, first_batches[0], pressure_graph, device)
+            torch.cuda.synchronize(device)
             pressure_record["bound"] = {"max_nodes": max_nodes, "max_edges": max_edges,
                                          "training_cache_molecules": shape_bounds["sources"][0]["molecules"],
                                          "validation_cache_molecules": shape_bounds["sources"][1]["molecules"],
                                          "construction": "componentwise maximum nodes/edges; edge indices reduced modulo max_nodes"}
             del pressure_graph
+            pressure_completed = time.monotonic()
+            resource_stage_timings["synthetic_pressure"] = {
+                "state": "complete",
+                "started_monotonic_seconds": pressure_started,
+                "completed_monotonic_seconds": pressure_completed,
+                "elapsed_seconds": pressure_completed - pressure_started,
+                "scope": RESOURCE_TIMING_SCOPES["synthetic_pressure"],
+            }
+            _write_measure_progress(
+                progress_path, "synthetic_pressure_complete", completed_queries=query_seen,
+                expected_queries=query_seen, batches_scanned=batches_seen,
+                resource_stage_timings=resource_stage_timings,
+            )
+        else:
+            _write_measure_progress(
+                progress_path, "synthetic_pressure_unavailable", completed_queries=query_seen,
+                expected_queries=query_seen, batches_scanned=batches_seen,
+                resource_stage_timings=resource_stage_timings,
+            )
 
         # Round-trip only a resource-probe state dict; it carries no selection,
         # optimizer, epoch, or reusable formal checkpoint metadata.
         state_path = run_root / "artifacts" / "resource_only_model_state.pt"
+        reload_started = time.monotonic()
+        resource_stage_timings["save_reload"] = {
+            "state": "running",
+            "started_monotonic_seconds": reload_started,
+            "scope": RESOURCE_TIMING_SCOPES["save_reload"],
+        }
+        _write_measure_progress(
+            progress_path, "save_reload_started", completed_queries=query_seen,
+            expected_queries=query_seen, batches_scanned=batches_seen,
+            resource_stage_timings=resource_stage_timings,
+        )
         resource_model_state = _roundtrip_resource_model_state(model, state_path)
         torch.cuda.synchronize(device)
+        reload_completed = time.monotonic()
+        resource_stage_timings["save_reload"] = {
+            "state": "complete",
+            "started_monotonic_seconds": reload_started,
+            "completed_monotonic_seconds": reload_completed,
+            "elapsed_seconds": reload_completed - reload_started,
+            "scope": RESOURCE_TIMING_SCOPES["save_reload"],
+        }
+        _write_measure_progress(
+            progress_path, "save_reload_complete", completed_queries=query_seen,
+            expected_queries=query_seen, batches_scanned=batches_seen,
+            resource_stage_timings=resource_stage_timings,
+        )
+        cuda_memory = _cuda_memory_report(torch, device)
         elapsed = time.monotonic() - started
         report = {
             "schema": SCHEMA,
@@ -1970,13 +2344,18 @@ def measure_phase(args) -> dict[str, Any]:
             "guard_output_dir": str(Path(args.guard_output_dir).expanduser().resolve()),
             "resource_workspace": str(workspace),
             "guard_context": guard_context,
-            "payload_command": [sys.executable, sys.argv[0], *sys.argv[1:]],
-            "payload_command_sha256": sha256_json([sys.executable, sys.argv[0], *sys.argv[1:]]),
+            "payload_command": payload_command,
+            "payload_command_sha256": payload_command_sha256,
+            "gpu_binding": gpu_binding_record,
             "preflight": preflight_receipt,
             "runtime_recipe_binding": runtime_recipe_binding,
             "preflight_bindings": preflight["binding_check"],
             "device": str(device),
             "device_name": torch.cuda.get_device_name(device),
+            "gpu_memory": cuda_memory,
+            "resource_stage_timings": resource_stage_timings,
+            "resource_timing_scopes": dict(RESOURCE_TIMING_SCOPES),
+            "canonical_optimizer_step_scope": CANONICAL_STEP_TIMING_SCOPE,
             "loader_protocol": LOADER_PROTOCOL,
             "sampler": sampler_binding,
             "train_scan": {
@@ -2060,19 +2439,40 @@ def measure_phase(args) -> dict[str, Any]:
         write_json_exclusive(output_file, report)
         write_progress(progress_path, {"phase": "measure", "state": "complete",
                                        "completed_queries": query_seen, "expected_queries": query_seen,
-                                       "batches_scanned": batches_seen})
+                                       "batches_scanned": batches_seen,
+                                       "resource_stage_timings": resource_stage_timings,
+                                       "resource_timing_scopes": dict(RESOURCE_TIMING_SCOPES)})
         return report
 
 
 def full_validation_phase(args) -> dict[str, Any]:
     """Freshly encode every validation molecule/query without writing ranks or scores."""
     guard_context = validate_guard_context("full-validation")
+    require(args.device == "cuda:0", "A35 full validation must keep its immutable logical device cuda:0")
+    payload_command, payload_command_sha256 = _resource_cli_identity()
+    expected_gpu_uuid = os.environ.get("SPECEMBEDDING_EXPECTED_CUDA_UUID")
+    require(isinstance(expected_gpu_uuid, str) and expected_gpu_uuid.startswith("GPU-"),
+            "A35 full validation has no admitted physical GPU UUID")
+    current_gpu_binding, gpu_binding_record = _validate_gpu_binding_receipt(
+        args.guard_output_dir,
+        phase="full-validation",
+        guard_context=guard_context,
+        payload_command_sha256=payload_command_sha256,
+        device=args.device,
+        expected_uuid=expected_gpu_uuid,
+    )
     run_root = Path(args.run_root).expanduser().resolve(strict=True)
     bindings, _ = _verify_prepare_binding(run_root)
     measure_report, _measure_seal = _verify_sealed_phase(run_root, "measure")
     require(measure_report.get("state") == "complete"
             and measure_report.get("resource_model_state", {}).get("promotable") is False,
             "A35 measure phase has no complete resource-only model state")
+    measure_gpu_binding = _verify_stage_gpu_binding(measure_report, "measure")
+    require(
+        measure_gpu_binding["physical_index"] == current_gpu_binding["physical_index"]
+        and measure_gpu_binding["physical_uuid"] == current_gpu_binding["physical_uuid"],
+        "A35 measure and full validation must use the same admitted physical GPU UUID",
+    )
     output_file = require_new_phase_file(_stage_file(run_root, "full-validation"))
     require(not (run_root / "runtime" / "full-validation").exists(),
             "Full-validation runtime directory already exists")
@@ -2094,7 +2494,7 @@ def full_validation_phase(args) -> dict[str, Any]:
                 "A35 complete validation requires an explicit cuda:0 or cuda:1 device")
         require(torch.cuda.is_available(), "A35 full validation cannot fall back to CPU")
         device = torch.device(args.device)
-        torch.cuda.set_device(device)
+        _reset_cuda_peak_memory_tracking(torch, device)
         preflight_receipt, preflight = _load_preflight(
             Path(args.preflight_manifest).expanduser().resolve(strict=True), bindings,
         )
@@ -2145,7 +2545,7 @@ def full_validation_phase(args) -> dict[str, Any]:
         require(validation_index["raw_query_indices"] == list(range(EXPECTED_RAW_COUNTS["val"]))
                 or len(validation_index["raw_query_indices"]) == EXPECTED_ELIGIBLE_COUNTS["val"],
                 "A35 complete validation query-order audit is invalid")
-        torch.cuda.synchronize(device)
+        cuda_memory = _cuda_memory_report(torch, device)
         elapsed = time.monotonic() - started
         report = {
             "schema": SCHEMA,
@@ -2154,11 +2554,13 @@ def full_validation_phase(args) -> dict[str, Any]:
             "run_root": str(run_root),
             "guard_output_dir": str(Path(args.guard_output_dir).expanduser().resolve()),
             "guard_context": guard_context,
-            "payload_command": [sys.executable, sys.argv[0], *sys.argv[1:]],
-            "payload_command_sha256": sha256_json([sys.executable, sys.argv[0], *sys.argv[1:]]),
+            "payload_command": payload_command,
+            "payload_command_sha256": payload_command_sha256,
+            "gpu_binding": gpu_binding_record,
             "preflight": preflight_receipt,
             "runtime_recipe_binding": runtime_recipe_binding,
             "device": str(device),
+            "gpu_memory": cuda_memory,
             "eligible_queries": len(validation_index["raw_query_indices"]),
             "expected_eligible_queries": EXPECTED_ELIGIBLE_COUNTS["val"],
             "molecules_freshly_encoded": len(validation_index["mol_smiles"]),
@@ -2352,6 +2754,7 @@ def _verify_sealed_phase(
 
     if phase in ("measure", "full-validation"):
         _verify_stage_preflight(stage, _read_json_object(root / "bindings.json", "A35 prepare bindings"))
+        _verify_stage_gpu_binding(stage, phase)
     return stage, seal
 
 
@@ -2545,7 +2948,11 @@ def audit_resource_only(args) -> dict[str, Any]:
             "deadline_binding": deadline_binding,
             "runtime_recipe_binding": stage.get("runtime_recipe_binding"),
         }
+        if phase in ("measure", "full-validation"):
+            phase_reports[phase]["gpu_binding"] = _verify_stage_gpu_binding(stage, phase)
+            phase_reports[phase]["gpu_binding_receipt"] = dict(stage["gpu_binding"])
     runtime_recipe_ok = False
+    same_physical_gpu = False
     if "measure" not in missing and "full-validation" not in missing:
         measure_binding = phase_reports["measure"].get("runtime_recipe_binding")
         validation_binding = phase_reports["full-validation"].get("runtime_recipe_binding")
@@ -2553,9 +2960,44 @@ def audit_resource_only(args) -> dict[str, Any]:
                 "A35 GPU phase reports lack exact runtime recipe bindings")
         _require_same_preflight_recipe(measure_binding, validation_binding)
         runtime_recipe_ok = True
+        measure_gpu = phase_reports["measure"].get("gpu_binding")
+        validation_gpu = phase_reports["full-validation"].get("gpu_binding")
+        same_physical_gpu = (
+            isinstance(measure_gpu, Mapping)
+            and isinstance(validation_gpu, Mapping)
+            and measure_gpu.get("physical_index") == validation_gpu.get("physical_index")
+            and measure_gpu.get("physical_uuid") == validation_gpu.get("physical_uuid")
+            and measure_gpu.get("logical_device") == validation_gpu.get("logical_device") == "cuda:0"
+            and measure_gpu.get("min_free_mib") == validation_gpu.get("min_free_mib")
+                == GPU_ADMISSION_MIN_FREE_MIB
+        )
+    gpu_binding = None
+    if same_physical_gpu:
+        measure_gpu = phase_reports["measure"]["gpu_binding"]
+        gpu_binding = {
+            "state": "verified_same_physical_gpu",
+            "physical_index": measure_gpu["physical_index"],
+            "gpu_uuid": measure_gpu["physical_uuid"],
+            "logical_device": measure_gpu["logical_device"],
+            "min_free_mib": measure_gpu["min_free_mib"],
+            "measure_receipt": phase_reports["measure"]["gpu_binding_receipt"],
+            "full_validation_receipt": phase_reports["full-validation"]["gpu_binding_receipt"],
+        }
     measure = _read_json_object(_stage_file(run_root, "measure"), "A35 measure phase") if "measure" not in missing else {}
     full_validation = (_read_json_object(_stage_file(run_root, "full-validation"), "A35 full validation phase")
                        if "full-validation" not in missing else {})
+    measure_gpu_memory_ok = _valid_cuda_memory_report(measure.get("gpu_memory"))
+    validation_gpu_memory_ok = _valid_cuda_memory_report(full_validation.get("gpu_memory"))
+    measure_resource_timings_ok = (
+        _valid_resource_stage_timings(
+            measure.get("resource_stage_timings"), measure.get("resource_timing_scopes"),
+        )
+        and measure.get("canonical_optimizer_step_scope") == CANONICAL_STEP_TIMING_SCOPE
+    )
+    phase_elapsed_ok = (
+        _valid_elapsed_seconds(measure.get("elapsed_seconds"))
+        and _valid_elapsed_seconds(full_validation.get("elapsed_seconds"))
+    )
     shape_ok = (
         measure.get("shape_bounds", {}).get("coverage") ==
         "complete training candidate graph cache plus complete validation graph cache"
@@ -2586,7 +3028,11 @@ def audit_resource_only(args) -> dict[str, Any]:
         and full_validation.get("test_evaluated") is False
     )
     deadlines_ok = not missing_deadlines
-    passed = not missing and deadlines_ok and runtime_recipe_ok and shape_ok and train_scan_ok and validation_ok
+    passed = (
+        not missing and deadlines_ok and runtime_recipe_ok and same_physical_gpu
+        and measure_gpu_memory_ok and validation_gpu_memory_ok and measure_resource_timings_ok
+        and phase_elapsed_ok and shape_ok and train_scan_ok and validation_ok
+    )
     report = {
         "schema": SCHEMA,
         "state": "complete_resource_only_audit" if not missing and deadlines_ok else "incomplete_resource_only_audit",
@@ -2598,6 +3044,11 @@ def audit_resource_only(args) -> dict[str, Any]:
         "checks": {
             "identity_bound_external_deadline_for_every_heavy_phase": deadlines_ok,
             "same_revalidated_preflight_and_runtime_recipe_for_gpu_phases": runtime_recipe_ok,
+            "same_guarded_physical_gpu_uuid_for_both_gpu_phases": same_physical_gpu,
+            "measure_cuda_allocator_peaks_and_device_memory_sample_valid": measure_gpu_memory_ok,
+            "full_validation_cuda_allocator_peaks_and_device_memory_sample_valid": validation_gpu_memory_ok,
+            "measure_monotonic_resource_stage_timings_valid": measure_resource_timings_ok,
+            "measure_and_full_validation_elapsed_seconds_valid": phase_elapsed_ok,
             "complete_training_query_natural_sampler_evidence_and_two_canonical_steps": train_scan_ok,
             "complete_candidate_and_validation_shape_upper_bound_with_pressure": shape_ok,
             "complete_19423_query_fresh_validation": validation_ok,
@@ -2607,6 +3058,11 @@ def audit_resource_only(args) -> dict[str, Any]:
                 (not missing, f"Unsealed/missing phases: {missing}"),
                 (deadlines_ok, f"Missing/invalid identity-bound external deadline receipts: {missing_deadlines}"),
                 (runtime_recipe_ok, "Measure and full-validation do not share the same revalidated preflight/runtime recipe/device"),
+                (same_physical_gpu, "Measure and full-validation did not bind the same physical GPU index and UUID"),
+                (measure_gpu_memory_ok, "Measure phase lacks a numerically valid PyTorch allocator peak and device-wide current-memory sample"),
+                (validation_gpu_memory_ok, "Full validation lacks a numerically valid PyTorch allocator peak and device-wide current-memory sample"),
+                (measure_resource_timings_ok, "Measure phase lacks valid monotonic scan/step/pressure/save-reload timings or step-scope limits"),
+                (phase_elapsed_ok, "Measure or full-validation phase elapsed time is missing or invalid"),
                 (train_scan_ok, "Full train scan, budget-16 natural sampler evidence, two natural batch128 steps, or strict state roundtrip incomplete"),
                 (shape_ok, "Complete graph-cache maximum shape proof and conservative pressure are missing"),
                 (validation_ok, "Full fresh 19,423-query validation is incomplete or selection outputs exist"),
@@ -2632,6 +3088,8 @@ def audit_resource_only(args) -> dict[str, Any]:
         "bindings_sha256": sha256_file(run_root / "bindings.json"),
         "generated_at_epoch_seconds": time.time(),
     }
+    if gpu_binding is not None:
+        report["gpu_binding"] = gpu_binding
     write_json_exclusive(output, report)
     return report
 

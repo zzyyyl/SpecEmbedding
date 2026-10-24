@@ -22,6 +22,12 @@ ADMISSION_SCHEMA = "a35-gpu-stage-admission-v1"
 BASELINE_SCHEMA = "a35-baseline-validation-audit-v1"
 RUNTIME_SCHEMA = "a35-single-gpu-stage-runtime-v1"
 RESOURCE_SCHEMA = "a35-ce-resource-probe-v1"
+GPU_BINDING_SCHEMA = "a35-gpu-binding-v1"
+GPU_BINDING_FIELDS = {
+    "schema", "phase", "pid", "starttime", "resource_cli_sha256", "physical_index",
+    "physical_uuid", "logical_device", "min_free_mib", "max_utilization", "poll_seconds",
+    "hold_seconds", "final_memory_free_mib", "final_utilization_gpu_pct",
+}
 SCIENTIFIC_COMMIT = "c2a4371bdc90df056b00ebbf929dba95ffe119e5"
 STAGES = ("baseline_validation", "alignment42")
 MEMORY_FIELDS = (
@@ -196,7 +202,126 @@ def _file_record(value: Any, label: str) -> tuple[Path, str]:
     return path, digest
 
 
-def _validate_resource_audit(record: Any) -> tuple[Path, str, dict[str, Any]]:
+def _json_file_record(value: Any, label: str) -> tuple[Path, str, dict[str, Any]]:
+    if not isinstance(value, Mapping) or set(value) != {"path", "bytes", "sha256"}:
+        raise StageDispatchError(f"{label} must contain exactly path, bytes, and sha256")
+    path = _resolve_regular(value["path"], f"{label}.path", directory=False)
+    if value["path"] != str(path):
+        raise StageDispatchError(f"{label}.path must be canonical: {path}")
+    if type(value["bytes"]) is not int or value["bytes"] <= 0:
+        raise StageDispatchError(f"{label}.bytes must be a positive integer")
+    digest = _require_digest(value["sha256"], f"{label}.sha256")
+    try:
+        size_before = path.stat().st_size
+    except OSError as error:
+        raise StageDispatchError(f"Cannot inspect {label}: {path}: {error}") from error
+    if size_before > MAX_JSON_BYTES:
+        raise StageDispatchError(f"{label} exceeds the bounded JSON size: {path}")
+    if size_before != value["bytes"]:
+        raise StageDispatchError(f"{label} byte count changed: {path}")
+    if _sha256_file(path) != digest:
+        raise StageDispatchError(f"{label} SHA-256 changed: {path}")
+    if path.stat().st_size != size_before:
+        raise StageDispatchError(f"{label} changed while being verified: {path}")
+    return path, digest, {"path": str(path), "bytes": size_before, "sha256": digest}
+
+
+def _validate_resource_gpu_binding(
+    audit_path: Path,
+    audit: Mapping[str, Any],
+    gpu_admission: Mapping[str, Any],
+) -> None:
+    aggregate = audit.get("gpu_binding")
+    aggregate_fields = {
+        "state", "physical_index", "gpu_uuid", "logical_device", "min_free_mib",
+        "measure_receipt", "full_validation_receipt",
+    }
+    if not isinstance(aggregate, Mapping) or set(aggregate) != aggregate_fields:
+        raise StageDispatchError("A35 resource audit lacks the exact GPU binding aggregate")
+    if (type(aggregate.get("physical_index")) is not int
+            or type(aggregate.get("min_free_mib")) is not int):
+        raise StageDispatchError("A35 resource audit GPU identity fields must be integers")
+    expected_identity = {
+        "state": "verified_same_physical_gpu",
+        "physical_index": gpu_admission["physical_index"],
+        "gpu_uuid": gpu_admission["gpu_uuid"],
+        "logical_device": "cuda:0",
+        "min_free_mib": gpu_admission["min_free_mib"],
+    }
+    if any(aggregate.get(key) != value for key, value in expected_identity.items()):
+        raise StageDispatchError("A35 resource audit GPU binding differs from root GPU admission")
+
+    phase_receipts = audit.get("phase_receipts")
+    if not isinstance(phase_receipts, Mapping):
+        raise StageDispatchError("A35 resource audit lacks phase report bindings")
+    for phase, aggregate_record_name in (
+        ("measure", "measure_receipt"),
+        ("full-validation", "full_validation_receipt"),
+    ):
+        phase_entry = phase_receipts.get(phase)
+        stage_record = phase_entry.get("stage") if isinstance(phase_entry, Mapping) else None
+        stage_path, _, _ = _json_file_record(
+            stage_record, f"A35 {phase} stage report",
+        )
+        expected_stage_path = audit_path.parent / "phases" / f"{phase}.json"
+        if stage_path != expected_stage_path:
+            raise StageDispatchError(f"A35 {phase} stage report is outside its canonical phase path")
+        stage_report = _read_json(stage_path, f"A35 {phase} stage report")
+        if stage_report.get("state") != "complete" or stage_report.get("phase") != phase:
+            raise StageDispatchError(f"A35 {phase} stage report is incomplete or mislabelled")
+
+        aggregate_record = aggregate.get(aggregate_record_name)
+        binding_path, _, normalized_binding_record = _json_file_record(
+            aggregate_record, f"A35 {phase} GPU binding receipt",
+        )
+        if binding_path.name != "gpu_binding.json":
+            raise StageDispatchError(f"A35 {phase} GPU receipt has a noncanonical filename")
+        if stage_report.get("gpu_binding") != normalized_binding_record:
+            raise StageDispatchError(f"A35 {phase} stage report does not bind its GPU receipt")
+        receipt = _read_json(binding_path, f"A35 {phase} GPU binding receipt")
+        if set(receipt) != GPU_BINDING_FIELDS or receipt.get("schema") != GPU_BINDING_SCHEMA:
+            raise StageDispatchError(f"A35 {phase} GPU binding receipt fields or schema are invalid")
+        context = stage_report.get("guard_context")
+        if not isinstance(context, Mapping):
+            raise StageDispatchError(f"A35 {phase} stage report lacks guard identity")
+        if type(context.get("pid")) is not int or type(context.get("starttime")) is not int:
+            raise StageDispatchError(f"A35 {phase} stage report guard identity is invalid")
+        if (receipt.get("phase") != phase
+                or type(receipt.get("pid")) is not int or receipt["pid"] <= 0
+                or type(receipt.get("starttime")) is not int or receipt["starttime"] <= 0
+                or receipt.get("pid") != context.get("pid")
+                or receipt.get("starttime") != context.get("starttime")):
+            raise StageDispatchError(f"A35 {phase} GPU receipt differs from its guard identity")
+        for field in (
+            "physical_index", "min_free_mib", "max_utilization", "poll_seconds", "hold_seconds",
+            "final_memory_free_mib", "final_utilization_gpu_pct",
+        ):
+            if type(receipt.get(field)) is not int:
+                raise StageDispatchError(f"A35 {phase} GPU receipt {field} must be an integer")
+        cli_digest = _require_digest(receipt.get("resource_cli_sha256"), f"A35 {phase} resource CLI SHA")
+        if cli_digest != _require_digest(
+            stage_report.get("payload_command_sha256"), f"A35 {phase} stage CLI SHA",
+        ):
+            raise StageDispatchError(f"A35 {phase} GPU receipt differs from its resource CLI")
+        if (receipt.get("physical_index") != expected_identity["physical_index"]
+                or receipt.get("physical_uuid") != expected_identity["gpu_uuid"]
+                or receipt.get("logical_device") != "cuda:0"
+                or receipt.get("min_free_mib") != gpu_admission["min_free_mib"]
+                or receipt.get("max_utilization") != gpu_admission["max_utilization"]
+                or receipt.get("poll_seconds") != gpu_admission["poll_seconds"]
+                or receipt.get("hold_seconds") != gpu_admission["hold_seconds"]):
+            raise StageDispatchError(f"A35 {phase} GPU receipt differs from root-admitted GPU identity or thresholds")
+        memory_free = receipt.get("final_memory_free_mib")
+        utilization = receipt.get("final_utilization_gpu_pct")
+        if (type(memory_free) is not int or memory_free < gpu_admission["min_free_mib"]
+                or type(utilization) is not int or not 0 <= utilization <= gpu_admission["max_utilization"]):
+            raise StageDispatchError(f"A35 {phase} final GPU sample is outside admitted thresholds")
+
+
+def _validate_resource_audit(
+    record: Any,
+    gpu_admission: Mapping[str, Any],
+) -> tuple[Path, str, dict[str, Any]]:
     path, digest = _file_record(record, "resource_audit")
     audit = _read_json(path, "A35 resource-only audit")
     if (audit.get("schema") != RESOURCE_SCHEMA
@@ -217,6 +342,7 @@ def _validate_resource_audit(record: Any) -> tuple[Path, str, dict[str, Any]]:
     )
     if any(scope.get(key) is not False for key in forbidden_true):
         raise StageDispatchError("A35 resource-only audit scope contains a formal or test action")
+    _validate_resource_gpu_binding(path, audit, gpu_admission)
     return path, digest, audit
 
 
@@ -251,8 +377,8 @@ def _validate_gpu_admission(value: Any) -> dict[str, Any]:
     fields = {"physical_index", "gpu_uuid", "min_free_mib", "max_utilization", "poll_seconds", "hold_seconds"}
     if not isinstance(value, Mapping) or set(value) != fields:
         raise StageDispatchError("Admission GPU thresholds are incomplete")
-    if type(value["physical_index"]) is not int or value["physical_index"] != 0:
-        raise StageDispatchError("A35 stage dispatcher is restricted to physical GPU 0")
+    if type(value["physical_index"]) is not int or value["physical_index"] not in (0, 1):
+        raise StageDispatchError("A35 stage dispatcher supports only physical GPU 0 or 1")
     if not isinstance(value["gpu_uuid"], str) or re.fullmatch(r"GPU-[A-Fa-f0-9-]+", value["gpu_uuid"]) is None:
         raise StageDispatchError("Admission GPU UUID is invalid")
     for field in ("min_free_mib", "poll_seconds"):
@@ -263,6 +389,22 @@ def _validate_gpu_admission(value: Any) -> dict[str, Any]:
     if type(value["hold_seconds"]) is not int or value["hold_seconds"] < 0:
         raise StageDispatchError("Admission hold_seconds must be nonnegative")
     return dict(value)
+
+
+def _resolve_gpu_transport(
+    gpu_inventory: Callable[[], Mapping[int, str]],
+    gpu_admission: Mapping[str, Any],
+) -> tuple[int, str, dict[str, str]]:
+    """Bind the physical transport index to the root-admitted UUID."""
+
+    physical_index = gpu_admission["physical_index"]
+    gpu_uuid = gpu_admission["gpu_uuid"]
+    inventory = gpu_inventory()
+    if inventory.get(physical_index) != gpu_uuid:
+        raise StageDispatchError(
+            f"Physical GPU {physical_index} no longer matches the root-admitted UUID"
+        )
+    return physical_index, gpu_uuid, {str(physical_index): gpu_uuid}
 
 
 def _argv_flag(argv: Sequence[str], flag: str) -> str:
@@ -525,7 +667,9 @@ def validate_stage_request(
     manifest = _read_json(manifest_path, "v1.5 stage manifest")
     if (manifest.get("git_commit") != SCIENTIFIC_COMMIT
             or manifest.get("device") != "cuda:0" or manifest.get("gpu") != 0):
-        raise StageDispatchError("Manifest is not the fixed A35 scientific source / physical GPU 0 run")
+        raise StageDispatchError(
+            "Manifest differs from the fixed A35 scientific source or original planned physical GPU 0 / cuda:0"
+        )
     admission_path = _resolve_regular(request.admission_path, "GPU admission receipt", directory=False)
     admission_sha = _require_digest(request.admission_sha256, "GPU admission receipt SHA")
     if _sha256_file(admission_path) != admission_sha:
@@ -573,8 +717,10 @@ def validate_stage_request(
         raise StageDispatchError("Scientific source is not the clean manifest-bound worktree")
 
     _validate_budget(admission.get("memory_budget"))
-    _validate_gpu_admission(admission.get("gpu_admission"))
-    resource_path, resource_sha, resource_audit = _validate_resource_audit(admission.get("resource_audit"))
+    gpu_admission = _validate_gpu_admission(admission.get("gpu_admission"))
+    resource_path, resource_sha, resource_audit = _validate_resource_audit(
+        admission.get("resource_audit"), gpu_admission,
+    )
     equivalence_path, equivalence_sha, equivalence = _validate_compute_equivalence(admission.get("compute_equivalence"))
     runtime_config_path = run_root / "runtime_params.yaml"
     if runtime_config_path.is_symlink() or not runtime_config_path.is_file():
@@ -818,9 +964,12 @@ def _verify_live(
     for phase, (path, digest) in binding.cpu_receipts.items():
         if _sha256_file(path) != digest:
             raise StageDispatchError(f"CPU import receipt changed during dispatch: {phase}")
-    for record_name in ("resource_audit", "compute_equivalence"):
-        record = binding.admission[record_name]
-        _file_record(record, record_name)
+    resource_record = binding.admission["resource_audit"]
+    _validate_resource_audit(
+        resource_record,
+        _validate_gpu_admission(binding.admission.get("gpu_admission")),
+    )
+    _file_record(binding.admission["compute_equivalence"], "compute_equivalence")
     if binding.baseline_receipt is not None:
         if request_baseline := binding.request.baseline_receipt_path:
             if _sha256_file(request_baseline) != binding.baseline_receipt_sha256:
@@ -909,6 +1058,8 @@ def _record_base(binding: StageBinding, state: str) -> dict[str, Any]:
             "root": str(binding.scientific_root),
             "git_commit": binding.manifest.get("git_commit"),
         },
+        "original_planned_physical_index": binding.manifest.get("gpu"),
+        "logical_device": binding.manifest.get("device"),
         "dispatcher_source": {"root": str(binding.dispatcher_root), "git_commit": binding.dispatcher_commit},
         "stage_command_sha256": binding.stage_command_sha256,
         "stage_output": str(binding.stage_output),
@@ -1012,11 +1163,9 @@ def run_stage(
 
         gpu_api = dict(_gpu_api() if api is None else api)
         settings = type("GPUThresholds", (), binding.admission["gpu_admission"])()
-        gpu_uuid = settings.gpu_uuid
-        pinned = {"0": gpu_uuid}
-        inventory = gpu_api["gpu_inventory"]()
-        if inventory.get(0) != gpu_uuid:
-            raise StageDispatchError("Physical GPU 0 no longer matches the root-admitted UUID")
+        physical_gpu_index, gpu_uuid, pinned = _resolve_gpu_transport(
+            gpu_api["gpu_inventory"], binding.admission["gpu_admission"],
+        )
         owner = {
             "runner": "run_a35_gpu_stage",
             "stage": request.stage,
@@ -1034,12 +1183,15 @@ def run_stage(
                 raise StageDispatchError("Host MemAvailable fell below the registered minimum while awaiting GPU")
 
         claim, gpu_state = gpu_api["wait_for_stage_gpu_claim"](
-            [0], settings, pinned, Path("/data1/zyl/SpecEmbedding/audits/gpu_claims"), owner,
+            [physical_gpu_index], settings, pinned, Path("/data1/zyl/SpecEmbedding/audits/gpu_claims"), owner,
             wait_for_any_gpu_fn=gpu_api["wait_for_any_gpu"],
             snapshot_fn=gpu_api["gpu_snapshot"],
             before_dispatch=before_dispatch,
         )
-        claim_state = {"state": "claimed", "gpu_index": 0, "gpu_uuid": gpu_uuid, "path": str(claim.path)}
+        claim_state = {
+            "state": "claimed", "gpu_index": physical_gpu_index, "gpu_uuid": gpu_uuid,
+            "path": str(claim.path),
+        }
         _verify_live(binding, before_start=True, git_identity=git_identity)
         guard_argv, guard_payload, stage_argv = _guard_commands(binding)
         child_env = _child_environment(binding, gpu_uuid)
@@ -1061,7 +1213,7 @@ def run_stage(
         claim.write({
             **owner,
             "state": "running_guarded_stage",
-            "gpu_index": 0,
+            "gpu_index": physical_gpu_index,
             "gpu_uuid": gpu_uuid,
             "supervisor_pid": process.pid,
             "supervisor_starttime": supervisor_identity["starttime"],
@@ -1082,16 +1234,19 @@ def run_stage(
             "starttime": payload_identity["starttime"],
             "exit_code": guard_receipt["payload_exit_code"],
         }
-        claim.release({**owner, "state": "released_after_guard_cleanup", "gpu_index": 0, "gpu_uuid": gpu_uuid,
+        claim.release({**owner, "state": "released_after_guard_cleanup", "gpu_index": physical_gpu_index,
+                       "gpu_uuid": gpu_uuid,
                        "supervisor_pid": process.pid, "supervisor_exit_code": supervisor_exit})
-        claim_state = {"state": "released_after_guard_cleanup", "gpu_index": 0, "gpu_uuid": gpu_uuid}
+        claim_state = {
+            "state": "released_after_guard_cleanup", "gpu_index": physical_gpu_index, "gpu_uuid": gpu_uuid,
+        }
         result = _record_base(binding, "guard_completed")
         result.update({
             "started_at": started_record["started_at"],
             "completed_at": _utc_now(),
             "elapsed_seconds": round(time.monotonic() - start_time, 3),
             "admission": {
-                "gpu_index": 0,
+                "gpu_index": physical_gpu_index,
                 "gpu_uuid": gpu_uuid,
                 "observed_state": dict(gpu_state),
                 "thresholds": dict(binding.admission["gpu_admission"]),
@@ -1118,7 +1273,9 @@ def run_stage(
                 "guards_intact": guard_receipt["guards_intact"],
                 "training_completion_claim": False,
             },
-            "claim": {"state": "released_after_guard_cleanup", "gpu_index": 0, "gpu_uuid": gpu_uuid},
+            "claim": {
+                "state": "released_after_guard_cleanup", "gpu_index": physical_gpu_index, "gpu_uuid": gpu_uuid,
+            },
             "stage_audit": "pending_root_scientific_audit",
         })
         _write_receipt(result_path, result)
@@ -1128,7 +1285,7 @@ def run_stage(
             if process is None:
                 claim.release({"runner": "run_a35_gpu_stage", "stage": request.stage,
                                "state": "released_before_child", "error": repr(error)[:1000]})
-                claim_state = {"state": "released_before_child", "gpu_index": 0}
+                claim_state = {"state": "released_before_child", "gpu_index": physical_gpu_index}
             else:
                 outcome = gpu_api["settle_controller_failure"](claim, process, {
                     "runner": "run_a35_gpu_stage", "stage": request.stage,

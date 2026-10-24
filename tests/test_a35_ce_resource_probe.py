@@ -658,7 +658,77 @@ def _synthetic_deadline(root, phase, stage, guard_dir, guard):
     return path
 
 
-def _synthetic_sealed_phase(root, phase, *, bindings_record=None, runtime_binding=None, deadline=False, extras=None):
+def _synthetic_gpu_binding(guard_dir, phase, pid, starttime, command_sha, *, physical_index=0):
+    value = {
+        "schema": probe.GPU_BINDING_SCHEMA,
+        "phase": phase,
+        "pid": pid,
+        "starttime": starttime,
+        "resource_cli_sha256": command_sha,
+        "physical_index": physical_index,
+        "physical_uuid": f"GPU-synthetic-{physical_index}",
+        "logical_device": "cuda:0",
+        "min_free_mib": probe.GPU_ADMISSION_MIN_FREE_MIB,
+        "max_utilization": probe.GPU_ADMISSION_MAX_UTILIZATION,
+        "poll_seconds": probe.GPU_ADMISSION_POLL_SECONDS,
+        "hold_seconds": probe.GPU_ADMISSION_HOLD_SECONDS,
+        "final_memory_free_mib": 24206,
+        "final_utilization_gpu_pct": 0,
+    }
+    return probe.write_json_exclusive(guard_dir / "gpu_binding.json", value)
+
+
+def _synthetic_cuda_memory_report():
+    return {
+        "schema": probe.CUDA_MEMORY_REPORT_SCHEMA,
+        "torch_allocator": {
+            "allocated_current_bytes": 4 * probe.GIB,
+            "allocated_peak_bytes": 5 * probe.GIB,
+            "reserved_current_bytes": 5 * probe.GIB,
+            "reserved_peak_bytes": 6 * probe.GIB,
+            "scope": "current_process_since_phase_start_peak_reset",
+        },
+        "device_sample": {
+            "free_bytes": 8 * probe.GIB,
+            "total_bytes": 16 * probe.GIB,
+            "used_bytes": 8 * probe.GIB,
+            "sampled_at_monotonic_seconds": 1000.5,
+            "scope": "point_in_time_device_wide_after_phase_end_synchronization",
+        },
+        "interpretation": {
+            "torch_allocator_is_current_process": True,
+            "peak_stats_reset_immediately_after_set_device": True,
+            "device_sample_is_phase_peak": False,
+            "device_sample_may_include_other_processes": True,
+            "device_sample_includes_non_torch_allocations": True,
+        },
+    }
+
+
+def _synthetic_resource_stage_timings():
+    intervals = {
+        "train_scan": (100.0, 200.0),
+        "canonical_step_1": (200.0, 202.0),
+        "canonical_step_2": (202.0, 204.0),
+        "synthetic_pressure": (204.0, 210.0),
+        "save_reload": (210.0, 211.0),
+    }
+    return {
+        key: {
+            "state": "complete",
+            "started_monotonic_seconds": started,
+            "completed_monotonic_seconds": completed,
+            "elapsed_seconds": completed - started,
+            "scope": probe.RESOURCE_TIMING_SCOPES[key],
+        }
+        for key, (started, completed) in intervals.items()
+    }
+
+
+def _synthetic_sealed_phase(
+    root, phase, *, bindings_record=None, runtime_binding=None, deadline=False, extras=None,
+    physical_index=0,
+):
     pid, starttime = 4100 + probe.PHASES.index(phase), 91000 + probe.PHASES.index(phase)
     guard_dir, guard = _synthetic_guard_dir(root, phase, pid, starttime)
     command = ["python", "probe_a35_ce_resources.py", phase]
@@ -675,12 +745,25 @@ def _synthetic_sealed_phase(root, phase, *, bindings_record=None, runtime_bindin
     if phase == "prepare":
         stage.update({"training_started": False, "checkpoint_promotable": False, "bindings": bindings_record})
     else:
+        gpu_binding = _synthetic_gpu_binding(
+            guard_dir, phase, pid, starttime, stage["payload_command_sha256"],
+            physical_index=physical_index,
+        )
         stage.update({
             "device": "cuda:0",
+            "gpu_memory": _synthetic_cuda_memory_report(),
+            "elapsed_seconds": 5.0,
             "preflight": {"path": str(root / "unused-preflight.json"), "sha256": "b" * 64},
             "runtime_recipe_binding": runtime_binding,
             "phase_deadline_seconds": 600,
+            "gpu_binding": gpu_binding,
         })
+        if phase == "measure":
+            stage.update({
+                "resource_stage_timings": _synthetic_resource_stage_timings(),
+                "resource_timing_scopes": dict(probe.RESOURCE_TIMING_SCOPES),
+                "canonical_optimizer_step_scope": probe.CANONICAL_STEP_TIMING_SCOPE,
+            })
     if extras:
         stage.update(extras)
     stage_path = probe._stage_file(root, phase)
@@ -867,7 +950,9 @@ def test_guard_terminal_receipt_rejects_a_different_main_identity(tmp_path, fiel
         probe.validate_guard_terminal_receipt(phase, stage, guard_dir)
 
 
-def _synthetic_complete_audit_run(root, monkeypatch):
+def _synthetic_complete_audit_run(
+    root, monkeypatch, *, validation_gpu_index=0, invalid_gpu_memory_phase=None,
+):
     (root / "phases").mkdir(parents=True)
     bindings = _synthetic_bindings(root)
     bindings_path = root / "bindings.json"
@@ -910,6 +995,9 @@ def _synthetic_complete_audit_run(root, monkeypatch):
     }
     batch_histogram = {str(count): int(count == 16) * 128 for count in range(17)}
     measure_extras = {
+        "resource_stage_timings": _synthetic_resource_stage_timings(),
+        "resource_timing_scopes": dict(probe.RESOURCE_TIMING_SCOPES),
+        "canonical_optimizer_step_scope": probe.CANONICAL_STEP_TIMING_SCOPE,
         "shape_bounds": {
             "coverage": "complete training candidate graph cache plus complete validation graph cache",
         },
@@ -932,22 +1020,34 @@ def _synthetic_complete_audit_run(root, monkeypatch):
         },
         "resource_model_state": {"strict_reload_equal": True, "promotable": False},
     }
+    measure_gpu_memory = _synthetic_cuda_memory_report()
+    invalid_memory = None
+    if invalid_gpu_memory_phase == "measure":
+        measure_gpu_memory = None
+    elif invalid_gpu_memory_phase == "full-validation":
+        invalid_memory = _synthetic_cuda_memory_report()
+        invalid_memory["device_sample"]["free_bytes"] = invalid_memory["device_sample"]["total_bytes"] + 1
+    measure_extras["gpu_memory"] = measure_gpu_memory
     _synthetic_sealed_phase(
         root, "measure", runtime_binding=runtime_binding, deadline=True, extras=measure_extras,
     )
     validation_extras = {
+        "gpu_memory": _synthetic_cuda_memory_report(),
         "eligible_queries": probe.EXPECTED_ELIGIBLE_COUNTS["val"],
         "scores_or_ranks_written": False,
         "selection_metrics_consumed": False,
         "test_evaluated": False,
     }
+    if invalid_gpu_memory_phase == "full-validation":
+        validation_extras["gpu_memory"] = invalid_memory
     _synthetic_sealed_phase(
         root, "full-validation", runtime_binding=runtime_binding, deadline=True, extras=validation_extras,
+        physical_index=validation_gpu_index,
     )
     return root
 
 
-@pytest.mark.parametrize("artifact", ["stage", "guard", "deadline"])
+@pytest.mark.parametrize("artifact", ["stage", "guard", "deadline", "gpu-binding"])
 def test_audit_replays_sealed_artifacts_and_rejects_replacement(tmp_path, monkeypatch, artifact):
     root = _synthetic_complete_audit_run(tmp_path / "replay-run", monkeypatch)
     measure_stage = probe._stage_file(root, "measure")
@@ -962,11 +1062,16 @@ def test_audit_replays_sealed_artifacts_and_rejects_replacement(tmp_path, monkey
         guard = json.loads(guard_path.read_text())
         guard["command_sha256"] = "d" * 64
         guard_path.write_text(json.dumps(guard))
-    else:
+    elif artifact == "deadline":
         deadline_path = Path(seal["deadline_binding"]["receipt"]["path"])
         deadline = json.loads(deadline_path.read_text())
         deadline["elapsed_monotonic_seconds"] = 4.0
         deadline_path.write_text(json.dumps(deadline))
+    else:
+        gpu_binding_path = Path(json.loads(measure_stage.read_text())["gpu_binding"]["path"])
+        gpu_binding = json.loads(gpu_binding_path.read_text())
+        gpu_binding["min_free_mib"] = 23000
+        gpu_binding_path.write_text(json.dumps(gpu_binding))
     with pytest.raises(probe.ProbeError):
         probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
 
@@ -976,6 +1081,140 @@ def test_audit_accepts_complete_natural_sampler_count_evidence(tmp_path, monkeyp
     report = probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
     assert report["resource_acceptance"] == "passed_resource_only", report["pending_reasons"]
     assert report["checks"]["complete_training_query_natural_sampler_evidence_and_two_canonical_steps"] is True
+    assert report["checks"]["same_guarded_physical_gpu_uuid_for_both_gpu_phases"] is True
+    assert report["gpu_binding"]["physical_index"] == 0
+    assert report["gpu_binding"]["gpu_uuid"] == "GPU-synthetic-0"
+    assert report["gpu_binding"]["min_free_mib"] == 24000
+    assert report["checks"]["measure_cuda_allocator_peaks_and_device_memory_sample_valid"] is True
+    assert report["checks"]["full_validation_cuda_allocator_peaks_and_device_memory_sample_valid"] is True
+    assert report["checks"]["measure_monotonic_resource_stage_timings_valid"] is True
+    assert report["checks"]["measure_and_full_validation_elapsed_seconds_valid"] is True
+
+
+@pytest.mark.parametrize("phase", ["measure", "full-validation"])
+def test_audit_stays_pending_without_valid_cuda_memory_stats(tmp_path, monkeypatch, phase):
+    root = _synthetic_complete_audit_run(
+        tmp_path / f"missing-gpu-memory-{phase}", monkeypatch, invalid_gpu_memory_phase=phase,
+    )
+    report = probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
+    assert report["resource_acceptance"] == "pending"
+    check = (
+        "measure_cuda_allocator_peaks_and_device_memory_sample_valid"
+        if phase == "measure" else "full_validation_cuda_allocator_peaks_and_device_memory_sample_valid"
+    )
+    assert report["checks"][check] is False
+    assert any("memory sample" in reason for reason in report["pending_reasons"])
+
+
+def test_audit_stays_pending_when_gpu_phases_bind_different_physical_cards(tmp_path, monkeypatch):
+    root = _synthetic_complete_audit_run(
+        tmp_path / "different-gpus", monkeypatch, validation_gpu_index=1,
+    )
+    report = probe.audit_resource_only(SimpleNamespace(run_root=str(root)))
+    assert report["resource_acceptance"] == "pending"
+    assert report["checks"]["same_guarded_physical_gpu_uuid_for_both_gpu_phases"] is False
+    assert "gpu_binding" not in report
+    assert any("same physical GPU" in reason for reason in report["pending_reasons"])
+
+
+def test_gpu_binding_receipt_requires_exact_threshold_and_cuda_transport(tmp_path):
+    guard_dir = tmp_path / "gpu-guard"
+    guard_dir.mkdir()
+    command_sha = "f" * 64
+    context = {"pid": 4567, "starttime": 89012, "session_id": 4567}
+    _synthetic_gpu_binding(
+        guard_dir, "measure", context["pid"], context["starttime"], command_sha,
+        physical_index=1,
+    )
+    receipt, record = probe._validate_gpu_binding_receipt(
+        guard_dir,
+        phase="measure",
+        guard_context=context,
+        payload_command_sha256=command_sha,
+        device="cuda:0",
+        expected_uuid="GPU-synthetic-1",
+    )
+    assert receipt["physical_index"] == 1
+    assert receipt["physical_uuid"] == "GPU-synthetic-1"
+    assert receipt["logical_device"] == "cuda:0"
+    assert receipt["min_free_mib"] == 24000
+    assert record["sha256"] == probe.sha256_file(guard_dir / "gpu_binding.json")
+
+    receipt["min_free_mib"] = 23000
+    (guard_dir / "gpu_binding.json").write_text(json.dumps(receipt))
+    with pytest.raises(probe.ProbeError, match="admission threshold"):
+        probe._validate_gpu_binding_receipt(
+            guard_dir,
+            phase="measure",
+            guard_context=context,
+            payload_command_sha256=command_sha,
+            device="cuda:0",
+            expected_uuid="GPU-synthetic-1",
+        )
+
+
+def test_cuda_memory_report_resets_peaks_after_device_selection_and_separates_sample_scopes():
+    events = []
+
+    class FakeCuda:
+        @staticmethod
+        def set_device(device):
+            events.append(("set_device", str(device)))
+
+        @staticmethod
+        def reset_peak_memory_stats(device):
+            events.append(("reset_peak_memory_stats", str(device)))
+
+        @staticmethod
+        def synchronize(device):
+            events.append(("synchronize", str(device)))
+
+        @staticmethod
+        def memory_allocated(device):
+            assert str(device) == "cuda:0"
+            return 400
+
+        @staticmethod
+        def max_memory_allocated(device):
+            assert str(device) == "cuda:0"
+            return 700
+
+        @staticmethod
+        def memory_reserved(device):
+            assert str(device) == "cuda:0"
+            return 600
+
+        @staticmethod
+        def max_memory_reserved(device):
+            assert str(device) == "cuda:0"
+            return 900
+
+        @staticmethod
+        def mem_get_info(device):
+            assert str(device) == "cuda:0"
+            return 6000, 10000
+
+    fake_torch = SimpleNamespace(cuda=FakeCuda)
+    probe._reset_cuda_peak_memory_tracking(fake_torch, "cuda:0")
+    report = probe._cuda_memory_report(fake_torch, "cuda:0")
+
+    assert events == [
+        ("set_device", "cuda:0"),
+        ("reset_peak_memory_stats", "cuda:0"),
+        ("synchronize", "cuda:0"),
+    ]
+    assert report["torch_allocator"] == {
+        "allocated_current_bytes": 400,
+        "allocated_peak_bytes": 700,
+        "reserved_current_bytes": 600,
+        "reserved_peak_bytes": 900,
+        "scope": "current_process_since_phase_start_peak_reset",
+    }
+    assert report["device_sample"]["used_bytes"] == 4000
+    assert report["device_sample"]["scope"] == "point_in_time_device_wide_after_phase_end_synchronization"
+    assert report["interpretation"]["device_sample_is_phase_peak"] is False
+    assert report["interpretation"]["device_sample_may_include_other_processes"] is True
+    assert probe._valid_cuda_memory_report(report) is True
 
 
 def test_audit_rejects_inconsistent_natural_count_histogram_and_budget():
@@ -1162,6 +1401,58 @@ def test_a35_measure_hashlib_uses_module_scope_before_scan():
         if isinstance(node, ast.ImportFrom) and node.module == "hashlib"
     ]
     assert local_hashlib_imports == []
+
+
+def test_a35_measure_progress_records_resource_stages_in_one_guard_workspace_file(tmp_path):
+    import ast
+    import inspect
+
+    guard_workspace = tmp_path / "measure-guard" / "resource_workspace"
+    progress_path = guard_workspace / "progress" / "measure.json"
+    timings = _synthetic_resource_stage_timings()
+    required_stages = [
+        "train_scan_started",
+        "natural_scan_complete",
+        "canonical_step_started",
+        "canonical_step_complete",
+        "synthetic_pressure_started",
+        "synthetic_pressure_complete",
+        "save_reload_started",
+        "save_reload_complete",
+    ]
+    for stage in required_stages:
+        probe._write_measure_progress(
+            progress_path, stage, completed_queries=194119, expected_queries=194119, batches_scanned=1517,
+            resource_stage_timings=timings,
+        )
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    assert progress == {
+        "phase": "measure",
+        "state": "running",
+        "resource_stage": "save_reload_complete",
+        "completed_queries": 194119,
+        "expected_queries": 194119,
+        "batches_scanned": 1517,
+        "resource_stage_timings": timings,
+        "resource_timing_scopes": probe.RESOURCE_TIMING_SCOPES,
+    }
+    assert progress_path == guard_workspace / "progress" / "measure.json"
+
+    class StageCalls(ast.NodeVisitor):
+        def __init__(self):
+            self.values = []
+
+        def visit_Call(self, node):
+            if (isinstance(node.func, ast.Name) and node.func.id == "_write_measure_progress"
+                    and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)):
+                self.values.append(node.args[1].value)
+            self.generic_visit(node)
+
+    tree = ast.parse(inspect.getsource(probe.measure_phase))
+    calls = StageCalls()
+    calls.visit(tree)
+    stage_positions = [calls.values.index(stage) for stage in required_stages]
+    assert stage_positions == sorted(stage_positions)
 
 
 def test_a35_cpu_synthetic_candidate_trainer_pressure_and_reload_contract(tmp_path, monkeypatch):

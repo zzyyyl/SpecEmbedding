@@ -54,6 +54,10 @@ MAX_HASHED_FILE_BYTES = 32 * 1024 * 1024
 ADAPTER_STARTUP_SECONDS = 30.0
 CLEANUP_GRACE_SECONDS = 30.0
 EXTERNAL_OUTPUT_ROOT = Path("/data1")
+GPU_ADMISSION_MIN_FREE_MIB = 24_000
+GPU_ADMISSION_MAX_UTILIZATION = 100
+GPU_ADMISSION_POLL_SECONDS = 30
+GPU_ADMISSION_HOLD_SECONDS = 120
 _BUDGET_FIELDS = (
     "main_as_bytes",
     "main_data_bytes",
@@ -451,6 +455,59 @@ def _read_terminal_guard(path: Path) -> tuple[dict[str, Any] | None, dict[str, A
     return record, terminal
 
 
+def _verify_gpu_binding_file(
+    path: Path,
+    *,
+    phase: str,
+    pid: int,
+    starttime: int,
+    command_sha256: str,
+    physical_index: int,
+    physical_uuid: str,
+) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        raise PhaseControlError("Guard-owned GPU binding receipt is missing or unsafe")
+    value = _read_json(path, limit=4096)
+    expected_keys = {
+        "schema", "phase", "pid", "starttime", "resource_cli_sha256", "physical_index",
+        "physical_uuid", "logical_device", "min_free_mib", "max_utilization", "poll_seconds",
+        "hold_seconds", "final_memory_free_mib", "final_utilization_gpu_pct",
+    }
+    if set(value) != expected_keys:
+        raise PhaseControlError("Guard-owned GPU binding receipt has an invalid schema")
+    if (
+        value.get("schema") != "a35-gpu-binding-v1"
+        or value.get("phase") != phase
+        or value.get("pid") != pid
+        or value.get("starttime") != starttime
+        or value.get("resource_cli_sha256") != command_sha256
+        or value.get("physical_index") != physical_index
+        or value.get("physical_uuid") != physical_uuid
+        or value.get("logical_device") != "cuda:0"
+        or type(value.get("pid")) is not int
+        or type(value.get("starttime")) is not int
+        or type(value.get("physical_index")) is not int
+        or type(value.get("min_free_mib")) is not int
+        or type(value.get("max_utilization")) is not int
+        or type(value.get("poll_seconds")) is not int
+        or type(value.get("hold_seconds")) is not int
+        or value.get("min_free_mib") != GPU_ADMISSION_MIN_FREE_MIB
+        or value.get("max_utilization") != GPU_ADMISSION_MAX_UTILIZATION
+        or value.get("poll_seconds") != GPU_ADMISSION_POLL_SECONDS
+        or value.get("hold_seconds") != GPU_ADMISSION_HOLD_SECONDS
+        or type(value.get("final_memory_free_mib")) is not int
+        or value["final_memory_free_mib"] < GPU_ADMISSION_MIN_FREE_MIB
+        or type(value.get("final_utilization_gpu_pct")) is not int
+        or not 0 <= value["final_utilization_gpu_pct"] <= GPU_ADMISSION_MAX_UTILIZATION
+    ):
+        raise PhaseControlError("Guard-owned GPU binding receipt differs from the admitted physical device")
+    return {
+        "path": str(path.resolve(strict=True)),
+        "bytes": path.stat().st_size,
+        "sha256": _sha256_file(path, limit=4096),
+    }
+
+
 def _send_owned_sigterm(
     process: subprocess.Popen[Any],
     pidfd: int,
@@ -663,13 +720,22 @@ def run_adapter_request(
             )
             wait_for_any_gpu_fn = wait_for_any_gpu if wait_for_any_gpu_fn is None else wait_for_any_gpu_fn
             snapshot_fn = gpu_snapshot if snapshot_fn is None else snapshot_fn
-        pinned = dict(pin_pool_fn([0]))
+        pinned = dict(pin_pool_fn([0, 1]))
         expected_uuid = request["gpu_uuid"]
-        if pinned != {"0": expected_uuid}:
-            raise PhaseControlError("Physical GPU 0 UUID changed before A35 admission")
+        if set(pinned) != {"0", "1"} or len(set(pinned.values())) != 2:
+            raise PhaseControlError("Verified physical GPU inventory must contain unique GPU 0 and GPU 1 UUIDs")
+        matching_indices = [int(index) for index, uuid in pinned.items() if uuid == expected_uuid]
+        if len(matching_indices) != 1:
+            raise PhaseControlError("Requested GPU UUID is absent or ambiguous in the verified physical inventory")
+        physical_index = matching_indices[0]
         from types import SimpleNamespace
 
-        settings = SimpleNamespace(min_free_mib=16000, max_utilization=100, poll_seconds=30, hold_seconds=120)
+        settings = SimpleNamespace(
+            min_free_mib=GPU_ADMISSION_MIN_FREE_MIB,
+            max_utilization=GPU_ADMISSION_MAX_UTILIZATION,
+            poll_seconds=GPU_ADMISSION_POLL_SECONDS,
+            hold_seconds=GPU_ADMISSION_HOLD_SECONDS,
+        )
         owner = {
             "phase": phase,
             "pid": pid,
@@ -677,7 +743,7 @@ def run_adapter_request(
             "resource_cli_sha256": command_sha,
         }
         claim, final_gpu = wait_for_stage_gpu_claim_fn(
-            [0],
+            [physical_index],
             settings,
             pinned,
             request["claim_root"],
@@ -685,10 +751,20 @@ def run_adapter_request(
             wait_for_any_gpu_fn=wait_for_any_gpu_fn,
             snapshot_fn=snapshot_fn,
         )
-        if claim.index != 0 or final_gpu.get("index") != 0 or final_gpu.get("uuid") != expected_uuid:
+        if (
+            type(claim.index) is not int
+            or claim.index != physical_index
+            or type(final_gpu.get("index")) is not int
+            or final_gpu.get("index") != physical_index
+            or final_gpu.get("uuid") != expected_uuid
+            or type(final_gpu.get("memory_free_mib")) is not int
+            or final_gpu["memory_free_mib"] < GPU_ADMISSION_MIN_FREE_MIB
+            or type(final_gpu.get("utilization_gpu_pct")) is not int
+            or not 0 <= final_gpu["utilization_gpu_pct"] <= GPU_ADMISSION_MAX_UTILIZATION
+        ):
             if not claim.closed:
                 claim.release({**owner, "state": "released_after_adapter_binding_failure"})
-            raise PhaseControlError("GPU claim/final sample did not bind physical GPU 0")
+            raise PhaseControlError("GPU claim/final sample did not bind the requested physical GPU with required headroom")
         try:
             os.set_inheritable(claim.fd, True)
             if not os.get_inheritable(claim.fd):
@@ -699,6 +775,23 @@ def run_adapter_request(
                 SPECEMBEDDING_EXPECTED_CUDA_DEVICE="cuda:0",
                 SPECEMBEDDING_EXPECTED_CUDA_UUID=expected_uuid,
             )
+            gpu_binding = {
+                "schema": "a35-gpu-binding-v1",
+                "phase": phase,
+                "pid": pid,
+                "starttime": starttime,
+                "resource_cli_sha256": command_sha,
+                "physical_index": physical_index,
+                "physical_uuid": expected_uuid,
+                "logical_device": "cuda:0",
+                "min_free_mib": GPU_ADMISSION_MIN_FREE_MIB,
+                "max_utilization": GPU_ADMISSION_MAX_UTILIZATION,
+                "poll_seconds": GPU_ADMISSION_POLL_SECONDS,
+                "hold_seconds": GPU_ADMISSION_HOLD_SECONDS,
+                "final_memory_free_mib": final_gpu["memory_free_mib"],
+                "final_utilization_gpu_pct": final_gpu["utilization_gpu_pct"],
+            }
+            _write_json_exclusive(Path(request["guard_output_dir"]) / "gpu_binding.json", gpu_binding)
             admission_end = _marker_value(
                 "admission_completed", pid=pid, starttime=starttime, command_sha256=command_sha, monotonic_seconds=clock(),
             )
@@ -1104,6 +1197,28 @@ def run_a35_resource_phase(
                 }
                 if _sha256_file(resource_script) != script_sha or _sha256_file(config) != config_sha:
                     failure_reason = "resource source or config changed during the guarded phase"
+
+        if failure_reason is None and mode == "gpu":
+            try:
+                gpu_binding_path = guard_output / "gpu_binding.json"
+                gpu_binding_value = _read_json(gpu_binding_path, limit=4096)
+                observed_physical_index = gpu_binding_value.get("physical_index")
+                if type(observed_physical_index) is not int or observed_physical_index not in (0, 1):
+                    raise PhaseControlError("Guard-owned GPU binding receipt has an invalid physical index")
+                binding_record = _verify_gpu_binding_file(
+                    gpu_binding_path,
+                    phase=phase,
+                    pid=phase_marker["pid"],
+                    starttime=phase_marker["starttime"],
+                    command_sha256=sha256_json(command),
+                    physical_index=observed_physical_index,
+                    physical_uuid=gpu_uuid,
+                )
+            except (OSError, PhaseControlError) as error:
+                failure_reason = f"invalid guard-owned GPU binding receipt: {error}"
+            else:
+                if report.get("gpu_binding") != binding_record:
+                    failure_reason = "phase report does not bind the guard-owned physical GPU receipt"
 
         if failure_reason is None and phase_marker is not None and supervisor is not None and guard_record is not None:
             elapsed = completed - float(phase_marker["monotonic_seconds"])

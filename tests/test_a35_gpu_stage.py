@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from SpecEmbedding.utils.a35_gpu_stage import (
     StageDispatchError,
     StageRequest,
     _guard_commands,
+    _resolve_gpu_transport,
     _sha256_argv,
     _stat_fingerprint,
     _validate_baseline_receipt,
@@ -23,6 +25,7 @@ from SpecEmbedding.utils.a35_gpu_stage import (
     _validate_guard_terminal,
     _validate_resource_audit,
     _verify_imported_input_contents,
+    _verify_live,
     run_stage,
 )
 
@@ -38,6 +41,89 @@ def _write_json(path: Path, value: dict) -> str:
 
 def _record(path: Path) -> dict[str, str]:
     return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def _json_record(path: Path) -> dict[str, object]:
+    return {"path": str(path.resolve()), "bytes": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def _resource_gpu_fixture(tmp_path: Path):
+    audit_path = tmp_path / "run" / "resource_audit.json"
+    phase_root = audit_path.parent / "phases"
+    phase_root.mkdir(parents=True)
+    admission = {
+        "physical_index": 1,
+        "gpu_uuid": "GPU-22345678-1234-1234-1234-123456789abc",
+        "min_free_mib": 24000,
+        "max_utilization": 100,
+        "poll_seconds": 30,
+        "hold_seconds": 120,
+    }
+    phase_receipts = {}
+    aggregate_receipts = {}
+    for offset, phase in enumerate(("measure", "full-validation")):
+        pid = 8200 + offset
+        starttime = 9900 + offset
+        cli_sha = ("a" if offset == 0 else "b") * 64
+        binding_path = tmp_path / "run" / "guard" / phase / "gpu_binding.json"
+        _write_json(binding_path, {
+            "schema": "a35-gpu-binding-v1",
+            "phase": phase,
+            "pid": pid,
+            "starttime": starttime,
+            "resource_cli_sha256": cli_sha,
+            "physical_index": admission["physical_index"],
+            "physical_uuid": admission["gpu_uuid"],
+            "logical_device": "cuda:0",
+            "min_free_mib": admission["min_free_mib"],
+            "max_utilization": admission["max_utilization"],
+            "poll_seconds": admission["poll_seconds"],
+            "hold_seconds": admission["hold_seconds"],
+            "final_memory_free_mib": 24500,
+            "final_utilization_gpu_pct": 2,
+        })
+        binding_record = _json_record(binding_path)
+        stage_report_path = phase_root / f"{phase}.json"
+        _write_json(stage_report_path, {
+            "state": "complete",
+            "phase": phase,
+            "payload_command_sha256": cli_sha,
+            "guard_context": {"pid": pid, "starttime": starttime},
+            "gpu_binding": binding_record,
+        })
+        phase_receipts[phase] = {"stage": _json_record(stage_report_path)}
+        aggregate_receipts["measure_receipt" if phase == "measure" else "full_validation_receipt"] = binding_record
+
+    audit = {
+        "schema": "a35-ce-resource-probe-v1",
+        "state": "complete_resource_only_audit",
+        "resource_acceptance": "passed_resource_only",
+        "missing_or_unsealed_phases": [],
+        "missing_external_deadline_receipts": [],
+        "pending_reasons": [],
+        "checks": {"all_three_phases": True, "guard_receipts": True, "gpu_binding": True},
+        "scope": {
+            "resource_only": True,
+            "formal_training": False,
+            "test_payload_loaded": False,
+            "test_evaluated": False,
+            "metrics_used_for_selection": False,
+            "formal_checkpoint_written": False,
+            "checkpoint_promotable": False,
+        },
+        "phase_receipts": phase_receipts,
+        "gpu_binding": {
+            "state": "verified_same_physical_gpu",
+            "physical_index": admission["physical_index"],
+            "gpu_uuid": admission["gpu_uuid"],
+            "logical_device": "cuda:0",
+            "min_free_mib": admission["min_free_mib"],
+            **aggregate_receipts,
+        },
+    }
+    _write_json(audit_path, audit)
+    return audit_path, audit, admission
 
 
 def _imported_inputs_fixture(tmp_path: Path):
@@ -164,33 +250,27 @@ def test_memory_budget_and_gpu_thresholds_require_complete_explicit_values():
         "hold_seconds": 120,
     }
     assert _validate_gpu_admission(settings) == settings
+    gpu1_settings = {**settings, "physical_index": 1}
+    assert _validate_gpu_admission(gpu1_settings) == gpu1_settings
     with pytest.raises(StageDispatchError, match="thresholds are incomplete"):
         _validate_gpu_admission({key: value for key, value in settings.items() if key != "min_free_mib"})
-    with pytest.raises(StageDispatchError, match="physical GPU 0"):
-        _validate_gpu_admission({**settings, "physical_index": 1})
+    with pytest.raises(StageDispatchError, match="physical GPU 0 or 1"):
+        _validate_gpu_admission({**settings, "physical_index": 2})
+
+
+def test_gpu_transport_pins_selected_physical_index_to_admitted_uuid():
+    gpu1_uuid = "GPU-22345678-1234-1234-1234-123456789abc"
+    admission = {"physical_index": 1, "gpu_uuid": gpu1_uuid}
+    assert _resolve_gpu_transport(lambda: {0: "GPU-12345678-1234-1234-1234-123456789abc", 1: gpu1_uuid},
+                                  admission) == (1, gpu1_uuid, {"1": gpu1_uuid})
+    with pytest.raises(StageDispatchError, match="Physical GPU 1 no longer matches"):
+        _resolve_gpu_transport(lambda: {0: "GPU-12345678-1234-1234-1234-123456789abc", 1: "GPU-wrong"},
+                               admission)
 
 
 def test_resource_audit_and_compute_equivalence_are_hash_bound_and_fail_closed(tmp_path: Path):
-    resource = tmp_path / "resource_audit.json"
-    _write_json(resource, {
-        "schema": "a35-ce-resource-probe-v1",
-        "state": "complete_resource_only_audit",
-        "resource_acceptance": "passed_resource_only",
-        "missing_or_unsealed_phases": [],
-        "missing_external_deadline_receipts": [],
-        "pending_reasons": [],
-        "checks": {"all_three_phases": True, "guard_receipts": True},
-        "scope": {
-            "resource_only": True,
-            "formal_training": False,
-            "test_payload_loaded": False,
-            "test_evaluated": False,
-            "metrics_used_for_selection": False,
-            "formal_checkpoint_written": False,
-            "checkpoint_promotable": False,
-        },
-    })
-    path, digest, value = _validate_resource_audit(_record(resource))
+    resource, value, gpu_admission = _resource_gpu_fixture(tmp_path)
+    path, digest, value = _validate_resource_audit(_record(resource), gpu_admission)
     assert path == resource and digest == _record(resource)["sha256"]
     assert value["resource_acceptance"] == "passed_resource_only"
 
@@ -201,9 +281,77 @@ def test_resource_audit_and_compute_equivalence_are_hash_bound_and_fail_closed(t
     value["checks"]["guard_receipts"] = False
     _write_json(resource, value)
     with pytest.raises(StageDispatchError, match="checks are incomplete or false"):
-        _validate_resource_audit(_record(resource))
+        _validate_resource_audit(_record(resource), gpu_admission)
     with pytest.raises(StageDispatchError, match="SHA-256 changed"):
         _validate_compute_equivalence({"path": str(equivalence), "sha256": "0" * 64})
+
+
+def test_resource_audit_rejects_gpu_identity_mismatch_and_bad_receipt_sha(tmp_path: Path):
+    resource, audit, gpu_admission = _resource_gpu_fixture(tmp_path)
+    audit["gpu_binding"]["physical_index"] = 0
+    _write_json(resource, audit)
+    with pytest.raises(StageDispatchError, match="GPU binding differs from root GPU admission"):
+        _validate_resource_audit(_record(resource), gpu_admission)
+
+    resource, audit, gpu_admission = _resource_gpu_fixture(tmp_path / "sha")
+    audit["gpu_binding"]["measure_receipt"]["sha256"] = "0" * 64
+    _write_json(resource, audit)
+    with pytest.raises(StageDispatchError, match="GPU binding receipt SHA-256 changed"):
+        _validate_resource_audit(_record(resource), gpu_admission)
+
+
+def test_verify_live_rechecks_nested_resource_gpu_receipt_content(tmp_path: Path):
+    resource, _, gpu_admission = _resource_gpu_fixture(tmp_path)
+    equivalence = tmp_path / "compute_equivalence.json"
+    _write_json(equivalence, {"state": "verified"})
+    manifest = tmp_path / "inputs_and_commands.json"
+    source_config = tmp_path / "params.yaml"
+    runtime_config = tmp_path / "runtime_params.yaml"
+    admission_path = tmp_path / "admission.json"
+    for path, payload in (
+        (manifest, b"manifest\n"),
+        (source_config, b"source\n"),
+        (runtime_config, b"runtime\n"),
+        (admission_path, b"admission\n"),
+    ):
+        path.write_bytes(payload)
+    scientific_root = tmp_path / "scientific"
+    dispatcher_root = tmp_path / "dispatcher"
+    scientific_root.mkdir()
+    dispatcher_root.mkdir()
+    binding = SimpleNamespace(
+        request=SimpleNamespace(manifest_path=manifest, admission_path=admission_path),
+        manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        source_config_path=source_config,
+        source_config_sha256=hashlib.sha256(source_config.read_bytes()).hexdigest(),
+        runtime_config_path=runtime_config,
+        runtime_config_sha256=hashlib.sha256(runtime_config.read_bytes()).hexdigest(),
+        admission_sha256=hashlib.sha256(admission_path.read_bytes()).hexdigest(),
+        scientific_root=scientific_root,
+        manifest={"git_commit": "f" * 40},
+        dispatcher_root=dispatcher_root,
+        dispatcher_commit="e" * 40,
+        cpu_receipts={},
+        admission={
+            "resource_audit": _record(resource),
+            "compute_equivalence": _record(equivalence),
+            "gpu_admission": gpu_admission,
+        },
+        baseline_receipt=None,
+        input_stats={},
+    )
+    def git_identity(root: Path) -> tuple[str, bool]:
+        return ("f" * 40 if root == scientific_root else "e" * 40, True)
+
+    _verify_live(binding, before_start=False, git_identity=git_identity)
+
+    receipt = tmp_path / "run" / "guard" / "measure" / "gpu_binding.json"
+    original = receipt.read_bytes()
+    tampered = original.replace(b'"physical_index": 1', b'"physical_index": 0')
+    assert len(tampered) == len(original) and tampered != original
+    receipt.write_bytes(tampered)
+    with pytest.raises(StageDispatchError, match="GPU binding receipt SHA-256 changed"):
+        _verify_live(binding, before_start=False, git_identity=git_identity)
 
 
 @pytest.mark.parametrize(
@@ -410,10 +558,172 @@ def test_dispatcher_refuses_missing_runroot_lock_before_any_gpu_or_child(tmp_pat
     assert called == []
 
 
+def _fake_gpu_stage_binding(monkeypatch, tmp_path: Path, inventory: dict[int, str]):
+    import SpecEmbedding.utils.a35_gpu_stage as stage_module
+
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+    (run_root / ".runner.lock").write_text("", encoding="utf-8")
+    manifest_path = run_root / "inputs_and_commands.json"
+    manifest_path.write_text("{}\n", encoding="utf-8")
+    admission_path = tmp_path / "admission.json"
+    admission_path.write_text("{}\n", encoding="utf-8")
+    storage_root = tmp_path / "storage"
+    runtime_root = tmp_path / "runtime"
+    storage_root.mkdir()
+    runtime_root.mkdir()
+    runtime_config = run_root / "runtime_params.yaml"
+    runtime_config.write_text("model: synthetic\n", encoding="utf-8")
+
+    gpu0_uuid = "GPU-12345678-1234-1234-1234-123456789abc"
+    gpu1_uuid = "GPU-22345678-1234-1234-1234-123456789abc"
+    gpu_admission = {
+        "physical_index": 1, "gpu_uuid": gpu1_uuid, "min_free_mib": 24000,
+        "max_utilization": 100, "poll_seconds": 30, "hold_seconds": 120,
+    }
+    stage_command = (sys.executable, str(tmp_path / "scientific" / "alignment_validation.py"), "--device", "cuda:0")
+    request = StageRequest(
+        stage="baseline_validation", manifest_path=manifest_path,
+        admission_path=admission_path, admission_sha256="d" * 64,
+        storage_root=storage_root, runtime_root=runtime_root,
+        guard_output_dir=tmp_path / "guard-output",
+    )
+    stage_output = run_root / "baseline_validation"
+    binding = SimpleNamespace(
+        request=request,
+        run_root=run_root,
+        dispatcher_root=REPO_ROOT,
+        dispatcher_commit="e" * 40,
+        scientific_root=tmp_path / "scientific",
+        manifest_sha256="a" * 64,
+        source_config_path=tmp_path / "params.yaml",
+        source_config_sha256="b" * 64,
+        runtime_config_path=runtime_config,
+        runtime_config_sha256="c" * 64,
+        admission_sha256="d" * 64,
+        admission={"memory_budget": _budget(), "gpu_admission": gpu_admission},
+        manifest={"gpu": 0, "device": "cuda:0", "git_commit": "f" * 40},
+        stage_command=stage_command,
+        stage_command_sha256=_sha256_argv(stage_command),
+        stage_output=stage_output,
+        stage_output_metrics=None,
+        input_stats={},
+        cpu_receipts={},
+        resource_audit={"path": str(tmp_path / "resource.json"), "sha256": "1" * 64},
+        compute_equivalence={"path": str(tmp_path / "equivalence.json"), "sha256": "2" * 64},
+        baseline_receipt=None,
+        baseline_receipt_sha256=None,
+        baseline_records={},
+    )
+    monkeypatch.setattr(stage_module, "validate_stage_request", lambda *_args, **_kwargs: binding)
+    monkeypatch.setattr(stage_module, "_verify_live", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        stage_module, "_validate_guard_terminal",
+        lambda *_args, **_kwargs: ({
+            "main_identity": {"pid": 8124, "starttime": 1234},
+            "terminal_state": "completed", "payload_exit_code": 0,
+            "cleanup_verified": True, "guards_intact": True,
+        }, "3" * 64),
+    )
+
+    class FakeClaim:
+        def __init__(self):
+            self.path = tmp_path / "claims" / "gpu1.lock"
+            self.closed = False
+            self.writes = []
+
+        def write(self, payload):
+            self.writes.append(dict(payload))
+
+        def release(self, payload):
+            self.write(payload)
+            self.closed = True
+
+    claim = FakeClaim()
+
+    class FakeProcess:
+        pid = 8123
+
+        def wait(self):
+            stage_output.mkdir()
+            return 0
+
+    process = FakeProcess()
+    calls = {"wait": [], "spawn": []}
+    gpu_state = {
+        "index": 1, "uuid": gpu1_uuid, "memory_free_mib": 24000,
+        "utilization_gpu_pct": 0,
+    }
+
+    def wait_for_stage(gpus, settings, pinned, claim_root, owner, **kwargs):
+        calls["wait"].append({"gpus": list(gpus), "index": settings.physical_index,
+                              "pinned": dict(pinned), "min_free_mib": settings.min_free_mib,
+                              "owner": dict(owner)})
+        kwargs["before_dispatch"]()
+        return claim, gpu_state
+
+    def spawn(argv, passed_claim, **kwargs):
+        calls["spawn"].append({"argv": list(argv), "claim": passed_claim, "kwargs": kwargs})
+        return process
+
+    api = {
+        "gpu_inventory": lambda: dict(inventory),
+        "wait_for_any_gpu": lambda *_args, **_kwargs: pytest.fail("fake wait adapter should be used"),
+        "wait_for_stage_gpu_claim": wait_for_stage,
+        "gpu_snapshot": lambda *_args, **_kwargs: (gpu_state, "synthetic"),
+        "popen_with_claim": spawn,
+        "process_identity": lambda pid: {"pid": pid, "starttime": 9988, "state": "S"},
+        "observed_exit_code": lambda _process: 0,
+        "settle_controller_failure": lambda *_args, **_kwargs: pytest.fail("success fixture must not clean failure"),
+    }
+    return request, binding, api, calls, claim, gpu0_uuid, gpu1_uuid
+
+
+def test_dispatcher_transports_physical_gpu1_as_uuid_mapped_logical_cuda0(monkeypatch, tmp_path: Path):
+    gpu0_uuid = "GPU-12345678-1234-1234-1234-123456789abc"
+    gpu1_uuid = "GPU-22345678-1234-1234-1234-123456789abc"
+    request, binding, api, calls, claim, _gpu0_uuid, _gpu1_uuid = _fake_gpu_stage_binding(
+        monkeypatch, tmp_path, {0: gpu0_uuid, 1: gpu1_uuid},
+    )
+    result = run_stage(
+        request, dispatcher_root=REPO_ROOT, api=api,
+        memory_available=lambda: 100 * MIB,
+    )
+
+    assert calls["wait"][0]["gpus"] == [1]
+    assert calls["wait"][0]["index"] == 1
+    assert calls["wait"][0]["pinned"] == {"1": gpu1_uuid}
+    assert calls["wait"][0]["min_free_mib"] == 24000
+    assert calls["spawn"][0]["claim"] is claim
+    child_env = calls["spawn"][0]["kwargs"]["env"]
+    assert child_env["CUDA_VISIBLE_DEVICES"] == gpu1_uuid
+    assert child_env["SPECEMBEDDING_EXPECTED_CUDA_DEVICE"] == "cuda:0"
+    assert calls["spawn"][0]["argv"][-len(binding.stage_command):] == list(binding.stage_command)
+    assert binding.stage_command[-1] == "cuda:0"
+    assert result["original_planned_physical_index"] == 0
+    assert result["logical_device"] == "cuda:0"
+    assert result["admission"]["gpu_index"] == result["claim"]["gpu_index"] == 1
+    assert result["admission"]["gpu_uuid"] == result["claim"]["gpu_uuid"] == gpu1_uuid
+    assert claim.writes[-1]["gpu_index"] == 1
+    assert claim.writes[-1]["gpu_uuid"] == gpu1_uuid
+
+
+def test_dispatcher_refuses_uuid_mismatch_for_admitted_physical_gpu1(monkeypatch, tmp_path: Path):
+    request, _binding, api, calls, _claim, _gpu0_uuid, _gpu1_uuid = _fake_gpu_stage_binding(
+        monkeypatch, tmp_path, {0: "GPU-12345678-1234-1234-1234-123456789abc",
+                                1: "GPU-32345678-1234-1234-1234-123456789abc"},
+    )
+    with pytest.raises(StageDispatchError, match="Physical GPU 1 no longer matches"):
+        run_stage(
+            request, dispatcher_root=REPO_ROOT, api=api,
+            memory_available=lambda: 100 * MIB,
+        )
+    assert calls["wait"] == []
+    assert calls["spawn"] == []
+
+
 def test_real_tiny_guard_execs_storage_wrapper_in_place_without_data_or_gpu(tmp_path: Path):
     """Exercise the existing memory supervisor and exact storage wrapper on a tiny payload."""
-    from SpecEmbedding.utils.task_memory_budget import MemoryBudget, run_supervised
-
     marker = tmp_path / "payload-ran.json"
     runtime = tmp_path / "runtime"
     storage = tmp_path / "storage"
@@ -441,20 +751,58 @@ runpy.run_path(script,run_name='__main__')
 """
     wrapper_command = [sys.executable, "-c", harness, str(wrapper), str(storage), str(runtime),
                        sys.executable, payload_code, str(marker)]
-    receipt = run_supervised(
-        wrapper_command,
-        MemoryBudget(
-            main_as_bytes=2 * 1024 * MIB,
-            main_data_bytes=1024 * MIB,
-            task_rss_stop_bytes=1536 * MIB,
-            min_host_available_bytes=MIB,
-            max_owned_children=0,
-            worker_data_bytes=None,
-        ),
-        tmp_path / "guard-output",
+    guard_output = tmp_path / "guard-output"
+    request_path = tmp_path / "tiny-guard-request.json"
+    request_path.write_text(json.dumps({
+        "command": wrapper_command,
+        "output_dir": str(guard_output),
+        "budget": {
+            "main_as_bytes": 2 * 1024 * MIB,
+            "main_data_bytes": 1024 * MIB,
+            "task_rss_stop_bytes": 1536 * MIB,
+            "min_host_available_bytes": MIB,
+            "max_owned_children": 0,
+            "worker_data_bytes": None,
+        },
+    }), encoding="utf-8")
+    controller_script = tmp_path / "tiny_guard_controller.py"
+    controller_script.write_text(r"""
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+module_path = Path(sys.argv[1])
+request = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+spec = importlib.util.spec_from_file_location("tiny_task_memory_budget", module_path)
+if spec is None or spec.loader is None:
+    raise RuntimeError("could not load the existing task memory budget module")
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+budget = module.MemoryBudget(**request["budget"])
+receipt = module.run_supervised(request["command"], budget, request["output_dir"])
+print(json.dumps(receipt, sort_keys=True))
+""", encoding="utf-8")
+    controller = subprocess.run(
+        [sys.executable, "-I", str(controller_script),
+         str(REPO_ROOT / "SpecEmbedding" / "utils" / "task_memory_budget.py"), str(request_path)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=30, check=False,
     )
+    assert controller.returncode == 0, (
+        f"fresh stdlib guard controller failed: rc={controller.returncode}; "
+        f"stdout={controller.stdout[-2000:]!r}; stderr={controller.stderr[-4000:]!r}"
+    )
+    receipt = json.loads(controller.stdout)
     assert receipt["terminal_state"] == "completed"
     assert receipt["payload_exit_code"] == 0
     assert receipt["cleanup_verified"] is True and receipt["guards_intact"] is True
+    assert receipt["supervisor_limits"] == {
+        "AS": [256 * MIB, 256 * MIB],
+        "DATA": [128 * MIB, 128 * MIB],
+    }
+    disk_receipt = json.loads((guard_output / "receipt.json").read_text(encoding="utf-8"))
+    assert disk_receipt["terminal_state"] == "completed"
+    assert disk_receipt["main_identity"] == receipt["main_identity"]
     assert receipt["command_sha256"] == _sha256_argv(wrapper_command)
     assert json.loads(marker.read_text(encoding="utf-8"))["exec_pid"] == receipt["main_identity"]["pid"]

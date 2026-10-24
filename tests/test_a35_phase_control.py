@@ -177,6 +177,39 @@ class FakeGuardProcess:
     def _write_report(self) -> None:
         report_path = Path(self.request["phase_report_path"])
         report_path.parent.mkdir(parents=True, exist_ok=True)
+        gpu_binding_record = None
+        if self.phase_mode == "gpu":
+            physical_indices = {
+                "GPU-synthetic-0": 0,
+                "GPU-synthetic-1": 1,
+            }
+            physical_uuid = self.request["gpu_uuid"]
+            assert physical_uuid in physical_indices
+            binding_path = Path(self.request["guard_output_dir"]) / "gpu_binding.json"
+            control._write_json_exclusive(
+                binding_path,
+                {
+                    "schema": "a35-gpu-binding-v1",
+                    "phase": self.request["phase"],
+                    "pid": 76543,
+                    "starttime": 998877,
+                    "resource_cli_sha256": self.request["resource_cli_sha256"],
+                    "physical_index": physical_indices[physical_uuid],
+                    "physical_uuid": physical_uuid,
+                    "logical_device": "cuda:0",
+                    "min_free_mib": 24000,
+                    "max_utilization": 100,
+                    "poll_seconds": 30,
+                    "hold_seconds": 120,
+                    "final_memory_free_mib": 24206,
+                    "final_utilization_gpu_pct": 0,
+                },
+            )
+            gpu_binding_record = {
+                "path": str(binding_path.resolve()),
+                "bytes": binding_path.stat().st_size,
+                "sha256": control._sha256_file(binding_path, limit=4096),
+            }
         report = {
             "phase": self.request["phase"],
             "state": "complete",
@@ -185,6 +218,8 @@ class FakeGuardProcess:
             "payload_command": self.request["resource_cli"],
             "payload_command_sha256": control.sha256_json(self.request["resource_cli"]),
         }
+        if gpu_binding_record is not None:
+            report["gpu_binding"] = gpu_binding_record
         control._write_json_exclusive(report_path, report)
 
     def wait(self, timeout=None):
@@ -395,7 +430,7 @@ def test_startup_exception_recovers_owned_pidfd_pair_and_cleans_guard(tmp_path, 
     assert failure["guard_terminal"]["cleanup_verified"] is True
 
 
-def _adapter_request(tmp_path: Path, *, mode: str) -> tuple[Path, dict, Path]:
+def _adapter_request(tmp_path: Path, *, mode: str, gpu_uuid: str | None = None) -> tuple[Path, dict, Path]:
     values = _phase_inputs(tmp_path, phase="prepare" if mode == "cpu" else "measure", mode=mode)
     external = values["external_root"]
     guard = Path(values["guard_output_dir"])
@@ -429,7 +464,7 @@ def _adapter_request(tmp_path: Path, *, mode: str) -> tuple[Path, dict, Path]:
             "compute_started": str(markers / "compute_started.json"),
         },
         "claim_root": None if mode == "cpu" else values["claim_root"],
-        "gpu_uuid": None if mode == "cpu" else values["gpu_uuid"],
+        "gpu_uuid": None if mode == "cpu" else (gpu_uuid or values["gpu_uuid"]),
     }
     request_path = external / "adapter-request.json"
     control._write_json_exclusive(request_path, request)
@@ -463,19 +498,21 @@ def test_cpu_adapter_writes_exclusive_payload_marker_and_execs_fixed_argv(tmp_pa
     assert observed["env"]["SPECEMBEDDING_CONFIG"] == request["config_path"]
 
 
-def test_gpu_adapter_claims_uuid_and_keeps_claim_fd_inheritable_through_exec(tmp_path, monkeypatch):
-    request_path, request, markers = _adapter_request(tmp_path, mode="gpu")
+@pytest.mark.parametrize("physical_index", [0, 1])
+def test_gpu_adapter_claims_uuid_and_keeps_claim_fd_inheritable_through_exec(tmp_path, monkeypatch, physical_index):
+    expected_uuid = f"GPU-synthetic-{physical_index}"
+    request_path, request, markers = _adapter_request(tmp_path, mode="gpu", gpu_uuid=expected_uuid)
     monkeypatch.chdir(tmp_path)
     claim_file = tmp_path / "claim.fd"
     fd = os.open(claim_file, os.O_RDWR | os.O_CREAT, 0o600)
 
     class FakeClaim:
-        index = 0
         closed = False
         released = False
 
         def __init__(self):
             self.fd = fd
+            self.index = physical_index
 
         def release(self, _payload=None):
             self.released = True
@@ -484,6 +521,10 @@ def test_gpu_adapter_claims_uuid_and_keeps_claim_fd_inheritable_through_exec(tmp
 
     claim = FakeClaim()
     observed = {}
+
+    def pin_physical_pool(gpus):
+        observed["pin_indices"] = list(gpus)
+        return {"0": "GPU-synthetic-0", "1": "GPU-synthetic-1"}
 
     def wait_claim(gpus, settings, pinned, claim_root, owner, *, wait_for_any_gpu_fn, snapshot_fn):
         observed.update(
@@ -495,7 +536,12 @@ def test_gpu_adapter_claims_uuid_and_keeps_claim_fd_inheritable_through_exec(tmp
             wait_fn=wait_for_any_gpu_fn,
             snapshot_fn=snapshot_fn,
         )
-        return claim, {"index": 0, "uuid": request["gpu_uuid"], "memory_free_mib": 16000, "utilization_gpu_pct": 0}
+        return claim, {
+            "index": physical_index,
+            "uuid": request["gpu_uuid"],
+            "memory_free_mib": 24206,
+            "utilization_gpu_pct": 0,
+        }
 
     def intercept_exec(executable, argv, env):
         observed.update(executable=executable, argv=list(argv), env=dict(env), claim_inheritable=os.get_inheritable(fd))
@@ -506,22 +552,48 @@ def test_gpu_adapter_claims_uuid_and_keeps_claim_fd_inheritable_through_exec(tmp
             request_path,
             exec_fn=intercept_exec,
             clock=lambda: 200.0,
-            pin_pool_fn=lambda gpus: {"0": request["gpu_uuid"]},
+            pin_pool_fn=pin_physical_pool,
             wait_for_stage_gpu_claim_fn=wait_claim,
             wait_for_any_gpu_fn=lambda *_a, **_kw: None,
             snapshot_fn=lambda *_a, **_kw: None,
             expected_request_sha256=control._sha256_file(request_path),
         )
 
-    assert observed["gpus"] == [0]
-    assert observed["settings"] == (16000, 100, 30, 120)
-    assert observed["pinned"] == {"0": request["gpu_uuid"]}
+    assert observed["pin_indices"] == [0, 1]
+    assert observed["gpus"] == [physical_index]
+    assert observed["settings"] == (24000, 100, 30, 120)
+    assert observed["pinned"] == {"0": "GPU-synthetic-0", "1": "GPU-synthetic-1"}
     assert observed["claim_root"] == request["claim_root"]
     assert observed["claim_inheritable"] is True
     assert observed["env"]["CUDA_VISIBLE_DEVICES"] == request["gpu_uuid"]
     assert observed["env"]["SPECEMBEDDING_EXPECTED_CUDA_DEVICE"] == "cuda:0"
+    assert observed["env"]["SPECEMBEDDING_EXPECTED_CUDA_UUID"] == request["gpu_uuid"]
+    binding = json.loads((Path(request["guard_output_dir"]) / "gpu_binding.json").read_text(encoding="utf-8"))
+    assert binding["physical_index"] == physical_index
+    assert binding["physical_uuid"] == request["gpu_uuid"]
+    assert binding["logical_device"] == "cuda:0"
+    assert binding["min_free_mib"] == 24000
+    assert binding["final_memory_free_mib"] == 24206
+    assert binding["resource_cli_sha256"] == request["resource_cli_sha256"]
     assert json.loads((markers / "compute_started.json").read_text(encoding="utf-8"))["name"] == "compute_started"
     assert claim.released is True  # The mocked exec raised; the production successful exec never returns here.
+
+
+def test_gpu_adapter_rejects_uuid_missing_from_physical_inventory(tmp_path):
+    request_path, request, _markers = _adapter_request(
+        tmp_path, mode="gpu", gpu_uuid="GPU-synthetic-absent",
+    )
+    with pytest.raises(control.PhaseControlError, match="absent or ambiguous"):
+        control.run_adapter_request(
+            request_path,
+            exec_fn=lambda *_args: pytest.fail("unmapped GPU UUID must not exec"),
+            pin_pool_fn=lambda _gpus: {"0": "GPU-synthetic-0", "1": "GPU-synthetic-1"},
+            wait_for_stage_gpu_claim_fn=lambda *_args, **_kwargs: pytest.fail("UUID must be mapped before claim"),
+            wait_for_any_gpu_fn=lambda *_args, **_kwargs: None,
+            snapshot_fn=lambda *_args, **_kwargs: None,
+            expected_request_sha256=control._sha256_file(request_path),
+        )
+    assert not (Path(request["guard_output_dir"]) / "gpu_binding.json").exists()
 
 
 def test_adapter_rejects_request_changed_after_controller_binding(tmp_path):
