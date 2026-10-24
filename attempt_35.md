@@ -2,9 +2,9 @@
 
 ## 状态与主要假设
 
-状态：**准备中，CPU验收接口已修复待复验，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**准备中，CPU完整准备及官方预检通过，CUDA资源验收待启动，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
-静态检查和独立代码审查；真实输入、真实旧权重加载与本轮资源验收尚未完成。
+静态检查和独立代码审查；CPU完整输入准备通过，CUDA资源、真实权重重编码与模型收益尚待验收。
 
 唯一主要假设：保留A12两塔与训练配方，在谱图全局表示后增加MSAlign v2的CE编码，
 能够改善完整验证检索，而不会重现A26联合条件输入的深层排名退步。
@@ -62,7 +62,7 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 | 阶段 | RAM峰值初估 | VRAM初估 | 时间预算与依据 |
 | --- | --- | --- | --- |
 | 公式/保存重载synthetic检查 | 1–4 GiB，单进程 | 无GPU | 1–5分钟；小张量，不加载完整数据 |
-| 全量元数据/输入准备 | 8–24 GiB任务RSS，含共享页重复计数 | 无GPU | 10–60分钟；A34同类准备RSS13.119 GiB，但未包含A35条件缓存，须复测 |
+| 全量元数据/输入准备 | CPU02已测任务RSS3.49 GiB、低频PSS3.40 GiB；官方预检RSS3.95 GiB、低频PSS2.76 GiB | 无GPU | CPU02含守卫约162秒，官方预检约59.6秒；暖缓存观测，冷启动仍留10–60分钟预算 |
 | 完整训练 | 16–32 GiB任务RSS，包含所有worker与预取 | allocated约4–8、reserved约8–14 GiB | 每轮训练+验证+保存暂估15–45分钟；A26历史约11.4分钟/轮但未采用本阶段全部保护，需复测 |
 | 完整验证/fresh parent | 8–24 GiB任务RSS | allocated约4–8、reserved约8–14 GiB | 每次5–20分钟，依完整候选编码吞吐复核 |
 | 保存/重载、独立审计 | 4–16 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟，已含在整轮预算；最终审计0.5–2小时 |
@@ -114,11 +114,11 @@ A12固定配方与parent、同一preflight及保护终态，最终资源审计�
 小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
 替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
 实现检查与源码哈希集中保存于下表的`resource_tool_checks_02/receipt.json`。
-首次真实CPU准备在收集条件缓存文件回执时因错误读取payload中的`provenance`字段退出；
-该字段应取自已验证的metadata对象。保护及清理通过，无OOM证据；部分阶段采样RSS峰值
-3.46 GiB、耗时约154秒，不代表完整阶段通过。原工件保留；接口修复及公共缓存API
-合成测试已通过，需在新源码/新目录显式复验，详见`cpu_prepare_failure_01.json`；
-不记作模型失败或新增attempt。
+首次CPU准备因误读缓存payload的`provenance`字段失败；接口已修复，02完整准备及
+guard/deadline交叉封存通过，完整train194,119和可用val19,423及CE缓存已绑定。
+01失败和清理工件保留于`cpu_prepare_failure_01.json`，不记作模型失败或新增attempt。
+CPU通过不代表CUDA或正式训练通过；官方runner已以`--write-preflight`生成命令，
+没有执行GPU阶段。CLI封存参数分发与canonical preflight格式的接口修复单独验证，不改配方。
 
 ## 预登记诊断与验收
 
@@ -153,15 +153,16 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 内容 | 计划位置 |
 | --- | --- |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a35_20261024_topk256/` |
-| 已创建的固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-20261024/`，detached commit `bf2eb94205d7e7333ea9a854b9970d2fc203ecaf`，创建时工作树干净 |
+| 当前固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r2-20261024/`，detached commit `c2a4371bdc90df056b00ebbf929dba95ffe119e5`，创建时工作树干净；01固定源码保留不改 |
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
 | 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_02/receipt.json`；保留01历史回执，不含真实数据或GPU资源验收 |
-| 已生成的CPU准备请求 | 上述审计根内`prepare_control_01.json`、`source_and_prepare_request_01.json`；固定命令、预算、源码与配置，生成请求不代表任务已启动 |
-| CPU准备派发与完成证据 | 上述审计根内`cpu_prepare_prelaunch_01.json`、`cpu_prepare_dispatch_01.json`；终态以`cpu_prepare_guard_01/receipt.json`、`deadlines/prepare_01.json`及阶段报告联合核验，派发不代表完成 |
+| 当前CPU准备请求 | 上述审计根内`prepare_control_02.json`、`cpu_prepare_prelaunch_02.json`；同模型、数据和预算，固定新源码与独立输出，01回执保留 |
+| CPU准备完成证据 | 上述审计根内`cpu_prepare_guard_02/receipt.json`、`deadlines/prepare_02.json`、`resource_probe_02/phases/prepare.json`与`prepare.guard_binding.json`；完成、保护及清理均通过 |
+| 官方CPU预检完成证据 | 上述审计根内`runner_preflight_guard_01/receipt.json`、`snapshots.jsonl`；退出0、保护与清理通过；命令为`runner_preflight_command_03.json`，01/02仅为未执行的旧计划 |
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
-| 全量资源验收运行根 | 上述审计根内`resource_probe_01/`，首次CPU准备失败并保留；诊断见`cpu_prepare_failure_01.json`，复验目录待修复验收后绑定 |
+| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；CUDA阶段未启动，01失败工件保留 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
