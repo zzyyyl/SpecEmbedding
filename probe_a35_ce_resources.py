@@ -19,7 +19,7 @@ def _add_config_option(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    subparsers = parser.add_subparsers(dest="phase", required=True)
+    subparsers = parser.add_subparsers(dest="operation", required=True)
 
     prepare = subparsers.add_parser("prepare", help="Verify complete A35 inputs and prepare CE metadata.")
     _add_config_option(prepare)
@@ -56,7 +56,9 @@ def build_parser() -> argparse.ArgumentParser:
     seal = subparsers.add_parser("seal", help="Bind a completed phase to its terminal outer-guard receipt.")
     _add_config_option(seal)
     seal.add_argument("--run-root", required=True)
-    seal.add_argument("--phase", choices=("prepare", "measure", "full-validation"), required=True)
+    seal.add_argument(
+        "--phase", dest="target_phase", choices=("prepare", "measure", "full-validation"), required=True,
+    )
     seal.add_argument("--guard-output-dir", required=True)
     seal.add_argument(
         "--deadline-receipt",
@@ -81,16 +83,21 @@ def main(argv: list[str] | None = None) -> int:
     # only after verifying its live process limits and identity.
     from SpecEmbedding.utils import a35_ce_resource_probe as probe
 
-    if args.phase == "prepare":
+    if args.operation == "prepare":
         result = probe.prepare_phase(args)
-    elif args.phase == "measure":
+    elif args.operation == "measure":
         result = probe.measure_phase(args)
-    elif args.phase == "full-validation":
+    elif args.operation == "full-validation":
         result = probe.full_validation_phase(args)
-    elif args.phase == "seal":
+    elif args.operation == "seal":
+        # The public --phase option identifies the phase being sealed. Keep
+        # that target separate from the subcommand used to dispatch this CLI.
+        args.phase = args.target_phase
         result = probe.seal_phase(args)
-    else:
+    elif args.operation == "audit":
         result = probe.audit_resource_only(args)
+    else:
+        raise RuntimeError(f"Unknown A35 resource-probe operation: {args.operation}")
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False))
     return 0
 

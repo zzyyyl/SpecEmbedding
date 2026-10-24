@@ -1015,8 +1015,7 @@ def _load_preflight(preflight_path: Path, bindings: Mapping[str, Any]) -> tuple[
             and isinstance(runtime.get("data"), Mapping),
             "Official A35 preflight runtime_config is incomplete")
     required_names = (
-        "prepared_train.pkl", "prepared_val.pkl", "dataset_manifest",
-        "training_candidate_input", "validation_index", "validation_index_receipt",
+        "validation_index", "validation_index_receipt",
         "validation_graph_manifest", "validation_graph_audit", "baseline_checkpoint", "baseline_selection",
         "spectrum_condition_manifest", "spectrum_condition_audit",
         "spectrum_condition_train_payload", "spectrum_condition_val_payload",
@@ -1025,11 +1024,93 @@ def _load_preflight(preflight_path: Path, bindings: Mapping[str, Any]) -> tuple[
     require(isinstance(file_records, Mapping), "A35 prepare has no input file bindings")
     missing_names = [name for name in required_names if name not in file_records]
     require(not missing_names, f"A35 prepare lacks required preflight-bound files: {missing_names!r}")
-    required_paths = {
-        file_records[name]["path"]: file_records[name]["sha256"]
-        for name in required_names
+
+    def bound_file(name: str) -> dict[str, str]:
+        record = file_records.get(name)
+        require(isinstance(record, Mapping) and isinstance(record.get("path"), str)
+                and isinstance(record.get("sha256"), str) and len(record["sha256"]) == 64,
+                f"A35 prepare has a malformed {name} file binding")
+        path = Path(record["path"]).expanduser().resolve(strict=True)
+        require(path.is_file() and str(path) == record["path"],
+                f"A35 {name} binding must use its canonical regular-file path")
+        return {"path": str(path), "sha256": record["sha256"]}
+
+    dataset = bindings.get("dataset")
+    require(isinstance(dataset, Mapping) and isinstance(dataset.get("prepared_source"), Mapping),
+            "A35 prepare has no canonical prepared dataset source binding")
+    prepared_source = dict(dataset["prepared_source"])
+    require(preflight.get("prepared_input") == prepared_source,
+            "Official preflight prepared_input differs from the A35 prepared dataset binding")
+    require(set(prepared_source) == {"directory", "manifest_sha256"}
+            and isinstance(prepared_source.get("directory"), str)
+            and isinstance(prepared_source.get("manifest_sha256"), str)
+            and len(prepared_source["manifest_sha256"]) == 64,
+            "A35 prepared dataset source must bind exactly a directory and manifest SHA-256")
+    prepared_directory = Path(prepared_source["directory"]).expanduser().resolve(strict=True)
+    require(prepared_directory.is_dir() and str(prepared_directory) == prepared_source["directory"],
+            "A35 prepared dataset directory is not canonical")
+    manifest_record = bound_file("dataset_manifest")
+    manifest_path = prepared_directory / "dataset_manifest.json"
+    require(manifest_record["path"] == str(manifest_path.resolve(strict=True))
+            and manifest_record["sha256"] == prepared_source["manifest_sha256"]
+            and sha256_file(manifest_record["path"]) == manifest_record["sha256"],
+            "A35 prepared dataset manifest differs from the canonical prepared_input binding")
+    manifest = _read_small_json(manifest_record["path"], "A35 prepared dataset manifest")
+    outputs = manifest.get("outputs")
+    require(isinstance(outputs, Mapping), "A35 prepared dataset manifest has no outputs mapping")
+    raw_counts = dataset.get("expected_raw_counts")
+    require(isinstance(raw_counts, Mapping), "A35 prepared dataset binding has no raw split counts")
+    for split in ("train", "val"):
+        filename = f"{split}.pkl"
+        output = outputs.get(filename)
+        prepared_record = bound_file(f"prepared_{filename}")
+        require(isinstance(output, Mapping)
+                and prepared_record["path"] == str((prepared_directory / filename).resolve(strict=True))
+                and output.get("sha256") == prepared_record["sha256"]
+                and output.get("records") == raw_counts.get(split),
+                f"A35 prepared dataset manifest output {filename} differs from its file/count binding")
+
+    candidate = bindings.get("candidate_training")
+    require(isinstance(candidate, Mapping), "A35 prepare has no verified candidate-training binding")
+    candidate_file = bound_file("training_candidate_input")
+    require(candidate.get("input") == candidate_file,
+            "A35 candidate-training receipt path/hash differs from the prepared file binding")
+    require(sha256_file(candidate_file["path"]) == candidate_file["sha256"],
+            "A35 candidate-training input receipt changed after prepare")
+    candidate_receipt = _read_small_json(candidate_file["path"], "A35 candidate-training input receipt")
+    require(candidate_receipt.get("schema_version") == 1
+            and candidate_receipt.get("state") == "verified_training_candidates"
+            and preflight.get("candidate_training_input") == candidate_receipt,
+            "Official preflight candidate_training_input differs from the full A35 source receipt")
+    require(candidate.get("settings") == candidate_receipt.get("settings")
+            and candidate.get("provenance") == candidate_receipt.get("provenance"),
+            "A35 candidate-training settings/provenance differ from its full source receipt")
+    try:
+        align = runtime["train"]["align"]
+        runtime_candidate_settings = align["candidate_supervision"]
+    except (KeyError, TypeError) as error:
+        raise ProbeError("Official preflight has no candidate supervision settings") from error
+    require(runtime_candidate_settings == candidate_receipt.get("settings"),
+            "Official preflight candidate settings differ from the verified A35 candidate receipt")
+    from SpecEmbedding.utils.candidate_training import candidate_source_inputs
+
+    source_inputs = candidate_source_inputs(candidate_receipt)
+    expected_source_names = {
+        "training_candidates", "training_candidate_preparation", "training_candidate_verification",
     }
-    check = validate_preflight_file_bindings(preflight, required_paths)
+    require(set(source_inputs) == expected_source_names
+            and candidate.get("source_inputs") == source_inputs,
+            "A35 candidate receipt must bind exactly its raw source, preparation receipt, and verification")
+    for name, expected_record in source_inputs.items():
+        require(bound_file(name) == expected_record,
+                f"A35 {name} source binding differs from the candidate receipt provenance")
+
+    inputs = preflight.get("inputs")
+    require(isinstance(inputs, Mapping), "Official run preflight inputs must be a canonical mapping")
+    required_paths = {bound_file(name)["path"]: bound_file(name)["sha256"] for name in required_names}
+    required_paths.update({record["path"]: record["sha256"] for record in source_inputs.values()})
+    check = validate_preflight_file_bindings(inputs, required_paths)
+    check.update({"prepared_dataset_outputs": 2, "candidate_source_inputs": len(source_inputs)})
     return {"path": str(preflight_path.resolve()), "sha256": sha256_file(preflight_path)}, {
         "document": preflight,
         "runtime_config": runtime,

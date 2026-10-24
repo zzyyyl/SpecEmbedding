@@ -54,6 +54,118 @@ def _tiny_parent_model_config():
     }
 
 
+def _canonical_preflight_fixture(tmp_path, *, runtime=None):
+    """Build the small runner-shaped preflight and its A35 prepare bindings."""
+    from SpecEmbedding.utils.candidate_training import candidate_source_inputs
+
+    config_path = tmp_path / "params.yaml"
+    config_path.write_text("model: synthetic\n", encoding="utf-8")
+    config_record = probe.json_file_record(config_path)
+    prepared_dir = tmp_path / "prepared" / "MassSpecGym"
+    prepared_dir.mkdir(parents=True)
+
+    def write_bytes(path, payload):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+        return {"path": str(path.resolve()), "sha256": probe.sha256_file(path)}
+
+    prepared_files = {
+        "train.pkl": write_bytes(prepared_dir / "train.pkl", b"synthetic train payload"),
+        "val.pkl": write_bytes(prepared_dir / "val.pkl", b"synthetic val payload"),
+    }
+    manifest_path = prepared_dir / "dataset_manifest.json"
+    manifest_path.write_text(json.dumps({
+        "outputs": {
+            name: {
+                "sha256": record["sha256"],
+                "records": probe.EXPECTED_RAW_COUNTS[Path(name).stem],
+            }
+            for name, record in prepared_files.items()
+        },
+    }), encoding="utf-8")
+    manifest_record = {
+        "path": str(manifest_path.resolve()), "sha256": probe.sha256_file(manifest_path),
+    }
+    prepared_source = {
+        "directory": str(prepared_dir.resolve()), "manifest_sha256": manifest_record["sha256"],
+    }
+
+    source_dir = tmp_path / "candidate-sources"
+    raw_candidate = write_bytes(source_dir / "training_candidates.pkl", b"synthetic candidate source")
+    preparation = write_bytes(source_dir / "receipt.json", b'{"state":"synthetic-preparation"}')
+    verification = write_bytes(source_dir / "verification.json", b'{"state":"synthetic-verification"}')
+    candidate_settings = copy.deepcopy(probe.A12_ALIGN_RECIPE["candidate_supervision"])
+    candidate_receipt = {
+        "schema_version": 1,
+        "state": "verified_training_candidates",
+        "settings": candidate_settings,
+        "provenance": {
+            "path": raw_candidate["path"],
+            "sha256": raw_candidate["sha256"],
+            "receipt_sha256": preparation["sha256"],
+            "verification_sha256": verification["sha256"],
+            "dataset_manifest_sha256": manifest_record["sha256"],
+        },
+        "dataset_to_raw_query_sha256": "d" * 64,
+    }
+    candidate_path = tmp_path / "candidate_training_input.json"
+    candidate_path.write_text(json.dumps(candidate_receipt), encoding="utf-8")
+    candidate_file = {
+        "path": str(candidate_path.resolve()), "sha256": probe.sha256_file(candidate_path),
+    }
+    source_inputs = candidate_source_inputs(candidate_receipt)
+
+    files = {
+        "dataset_manifest": manifest_record,
+        "prepared_train.pkl": prepared_files["train.pkl"],
+        "prepared_val.pkl": prepared_files["val.pkl"],
+        "training_candidate_input": candidate_file,
+        **source_inputs,
+    }
+    canonical_inputs = copy.deepcopy(source_inputs)
+    for name in (
+        "validation_index", "validation_index_receipt", "validation_graph_manifest",
+        "validation_graph_audit", "baseline_checkpoint", "baseline_selection",
+        "spectrum_condition_manifest", "spectrum_condition_audit",
+        "spectrum_condition_train_payload", "spectrum_condition_val_payload",
+    ):
+        record = write_bytes(tmp_path / "official-inputs" / f"{name}.json", f"{{\"name\":\"{name}\"}}".encode())
+        files[name] = record
+        canonical_inputs[name] = record
+
+    prepared_runtime = copy.deepcopy(runtime if runtime is not None else _runtime_alignment())
+    prepared_runtime.setdefault("model", {})
+    preflight = {
+        "source_config": config_record["path"],
+        "source_config_sha256": config_record["sha256"],
+        "runtime_config": prepared_runtime,
+        "prepared_input": copy.deepcopy(prepared_source),
+        "candidate_training_input": copy.deepcopy(candidate_receipt),
+        "inputs": canonical_inputs,
+    }
+    preflight_path = tmp_path / "preflight.json"
+    preflight_path.write_text(json.dumps(preflight), encoding="utf-8")
+    bindings = {
+        "config_path": config_record["path"],
+        "config_sha256": config_record["sha256"],
+        "dataset": {
+            "prepared_source": prepared_source,
+            "expected_raw_counts": copy.deepcopy(probe.EXPECTED_RAW_COUNTS),
+        },
+        "candidate_training": {
+            "input": candidate_file,
+            "settings": candidate_settings,
+            "queries": probe.EXPECTED_ELIGIBLE_COUNTS["train"],
+            "natural": True,
+            "forcing": False,
+            "source_inputs": source_inputs,
+            "provenance": candidate_receipt["provenance"],
+        },
+        "files": files,
+    }
+    return config_path, preflight_path, preflight, bindings
+
+
 def test_phase_budgets_are_exact_and_phase_specific():
     prepare = probe.phase_budget("prepare")
     measure = probe.phase_budget("measure")
@@ -73,6 +185,83 @@ def test_phase_budgets_are_exact_and_phase_specific():
     assert measure["task_rss_stop_bytes"] == prepare["task_rss_stop_bytes"]
     with pytest.raises(probe.ProbeError, match="Unknown heavy phase"):
         probe.phase_budget("cpu-leaf")
+
+
+@pytest.mark.parametrize(
+    ("operation", "handler_name", "target_phase"),
+    [
+        ("prepare", "prepare_phase", None),
+        ("measure", "measure_phase", None),
+        ("full-validation", "full_validation_phase", None),
+        ("seal", "seal_phase", "full-validation"),
+        ("audit", "audit_resource_only", None),
+    ],
+)
+def test_cli_main_dispatches_operation_without_overwriting_seal_target(
+    tmp_path, monkeypatch, capsys, operation, handler_name, target_phase,
+):
+    import probe_a35_ce_resources as cli
+
+    config = tmp_path / "params.yaml"
+    config.write_text("synthetic config\n", encoding="utf-8")
+    run_root = tmp_path / "run"
+    argv = [operation, "--config", str(config), "--run-root", str(run_root)]
+    if operation == "prepare":
+        for option, value in (
+            ("--data-path", tmp_path / "data"),
+            ("--source-dir", tmp_path / "source"),
+            ("--legacy-tsv", tmp_path / "legacy.tsv"),
+            ("--candidate-training-input", tmp_path / "candidate.pkl"),
+            ("--validation-index", tmp_path / "validation.pt"),
+            ("--validation-graph-cache", tmp_path / "validation-graphs"),
+            ("--baseline-checkpoint", tmp_path / "parent.pth"),
+            ("--baseline-decision", tmp_path / "decision.json"),
+            ("--baseline-audit", tmp_path / "audit.json"),
+            ("--baseline-verification", tmp_path / "verification.json"),
+            ("--maxshape-training-graph-cache", tmp_path / "train-graphs"),
+            ("--deadline-seconds", "600"),
+            ("--guard-output-dir", tmp_path / "prepare-guard"),
+        ):
+            argv.extend((option, str(value)))
+    elif operation in ("measure", "full-validation"):
+        argv.extend((
+            "--preflight-manifest", str(tmp_path / "preflight.json"),
+            "--device", "cuda:0",
+            "--deadline-seconds", "600",
+            "--guard-output-dir", str(tmp_path / f"{operation}-guard"),
+        ))
+    elif operation == "seal":
+        argv.extend((
+            "--phase", target_phase,
+            "--guard-output-dir", str(tmp_path / "seal-guard"),
+        ))
+
+    calls = []
+
+    def stub(name):
+        def dispatch(args):
+            calls.append((name, args))
+            return {"dispatched": name}
+        return dispatch
+
+    for name in (
+        "prepare_phase", "measure_phase", "full_validation_phase", "seal_phase", "audit_resource_only",
+    ):
+        monkeypatch.setattr(probe, name, stub(name))
+
+    monkeypatch.setenv("SPECEMBEDDING_CONFIG", "cli-test-config-will-be-restored")
+    assert cli.main(argv) == 0
+    capsys.readouterr()
+    assert len(calls) == 1
+    assert calls[0][0] == handler_name
+    args = calls[0][1]
+    assert args.operation == operation
+    assert os.environ["SPECEMBEDDING_CONFIG"] == str(config.resolve())
+    if operation == "seal":
+        assert args.target_phase == target_phase
+        assert args.phase == target_phase
+    else:
+        assert not hasattr(args, "phase")
 
 
 def test_guard_context_binds_process_limits_and_worker_budget(monkeypatch):
@@ -142,47 +331,55 @@ def test_exclusive_json_artifact_refuses_overwrite(tmp_path):
     assert json.loads(artifact.read_text())["count"] == 2
 
 
-def test_preflight_binding_requires_every_a35_file(tmp_path, monkeypatch):
-    file_names = (
-        "prepared_train.pkl", "prepared_val.pkl", "dataset_manifest", "training_candidate_input",
-        "validation_index", "validation_index_receipt", "validation_graph_manifest",
-        "validation_graph_audit", "baseline_checkpoint", "baseline_selection",
-        "spectrum_condition_manifest", "spectrum_condition_audit",
-        "spectrum_condition_train_payload", "spectrum_condition_val_payload",
-    )
-    files = {}
-    input_records = []
-    for index, name in enumerate(file_names):
-        source = tmp_path / f"input-{index}.json"
-        source.write_text(json.dumps({"name": name}))
-        record = probe.json_file_record(source)
-        files[name] = record
-        input_records.append({"path": record["path"], "sha256": record["sha256"]})
-
-    config_path = str((tmp_path / "params.yaml").resolve())
-    config = tmp_path / "params.yaml"
-    config.write_text("model: {}\n")
-    config_record = probe.json_file_record(config)
-    monkeypatch.setattr(probe, "A35_PARAMS_R2_SHA256", config_record["sha256"])
-    preflight = {
-        "source_config": config_path,
-        "source_config_sha256": config_record["sha256"],
-        "runtime_config": {"model": {}, "train": {}, "data": {}},
-        "inputs": input_records,
-    }
-    preflight_path = tmp_path / "preflight.json"
-    preflight_path.write_text(json.dumps(preflight))
-    bindings = {
-        "config_path": config_path,
-        "config_sha256": config_record["sha256"],
-        "files": files,
-    }
+def test_preflight_binding_accepts_runner_canonical_records(tmp_path, monkeypatch):
+    _, preflight_path, _, bindings = _canonical_preflight_fixture(tmp_path)
+    monkeypatch.setattr(probe, "A35_PARAMS_R2_SHA256", bindings["config_sha256"])
 
     _, loaded = probe._load_preflight(preflight_path, bindings)
-    assert loaded["binding_check"]["matched_binding_count"] == len(file_names)
+    assert loaded["binding_check"]["matched_binding_count"] == 13
+    assert loaded["binding_check"]["prepared_dataset_outputs"] == 2
+    assert loaded["binding_check"]["candidate_source_inputs"] == 3
 
-    del files["validation_index_receipt"]
+    del bindings["files"]["validation_index_receipt"]
     with pytest.raises(probe.ProbeError, match="lacks required preflight-bound files"):
+        probe._load_preflight(preflight_path, bindings)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    ("prepared_directory", "manifest_output", "candidate_receipt", "candidate_settings", "candidate_source_hash"),
+)
+def test_preflight_rejects_noncanonical_dataset_and_candidate_bindings(tmp_path, monkeypatch, tamper):
+    _, preflight_path, preflight, bindings = _canonical_preflight_fixture(tmp_path)
+    monkeypatch.setattr(probe, "A35_PARAMS_R2_SHA256", bindings["config_sha256"])
+
+    if tamper == "prepared_directory":
+        wrong_directory = tmp_path / "wrong-prepared-directory"
+        wrong_directory.mkdir()
+        preflight["prepared_input"]["directory"] = str(wrong_directory.resolve())
+        expected_message = "prepared_input differs"
+    elif tamper == "manifest_output":
+        manifest_record = bindings["files"]["dataset_manifest"]
+        manifest_path = Path(manifest_record["path"])
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["outputs"]["train.pkl"]["sha256"] = "f" * 64
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        manifest_record["sha256"] = probe.sha256_file(manifest_path)
+        bindings["dataset"]["prepared_source"]["manifest_sha256"] = manifest_record["sha256"]
+        preflight["prepared_input"]["manifest_sha256"] = manifest_record["sha256"]
+        expected_message = "manifest output train.pkl"
+    elif tamper == "candidate_receipt":
+        preflight["candidate_training_input"]["dataset_to_raw_query_sha256"] = "e" * 64
+        expected_message = "candidate_training_input differs"
+    elif tamper == "candidate_settings":
+        preflight["runtime_config"]["train"]["align"]["candidate_supervision"]["loss_weight"] = 9.0
+        expected_message = "candidate settings differ"
+    else:
+        preflight["inputs"]["training_candidates"]["sha256"] = "e" * 64
+        expected_message = "does not bind required A35 inputs"
+
+    preflight_path.write_text(json.dumps(preflight), encoding="utf-8")
+    with pytest.raises(probe.ProbeError, match=expected_message):
         probe._load_preflight(preflight_path, bindings)
 
 
@@ -238,46 +435,18 @@ def test_cross_phase_runtime_binding_requires_same_preflight_manifest_recipe_and
 
 
 def test_stage_preflight_revalidates_manifest_runtime_and_source_hash(tmp_path, monkeypatch):
-    config_path = tmp_path / "params.yaml"
-    config_path.write_text("model: synthetic\n")
-    config_record = probe.json_file_record(config_path)
-    monkeypatch.setattr(probe, "A35_PARAMS_R2_SHA256", config_record["sha256"])
     parent_model = _tiny_parent_model_config()
     runtime = _runtime_alignment()
     runtime["model"] = {**parent_model, "spectrum_conditioning": dict(probe.CE_SETTINGS)}
-    names = (
-        "prepared_train.pkl", "prepared_val.pkl", "dataset_manifest", "training_candidate_input",
-        "validation_index", "validation_index_receipt", "validation_graph_manifest",
-        "validation_graph_audit", "baseline_checkpoint", "baseline_selection",
-        "spectrum_condition_manifest", "spectrum_condition_audit",
-        "spectrum_condition_train_payload", "spectrum_condition_val_payload",
+    config_path, preflight_path, preflight, bindings = _canonical_preflight_fixture(
+        tmp_path, runtime=runtime,
     )
-    files = {}
-    inputs = []
-    for index, name in enumerate(names):
-        path = tmp_path / f"input-{index}.json"
-        path.write_text(json.dumps({"name": name}))
-        record = probe.json_file_record(path)
-        files[name] = record
-        inputs.append({"path": record["path"], "sha256": record["sha256"]})
-    preflight_path = tmp_path / "preflight.json"
-    preflight = {
-        "source_config": str(config_path.resolve()),
-        "source_config_sha256": config_record["sha256"],
-        "runtime_config": runtime,
-        "inputs": inputs,
-    }
-    preflight_path.write_text(json.dumps(preflight))
+    monkeypatch.setattr(probe, "A35_PARAMS_R2_SHA256", bindings["config_sha256"])
     preflight_record = probe.json_file_record(preflight_path)
-    bindings = {
-        "config_path": str(config_path.resolve()),
-        "config_sha256": config_record["sha256"],
-        "files": files,
-        "baseline_parent": {
-            "model_config": parent_model,
-            "weights_loaded": False,
-            "training_initialization": "fresh_seed_42_constructor_only",
-        },
+    bindings["baseline_parent"] = {
+        "model_config": parent_model,
+        "weights_loaded": False,
+        "training_initialization": "fresh_seed_42_constructor_only",
     }
     stage = {
         "phase": "measure",

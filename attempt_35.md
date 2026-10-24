@@ -110,10 +110,10 @@ A12固定配方与parent、同一preflight及保护终态，最终资源审计�
 数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
 专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
 也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
-资源探针与外层截止控制器修复后合并43项受限synthetic测试、Ruff及限定编译通过；其中真实
+资源探针、CLI与外层截止控制器修复后合并53项受限synthetic测试、Ruff及限定编译通过；其中真实
 小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
 替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
-实现检查与源码哈希集中保存于下表的`resource_tool_checks_02/receipt.json`。
+实现检查与源码哈希集中保存于下表的`resource_tool_checks_03/receipt.json`。
 首次CPU准备因误读缓存payload的`provenance`字段失败；接口已修复，02完整准备及
 guard/deadline交叉封存通过，完整train194,119和可用val19,423及CE缓存已绑定。
 01失败和清理工件保留于`cpu_prepare_failure_01.json`，不记作模型失败或新增attempt。
@@ -157,7 +157,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
-| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_02/receipt.json`；保留01历史回执，不含真实数据或GPU资源验收 |
+| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_03/receipt.json`；保留旧回执，不代表CUDA资源验收 |
 | 当前CPU准备请求 | 上述审计根内`prepare_control_02.json`、`cpu_prepare_prelaunch_02.json`；同模型、数据和预算，固定新源码与独立输出，01回执保留 |
 | CPU准备完成证据 | 上述审计根内`cpu_prepare_guard_02/receipt.json`、`deadlines/prepare_02.json`、`resource_probe_02/phases/prepare.json`与`prepare.guard_binding.json`；完成、保护及清理均通过 |
 | 官方CPU预检完成证据 | 上述审计根内`runner_preflight_guard_01/receipt.json`、`snapshots.jsonl`；退出0、保护与清理通过；命令为`runner_preflight_command_03.json`，01/02仅为未执行的旧计划 |
