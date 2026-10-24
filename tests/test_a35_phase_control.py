@@ -562,7 +562,7 @@ def test_gpu_adapter_claims_uuid_and_keeps_claim_fd_inheritable_through_exec(tmp
     assert observed["pin_indices"] == [0, 1]
     assert observed["gpus"] == [physical_index]
     assert observed["settings"] == (24000, 100, 30, 120)
-    assert observed["pinned"] == {"0": "GPU-synthetic-0", "1": "GPU-synthetic-1"}
+    assert observed["pinned"] == {str(physical_index): expected_uuid}
     assert observed["claim_root"] == request["claim_root"]
     assert observed["claim_inheritable"] is True
     assert observed["env"]["CUDA_VISIBLE_DEVICES"] == request["gpu_uuid"]
@@ -577,6 +577,76 @@ def test_gpu_adapter_claims_uuid_and_keeps_claim_fd_inheritable_through_exec(tmp
     assert binding["resource_cli_sha256"] == request["resource_cli_sha256"]
     assert json.loads((markers / "compute_started.json").read_text(encoding="utf-8"))["name"] == "compute_started"
     assert claim.released is True  # The mocked exec raised; the production successful exec never returns here.
+
+
+def test_gpu_adapter_pins_only_selected_card_for_public_pool_waiter(tmp_path, monkeypatch):
+    from SpecEmbedding.utils.gpu_pool import wait_for_any_gpu
+    from SpecEmbedding.utils.gpu_stage_claim import wait_for_stage_gpu_claim
+
+    request_path, request, _markers = _adapter_request(
+        tmp_path, mode="gpu", gpu_uuid="GPU-synthetic-1",
+    )
+    monkeypatch.chdir(tmp_path)
+    Path(request["claim_root"]).chmod(0o700)
+    clock = FakeClock()
+    clock.now = 200.0
+    slept = []
+    observed = {}
+
+    def snapshot(device, **_kwargs):
+        observed.setdefault("snapshot_devices", []).append(device)
+        assert device == "cuda:1"
+        return {
+            "index": 1,
+            "uuid": "GPU-synthetic-1",
+            "memory_free_mib": 24206,
+            "utilization_gpu_pct": 0,
+        }, "synthetic snapshot"
+
+    def synthetic_sleep(seconds):
+        slept.append(seconds)
+        clock.sleep(seconds)
+
+    def public_waiter(gpus, settings, pinned, *, snapshot):
+        observed.update(
+            gpus=list(gpus),
+            pinned=dict(pinned),
+            settings=(settings.min_free_mib, settings.max_utilization,
+                      settings.poll_seconds, settings.hold_seconds),
+        )
+        return wait_for_any_gpu(
+            gpus, settings, pinned,
+            clock=clock, sleep=synthetic_sleep, snapshot=snapshot,
+        )
+
+    def intercept_exec(_executable, _argv, env):
+        observed["env"] = dict(env)
+        raise ExecIntercept
+
+    with pytest.raises(ExecIntercept):
+        control.run_adapter_request(
+            request_path,
+            exec_fn=intercept_exec,
+            clock=clock,
+            pin_pool_fn=lambda gpus: {"0": "GPU-synthetic-0", "1": "GPU-synthetic-1"},
+            wait_for_stage_gpu_claim_fn=wait_for_stage_gpu_claim,
+            wait_for_any_gpu_fn=public_waiter,
+            snapshot_fn=snapshot,
+            expected_request_sha256=control._sha256_file(request_path),
+        )
+
+    assert observed["gpus"] == [1]
+    assert observed["pinned"] == {"1": "GPU-synthetic-1"}
+    assert observed["settings"] == (24000, 100, 30, 120)
+    assert slept == [30.0, 30.0, 30.0, 30.0]
+    assert observed["snapshot_devices"]
+    assert set(observed["snapshot_devices"]) == {"cuda:1"}
+    assert observed["env"]["CUDA_VISIBLE_DEVICES"] == "GPU-synthetic-1"
+    assert observed["env"]["SPECEMBEDDING_EXPECTED_CUDA_DEVICE"] == "cuda:0"
+    assert clock.now >= 320.0
+    binding = json.loads((Path(request["guard_output_dir"]) / "gpu_binding.json").read_text(encoding="utf-8"))
+    assert binding["physical_index"] == 1
+    assert binding["physical_uuid"] == "GPU-synthetic-1"
 
 
 def test_gpu_adapter_rejects_uuid_missing_from_physical_inventory(tmp_path):

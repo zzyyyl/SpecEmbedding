@@ -720,14 +720,15 @@ def run_adapter_request(
             )
             wait_for_any_gpu_fn = wait_for_any_gpu if wait_for_any_gpu_fn is None else wait_for_any_gpu_fn
             snapshot_fn = gpu_snapshot if snapshot_fn is None else snapshot_fn
-        pinned = dict(pin_pool_fn([0, 1]))
+        inventory_pinned = dict(pin_pool_fn([0, 1]))
         expected_uuid = request["gpu_uuid"]
-        if set(pinned) != {"0", "1"} or len(set(pinned.values())) != 2:
+        if set(inventory_pinned) != {"0", "1"} or len(set(inventory_pinned.values())) != 2:
             raise PhaseControlError("Verified physical GPU inventory must contain unique GPU 0 and GPU 1 UUIDs")
-        matching_indices = [int(index) for index, uuid in pinned.items() if uuid == expected_uuid]
+        matching_indices = [int(index) for index, uuid in inventory_pinned.items() if uuid == expected_uuid]
         if len(matching_indices) != 1:
             raise PhaseControlError("Requested GPU UUID is absent or ambiguous in the verified physical inventory")
         physical_index = matching_indices[0]
+        pinned = {str(physical_index): expected_uuid}
         from types import SimpleNamespace
 
         settings = SimpleNamespace(
