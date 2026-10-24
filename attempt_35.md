@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**准备中，CPU完整准备及官方预检通过，CUDA资源测量已派发并等待显存准入，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**准备中，CPU完整准备及官方预检通过，CUDA资源探针的小候选池计数断言修复中，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；CPU完整输入准备通过，CUDA资源、真实权重重编码与模型收益尚待验收。
 
@@ -128,6 +128,10 @@ CPU通过不代表CUDA或正式训练通过；官方runner已以`--write-preflig
 以有界流式哈希核验manifest、数据、候选、验证索引及parent权重，不反序列化或启动GPU。
 回执为审计根内`gpu_stage_checks_01.json`，提交前EOF空白整理的源码等价核验为
 `gpu_stage_checks_final_source_01.json`；仅证明实现与内容绑定可用，不代表资源或模型通过。
+CUDA测量01在自然小候选池处失败：探针错误要求每query恰有16个负例，而A12原采样器
+返回`min(16, 可用二维负例身份数)`，保留所有query。修复仅使探针按原协议计数，
+不扩大/缩减负例预算、不补采、不改变训练；原始失败、保护与清理证据为
+`gpu_measure_failure_01.json`。本次未完成资源扫描，不是OOM或模型失败，不自动重试。
 
 ## 预登记诊断与验收
 
@@ -175,7 +179,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
 | 实际预检接口验收 | 上述审计根内`preflight_contract_01.json`、`preflight_contract_guard_01/receipt.json`；13项绑定匹配，退出0及保护清理通过，不代表GPU验收 |
 | 正式CPU输入导入完成证据 | 上述审计根内`cpu_input_import_plan_01.json`、`cpu_input_import_dispatch_01.json`、`cpu_input_import_guard_01/receipt.json`及`snapshots.jsonl`；运行根内`formal_cpu_input_import_receipt.json`和`cpu_leaf_receipts/{import_v15,import_validation}.json`，退出0、完整计数及保护清理通过，未加载权重或启动训练 |
-| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；CUDA测量已单次派发，01失败工件保留 |
+| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；CUDA测量01因探针计数断言失败，全部工件保留，尚未通过资源验收 |
 | CUDA测量派发与终态入口 | 上述审计根内`measure_control_01.json`、`gpu_measure_prelaunch_01.json`、`gpu_measure_dispatch_01.json`；完成时核对`gpu_measure_guard_01/receipt.json`、`deadlines/measure_01.json`和资源根内`phases/measure.json`，派发不代表验收通过 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
