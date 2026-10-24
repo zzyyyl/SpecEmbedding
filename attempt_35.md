@@ -63,6 +63,7 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 | --- | --- | --- | --- |
 | 公式/保存重载synthetic检查 | 1–4 GiB，单进程 | 无GPU | 1–5分钟；小张量，不加载完整数据 |
 | 全量元数据/输入准备 | CPU02已测任务RSS3.49 GiB、低频PSS3.40 GiB；官方预检RSS3.95 GiB、低频PSS2.76 GiB | 无GPU | CPU02含守卫约162秒，官方预检约59.6秒；暖缓存观测，冷启动仍留10–60分钟预算 |
+| 正式运行CPU输入导入 | 已测任务RSS1.17 GiB、低频PSS0.76 GiB；AS16/DATA8 GiB、任务RSS停止16 GiB、无worker | 无GPU | 含guard约32.1秒，完整复制和复核通过；暖缓存观测，冷I/O仍有不确定性，不读取测试指标 |
 | 完整训练 | 16–32 GiB任务RSS，包含所有worker与预取 | allocated约4–8、reserved约8–14 GiB | 每轮训练+验证+保存暂估15–45分钟；A26历史约11.4分钟/轮但未采用本阶段全部保护，需复测 |
 | 完整验证/fresh parent | 8–24 GiB任务RSS | allocated约4–8、reserved约8–14 GiB | 每次5–20分钟，依完整候选编码吞吐复核 |
 | 保存/重载、独立审计 | 4–16 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟，已含在整轮预算；最终审计0.5–2小时 |
@@ -79,6 +80,10 @@ AS64 TiB/DATA32 GiB，任务RSS停止阈值48 GiB；最多4个受管子进程，
 CPU准备启动瞬态为main与4个子进程各8 GiB、合计40 GiB；GPU阶段瞬态按各32 GiB
 计160 GiB，而非绑定后的低限额；
 另留系统128 GiB和其他负载32 GiB，主机MemAvailable门槛保守沿用321 GiB。
+若CPU输入导入与GPU资源阶段并行，任务RSS预算合计64 GiB，启动分配预算按
+160+8 GiB计；CPU导入额外使用329 GiB主机余量门槛，并使用独立`cpu_input_import_01`
+runtime。其命令、输入指纹、并发预算及完成入口集中于审计根内`cpu_input_import_plan_01.json`，
+输入导入成功仍不代表正式训练或资源验收通过。
 这不是整项任务cgroup硬限；须验收真实rlimit、哨兵、全部进程覆盖与身份限定清理。
 依据为`/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/`
 内`cpu_prepare_guard_04/receipt.json`、`formal_alignment42_guard_03/receipt.json`及
@@ -164,6 +169,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 官方CPU预检完成证据 | 上述审计根内`runner_preflight_guard_01/receipt.json`、`snapshots.jsonl`；退出0、保护与清理通过；命令为`runner_preflight_command_03.json`，01/02仅为未执行的旧计划 |
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
 | 实际预检接口验收 | 上述审计根内`preflight_contract_01.json`、`preflight_contract_guard_01/receipt.json`；13项绑定匹配，退出0及保护清理通过，不代表GPU验收 |
+| 正式CPU输入导入完成证据 | 上述审计根内`cpu_input_import_plan_01.json`、`cpu_input_import_dispatch_01.json`、`cpu_input_import_guard_01/receipt.json`及`snapshots.jsonl`；运行根内`formal_cpu_input_import_receipt.json`和`cpu_leaf_receipts/{import_v15,import_validation}.json`，退出0、完整计数及保护清理通过，未加载权重或启动训练 |
 | 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及封存通过；CUDA测量已单次派发，01失败工件保留 |
 | CUDA测量派发与终态入口 | 上述审计根内`measure_control_01.json`、`gpu_measure_prelaunch_01.json`、`gpu_measure_dispatch_01.json`；完成时核对`gpu_measure_guard_01/receipt.json`、`deadlines/measure_01.json`和资源根内`phases/measure.json`，派发不代表验收通过 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
