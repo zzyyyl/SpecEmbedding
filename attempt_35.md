@@ -164,6 +164,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a35_20261024_topk256/` |
 | 科学配置与预检固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r2-20261024/`，detached commit `c2a4371bdc90df056b00ebbf929dba95ffe119e5`；已有源码保留不改 |
 | 当前资源验收固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r3-20261025/`，detached commit `9801b0e5dfa23de58035920c51be740182df3e2f`；计算与条件缓存构造等价证据为审计根内`compute_equivalence_01.json`，仅修正预检绑定和CLI，不改变模型/数据配方 |
+| 正式阶段派发器固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-gpu-20261025/`，detached commit `fe5d1ecd356f432ba536fc7f91b802602f4da29a`；只包装原manifest中的R2科学命令，正式派发仍依赖资源验收与root准入回执 |
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
