@@ -68,7 +68,7 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 | 完整训练及最大形状压力 | 04实测任务RSS峰值16.13 GiB、低频PSS峰值7.13 GiB，含4个worker；正式训练仍预算16–32 GiB | 04本进程allocated峰值15.35、reserved峰值17.30 GiB；含最大形状压力，不保证未来负载无OOM | 04全训练输入扫描约621.9秒；正式首个完整epoch训练+验证+保存约667.5秒（11.1分钟），证据`resources/stage2_epoch001.json`；共享负载变化仍保留每轮15–45分钟保守预算 |
 | 完整验证/fresh parent | 03实测任务RSS峰值8.55 GiB、低频PSS峰值4.15 GiB；正式阶段仍预算8–24 GiB | 03本进程allocated峰值约0.41、reserved约1.57 GiB；A12 fresh另行核验 | 03完整827,600分子及19,423 query验证约48.5秒，含初始化/绑定的计算阶段约78秒；正式阶段保留5–20分钟保守预算 |
 | 保存/重载、独立审计 | 4–16 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟，已含在整轮预算；最终审计0.5–2小时 |
-| 冻结后完整Mass/Formula测试与分组 | 6–16 GiB任务RSS | 同验证，必须实测实际最大图形状 | 暂估1–4小时，分块逐query落盘 |
+| 冻结后完整Mass/Formula测试与分组 | 暂估6–20 GiB任务RSS；单进程DATA24/RSS停止32 GiB，CPU审计DATA8/RSS停止16 GiB，无worker | 暂估allocated 1–8、reserved 2–12 GiB；24,000 MiB准入，必须记录实测峰值 | 四次预测及CPU阶段暂估20–90分钟，队列另计；依据A34最终worker0/batch512，当前batch1024仅作保守外推 |
 
 训练上限100轮按首轮吞吐线性外推约18.5小时，非全程测量；预算仍保留25–75小时，
 另加准备、fresh parent、审计及测试约2–7小时；
@@ -175,6 +175,22 @@ UUID对应的单卡列表，不放宽公共校验，证据为`gpu_measure_failur
 `resource_probe_02/resource_audit.json`为`passed_resource_only`且无pending；这不是模型收益。
 原R2模型/loader/缓存/evaluator和资源压力计算不变，故保留measure04的已封存证据。
 
+训练完成后的独立工具已实现并验证，尚未执行真实完整审计或CE诊断。完成审计从真实
+CPU导入与GPU派发回执构造内存证据视图，保留原科学重放逻辑，不补造`status.json`；
+CE诊断在同一最终选中权重上顺序fresh评价原始CE与一次固定train-known raw中位数替换，
+未知CE及原缓存不变。71项相关回归及实际CPU导入/fresh基线接口检查通过，只证明工具
+可用。CPU完整审计预算AS32/DATA16/RSS停止24 GiB、无worker；CE诊断沿用CUDA阶段
+AS64 TiB/DATA32/RSS停止48 GiB及4个受管worker，暂估5–20分钟、任务RSS8–24 GiB，
+CUDA参考完整验证峰值allocated0.41/reserved1.57 GiB但须实测；均保留321 GiB主机余量。
+后处理只在正式训练终态后执行，不与其争用GPU或扩大并发。
+
+完整分组test通过固定R2入口逐阶段执行，避免旧batch入口固定的不兼容预测版本。
+独立推理配置仅将`retrieval_validation.num_workers`由4改为0，分子batch1024、谱图batch128
+及其他参数保持不变，fresh A12与A35共用；R2推理worker>0使用未受管spawn，改为单进程
+以满足现有保护，不更改训练配置、划分、候选或身份规则。现有A34最终实测实际也为
+worker0，但分子batch512，不冒称同配方资源验收。预登记资源、来源及阶段顺序为
+`grouped_test_plan_01.json`；正式冻结checkpoint与validation决定后才启动test。
+
 ## 预登记诊断与验收
 
 实现验收包括官方公式数值对照、known-zero/missing分离、无效输入拒绝、无adduct依赖、
@@ -210,6 +226,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a35_20261024_topk256/` |
 | 科学配置与预检固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r2-20261024/`，detached commit `c2a4371bdc90df056b00ebbf929dba95ffe119e5`；已有源码保留不改 |
 | 当前资源验收与正式派发固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r7-20261025/`，detached commit `28829abb6855497159cd5f4c695bbe9aad37bd8c`；科学模型、loader、缓存及evaluator不变的证据为审计根内`compute_equivalence_05.json`；正式阶段只包装原manifest中的R2命令，旧固定源码保留不改 |
+| 完成审计与CE诊断固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-post-20261025/`，detached commit `ef37b8121af1b7004cb38deafe3009a5cd311039`；实现检查为审计根内`postprocessing_tool_checks_01/receipt.json`与`completion_contract_guard_01/receipt.json`，尚未执行完整模型审计或诊断 |
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
@@ -229,6 +246,6 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
 | 完成审计及决定 | 上述审计根内，实际文件名待执行回填 |
-| 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_20261024/` |
+| 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_ce_v2_20261025_topk256/`；尚未创建；审计根内`grouped_test_plan_01.json`及`params_grouped_workers0_01.yaml`为预登记，不代表test已执行 |
 
 最终决定：尚无；真实资源及fresh parent审计通过，正式训练与模型收益仍待验收。
