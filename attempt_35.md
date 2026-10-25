@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**训练及完整验证审计完成，未晋升决定已冻结；CE诊断及独立复核完成，完整配对分组测试执行中**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**正式训练、完整验证审计、CE诊断及完整配对分组测试完成；不晋升，保留A12**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；完整资源、parent真实重编码及A35验证轨迹已核验。
 
@@ -23,7 +23,40 @@ seed42，完整有效验证19,423条，按Top-1优先、MRR破同分选中**同�
 完整候选回放、全轮194,119/19,423计数、选优权重及21轮资源审计通过。
 Top-1/10/20及MRR超容差退步、没有Top-k增益，按既定规则**不晋升，保留A12**，
 决定已在test前冻结。CE64简单全局拼接未支持本次检索改善假设，不能由此推断CE普遍无用。
-机制敏感性及其解释限制见集中研究记录；完整配对分组测试尚待完成。单seed且反复使用验证集选型，不宣称显著性、泛化或SOTA。
+机制敏感性及其解释限制见集中研究记录；完整配对分组测试已完成。单seed且反复使用验证集选型，不宣称显著性、泛化或SOTA。
+
+## 冻结选型后的完整测试与分组比较
+
+下表为同一A35 epoch16权重与本轮重新编码A12的完整官方test，各17,556条，seed42。
+测试前已冻结权重和不晋升决定，未使用test选择checkpoint、CE策略或超参数。
+两模型使用相同查询、候选、二维身份、去重/并列规则和evaluator；Formula为
+formula-conditioned retrieval。四项独立CPU审计逐查询重放通过。
+
+| 候选 | 模型 | Top-1 | Top-5 | Top-10 | Top-20 | MRR |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Mass | Fresh A12 | 15.5275% | 37.7649% | 51.6803% | 65.1344% | 0.271394 |
+| Mass | A35 | 15.0775% | 38.7674% | 51.5835% | 64.7984% | 0.270199 |
+| Formula | Fresh A12 | 12.8389% | 29.7904% | 41.3021% | 55.6334% | 0.220788 |
+| Formula | A35 | 12.3548% | 29.6024% | 40.2825% | 54.3005% | 0.215312 |
+
+完整test的Mass Top-5提高1.003个百分点，但Top-1下降0.450个百分点、MRR下降0.001194；
+Formula各项均退步。simulation=True的9,954条中，Mass Top-1提高0.261个百分点，
+但MRR下降0.003217，Top-5/10也下降；Formula该组Top-1下降0.623个百分点、MRR下降0.006883。
+CE已知且Na加合物的205条中，两类Top-1分别提高3.902/3.415个百分点，样本小；
+CE缺失且Na加合物的3,285条Mass Top-1下降2.770个百分点、Top-5却提高6.971个百分点。
+完整表同时保留simulation=False、四个原始CE×加合物组和仪器视图，不能只看改善组。
+这些是描述性配对观察，不证明CE、加合物或仪器的因果作用，不据测试子集另选方案。
+
+四项查询失败均为0、目标覆盖率均为100%；所有可编码候选预测覆盖率100%。Mass两模型
+共享4,457,058个源候选出现次数，其中31次图无效、4,457,027次可编码且全部预测，
+源候选预测覆盖率99.999304%；Formula为2,909,859次、全部可编码并预测。
+原始CE缺失不会被自动计失败，原始值、实际模型输入及来源分别保存在逐查询记录。
+互斥simulation分区9,954+7,602、CE×加合物分区9,957+205+4,109+3,285均完整覆盖17,556条，
+无重复或遗漏；仪器缺失409条单列。未计算未经登记的置信区间，也不与GLACIER数值直接排名。
+
+本次结果削弱了CE64全局拼接能够改善整体检索的假设。通路实现与敏感性不等于检索收益，
+部分群体和Top-5改善不足以通过既定晋升规则。停止本配方，不追加尺度、维度或test探索；
+后续如再研究条件建模，需要独立的训练/验证证据及新登记，不由本次test分组挑配置。
 
 ## 主要假设
 
@@ -89,7 +122,7 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 | 完整训练及最大形状压力 | 正式训练任务RSS峰值21.45 GiB、低频PSS峰值7.45 GiB，并发worker最多4；启动预算16–32 GiB | 正式21轮本进程allocated峰值3.67、reserved峰值8.29 GiB；独立合成压力峰值15.35/17.30 GiB，不混同自然训练峰值 | 正式21轮合计12,620.49秒（3.51小时），含guard约3.53小时；准入等待单列，证据`completed_training_resources_01.json` |
 | 完整验证/fresh parent | 03实测任务RSS峰值8.55 GiB、低频PSS峰值4.15 GiB；正式阶段仍预算8–24 GiB | 03本进程allocated峰值约0.41、reserved约1.57 GiB；A12 fresh另行核验 | 03完整827,600分子及19,423 query验证约48.5秒，含初始化/绑定的计算阶段约78秒；正式阶段保留5–20分钟保守预算 |
 | 保存/重载、独立审计 | 4–16 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟，已含在整轮预算；最终审计0.5–2小时 |
-| 冻结后完整Mass/Formula测试与分组 | 暂估6–20 GiB任务RSS；单进程DATA24/RSS停止32 GiB，CPU审计DATA8/RSS停止16 GiB，无worker | 暂估allocated 1–8、reserved 2–12 GiB；24,000 MiB准入，必须记录实测峰值 | 四次预测及CPU阶段暂估20–90分钟，队列另计；依据A34最终worker0/batch512，当前batch1024仅作保守外推 |
+| 冻结后完整Mass/Formula测试与分组 | 四次预测实测任务RSS峰值3.16–3.94 GiB、低频PSS2.96–3.92 GiB；单进程DATA24/RSS停止32 GiB，CPU审计DATA8/RSS停止16 GiB，无worker；原启动预算RSS6–20 GiB | 实测本进程allocated约0.404–0.406、reserved约1.188–1.432 GiB；原启动估计1–8/2–12 GiB，24,000 MiB准入 | 四次预测含guard分别113.755/90.191/121.278/99.843秒，合计约7.08分钟；forward分别79.39/57.44/77.92/57.51秒，不混同端到端或排队时长。CPU审计约29–31秒/项，summary/compare独立计量；准入等待未在这些统计中测得，标未知 |
 
 训练上限100轮按首轮吞吐线性外推约18.5小时，非全程测量；预算仍保留25–75小时，
 另加准备、fresh parent、审计及测试约2–7小时；
@@ -125,76 +158,24 @@ manifest中的`gpu=0`保留为原计划设备，实际物理索引、UUID及逻�
 记录实际峰值，不将资源准入称为独占或无OOM保证。
 复用现有每卡claim/单次派发机制，启动前核验现有任务、队列、锁、UUID及固定源码；
 不重复启动监测器，不修改活跃源码，不因OOM/超限自动重试或减少正式数据/负例。
-当前决定：实现、独立代码复审、CPU准备、CUDA两阶段资源审计及fresh基线科学审计
-均通过，按原配方单次派发正式训练；每阶段仍重新等待并复查GPU及主机余量。
-准备与训练保持4个worker，BLAS/OpenMP等线程限制为1；CPU并行预算按主进程、
-4个worker及轻量控制进程计，启动时记录逻辑核数与负载，不能把GPU空闲当CPU独占。
+启动前实现、独立复审、完整CPU准备、CUDA两阶段资源审计及fresh基线审计均通过后，
+才按原配方单次派发正式训练；正式训练与完整配对测试现均完成。准备与训练为4个worker，
+BLAS/OpenMP线程限制为1；各阶段保留独立保护、资源与终态回执，不将GPU空闲称为CPU独占。
+资源验收三阶段的3600/7200/7200秒截止及身份绑定证据由`resource_probe_02/resource_audit.json`
+集中核验；该资源通过不替代模型收益审计。
 
-资源验收分为CPU全量准备、CUDA完整训练输入扫描与两步/最大形状测量、完整验证三阶段，
-分别使用3600、7200、7200秒计算截止；GPU准入等待不计入计算截止。外层控制器须与
-现有内存supervisor通过PID/starttime绑定，超时仅通知其自身supervisor清理原任务；
-内部Python计时不能代替DataLoader挂起时的外部截止。每阶段回执须绑定实际输入、
-A12固定配方与parent、同一preflight及保护终态，最终资源审计重新核验工件哈希。
-这些是真实运行的待验收条件；工具检查通过不代表资源通过，也不允许自动重试。
+必要实现检查：CE专项42项、相关回归136项通过；另1项既有两worker缓存验证在当前及未修改
+固定源码均超时，不计通过。正式4-worker完整数据路径已另外实际验收。资源工具96项受限
+检查及后处理74项检查通过，Ruff与限定编译通过；各回执仅证明对应范围，不能替代检索收益。
 
-必要实现验收说明：CE链路专项42项通过；正式配置、选优审计、adduct、v1.5入口和
-检索验证回归136项通过，另1项既有两worker缓存验证在当前及未修改的固定源码上均
-超时（DataLoader等数据）。不将其记为通过，也不归因为CE收益或回归；正式四worker
-数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
-专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
-也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
-资源探针、截止控制与单阶段派发器修复后合并96项受限synthetic测试、Ruff及限定编译通过；其中真实
-小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
-替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
-实现检查与源码哈希集中保存于下表的`resource_tool_checks_07/receipt.json`。
-首次CPU准备因误读缓存payload的`provenance`字段失败；接口已修复，02完整准备及
-guard/deadline交叉封存通过，完整train194,119和可用val19,423及CE缓存已绑定。
-01失败和清理工件保留于`cpu_prepare_failure_01.json`，不记作模型失败或新增attempt。
-CPU通过不代表CUDA或正式训练通过；官方runner已以`--write-preflight`生成命令，
-没有执行GPU阶段。CLI封存参数分发与canonical preflight格式的接口修复单独验证，不改配方。
-正式GPU单阶段派发器一并通过上述检查及独立复审；在实际导入输入上
-以有界流式哈希核验manifest、数据、候选、验证索引及parent权重，不反序列化或启动GPU。
-当前回执为审计根内`resource_tool_checks_07/receipt.json`；旧版回执保留，
-仅证明实现与内容绑定可用，不代表资源或模型通过。
-CUDA测量01在自然小候选池处失败：探针错误要求每query恰有16个负例，而A12原采样器
-返回`min(16, 可用二维负例身份数)`，保留所有query。修复仅使探针按原协议计数，
-不扩大/缩减负例预算、不补采、不改变训练；原始失败、保护与清理证据为
-`gpu_measure_failure_01.json`。本次未完成资源扫描，不是OOM或模型失败，不自动重试。
-修复后逐query重放原采样器，比较实际负例数量、候选索引及来源位置，再审计完整训练
-直方图和摘要；合成压力仍为128×16。新guard使用独立`resource_workspace`保存临时
-runtime、progress和trainer目录，成功phase/state仍要求独占创建，不覆盖旧失败工件。
-测量02随后因CUDA OOM失败，本任务当时约9.34 GiB，同卡另一进程约14.23 GiB；
-主机RAM未超限，保护清理通过。新workspace进度显示已扫描194,119 query/1,517批，
-但未生成最终phase报告，不能称完整资源或采样审计通过。证据集中于
-`gpu_measure_failure_02.json`；后续按更高准入门槛及显式单卡映射重新验收，
-不降低batch、完整数据或负例预算，也不干预其他任务。
-GPU适配实现将实际物理索引/UUID、逻辑设备及准入样本独占记录在guard的
-`gpu_binding.json`，两阶段及正式派发前重新交叉核验。资源报告同时保存本进程
-PyTorch allocated/reserved当前值与峰值、设备期末瞬时用量及分阶段耗时，明确设备
-瞬时用量不是阶段峰值、可含其他进程。正式准入前人工复核非空阶段耗时为正、
-阶段跨度不超过总耗时；两步已取数的optimizer测量不能冒充完整epoch。
-GPU准入03在计算前因适配器传入双卡固定列表而被公共等待器拒绝；修正为仅传已选
-UUID对应的单卡列表，不放宽公共校验，证据为`gpu_measure_failure_03.json`。
-新增回归直接调用公共claim等待器和GPU池等待器，以合成快照/时钟核验真实接口，
-不再仅mock等待函数；测试通过仍不代表已完成GPU资源测量。
-
-完整验证01因multiprocessing张量共享的Unix socket路径超长而无法推进，外层7200秒
-截止触发并完成身份限定清理，未生成完整验证报告；不是模型结果。launcher报告的TMPDIR
-长83字节，但原helper又将有效TMPDIR改为资源根内109字节路径，加上Python的
-`pymp-*/listener-*`后约141字节，超过Linux pathname socket的107字节上限。
-实际任务RSS峰值5.80 GiB、低频PSS峰值1.54 GiB，未见OOM。诊断和原始证据指纹为
-`gpu_full_validation_failure_01.json`，有效路径的源码更正为
-`gpu_full_validation_runtime_diagnosis_addendum_01.json`。02因原helper复用失败遗留内部目录
-而拒绝执行，保护完整且清理通过，证据为`gpu_full_validation_failure_02.json`。
-修复改用guard独立工作区，保留并核验外部短TMPDIR、重置Python tempfile缓存，超长即拒绝。
-受保护的真实helper及4-worker小张量IPC验收已通过：短路径正常收到四批，独立83字节
-原始TMPDIR复现错误，双方worker注册及清理均核验；回执为
-`gpu_full_validation_ipc_smoke_02/{short_path,long_path}/receipt.json`，1项opt-in测试通过，
-不代表完整数据资源验收。完整验证03使用独立外部runtime
-`/data1/zyl/SpecEmbedding/runtime/a35fv03`显式派发；不修改数据、模型、worker数或选优协议，
-不覆盖失败工件或自动重试。03完整验证、保护清理及截止通过，所有阶段封存后
-`resource_probe_02/resource_audit.json`为`passed_resource_only`且无pending；这不是模型收益。
-原R2模型/loader/缓存/evaluator和资源压力计算不变，故保留measure04的已封存证据。
+基础设施修复没有改变科学配方或新增模型尝试。保留的必要故障证据包括：CPU缓存字段接口
+`cpu_prepare_failure_01.json`；小池负例探针计数及GPU UUID适配
+`gpu_measure_failure_{01,03}.json`；同卡竞争引发的CUDA OOM
+`gpu_measure_failure_02.json`（并非RAM OOM）；multiprocessing有效TMPDIR过长及失败目录
+复用拒绝`gpu_full_validation_failure_{01,02}.json`。修复采用更高显存准入、单卡UUID映射、
+独立工作区和短外部TMPDIR，未缩减完整数据或负例、未终止其他任务；四worker真实IPC验收
+见`gpu_full_validation_ipc_smoke_02/`。原工件与诊断补充均保留，未覆盖或自动重试。
+资源扫描、完整验证、正式训练及后处理已分别验收；完整轨迹见集中入口，不在卡中追加流水账。
 
 训练完成后的独立工具已实现并验证，完整科学审计与CE诊断独立复核均通过。完成审计从真实
 CPU导入与GPU派发回执构造内存证据视图，保留原科学重放逻辑，不补造`status.json`；
@@ -267,10 +248,13 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
-| 完成审计及决定 | 上述审计根内`completion_audit_02.json`、`completion_audit_guard_02/receipt.json`、`validation_decision_01.json`、`completed_training_resources_01.json`及`grouped_test_final/selection_freeze_01.json`；完整验证审计、不晋升决定及测试前冻结已完成，补充评价尚未完成 |
+| 完成审计及决定 | 上述审计根内`completion_audit_02.json`、`completion_audit_guard_02/receipt.json`、`validation_decision_01.json`、`completed_training_resources_01.json`及`grouped_test_final/selection_freeze_01.json`；完整验证审计、不晋升决定及测试前冻结已完成，补充评价不改变该决定 |
 | CE敏感性及独立CPU复核 | 上述审计根内`ce_sensitivity_01/diagnostic.json`、两臂保存快照、`ce_sensitivity_cpu_audit_01/{audit.json,analysis.md}`及`ce_sensitivity_cpu_audit_terminal_01.json`；全部19,423条排名重建吻合，保护与清理通过；结果和独立编码变化限制见集中研究记录，不用于晋升 |
-| 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_ce_v2_20261025_topk256/`；配对评价执行中，未完成整体审计；审计根内`grouped_test_final/`保存四项CPU预检、各预测请求及派发/终态/保护工件，`grouped_test_plan_01.json`及`params_grouped_workers0_01.yaml`固定协议和资源预算 |
+| 完整分组test逐查询结果 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_ce_v2_20261025_topk256/{mass,formula}/{A12,A35}/`；保存`records.jsonl`、原始分数、计数和预测回执。原始/实际CE、仪器、候选覆盖及失败语义分别记录，所有查询保留 |
+| 分组表与独立重放 | 上述审计根内`grouped_test_final/summary_{A12,A35}_02/{metrics.json,report.md,receipt.json}`与`audit_{A12,A35}_{mass,formula}_01/{audit.json,receipt.json}`；四项完整重放、分组计数、保护及清理均通过 |
+| 集中可读对照表 | 上述审计根内`grouped_test_final/grouped_comparison_final_01.md`及`grouped_final_evidence_manifest_01.json`；完整、simulation、原始CE交叉组及仪器组同时报告，绑定两份summary、四份audit与配对比较 |
+| 配对变化、协议与成本 | 上述审计根内`grouped_test_final/compare_A12_to_A35_02/paired_changes.json`、`guard_cpu_compare_A12_A35_02/receipt.json`、`resource_summary_01.json`；完整配对比较已完成。`grouped_test_plan_01.json`及`params_grouped_workers0_01.yaml`固定协议和资源预算；同目录阶段plan/guard记录实际CPU调用。首次汇总误传目录，01失败回执保留，02仅修正为`records.jsonl`，未重跑预测或改模型 |
 
 最终验证决定：不晋升，保留A12；`validation_decision_01.json`及
 `grouped_test_final/selection_freeze_01.json`已固定验证结论和测试权重清单，后续评价不更改选型。
-CE诊断及独立复核完成，完整配对分组测试尚未完成，因此本尝试仍有补充评价待办。
+CE诊断、独立复核、完整配对分组测试均已完成，本尝试收束，不继续扩展训练队列。

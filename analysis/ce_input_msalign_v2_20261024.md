@@ -2,7 +2,7 @@
 
 状态：A35已完成正式训练和完整验证审计，按既定规则不晋升，保留A12。
 同一选中checkpoint的验证结果及原始审计见[A35卡](../attempt_35.md)；
-单次CE中位数替换诊断及独立CPU复核已完成，完整配对分组测试正在执行。
+单次CE中位数替换诊断、独立CPU复核及完整配对分组测试均已完成。
 
 ## 文献与版本
 
@@ -71,6 +71,11 @@ MRR下降0.001386；这属于固定权重的验证敏感性观察，不替代训
 `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/ce_sensitivity_cpu_audit_01/audit.json`；
 原始两臂快照及执行来源见同根`ce_sensitivity_01/diagnostic.json`，
 保护与终态见`ce_sensitivity_cpu_audit_terminal_01.json`。不据此改变验证选优或test输入。
+
+测试前冻结决定后，A12/A35×Mass/Formula四项完整预测与独立CPU审计、两份分组汇总及
+配对比较均已完成。完整test两类Top-1/MRR均退步；Mass的Top-5及部分条件组有所改善，
+未构成整体收益。完整表、逐查询结果及配对证据集中于[A35卡](../attempt_35.md)，
+不在此复制指标表。不由这些测试分组新增条件策略或选择下一配置；本轮停止该配方。
 
 ## 实现兼容边界
 
