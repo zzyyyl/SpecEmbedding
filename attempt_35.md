@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**训练及完整验证审计完成，未晋升决定已冻结；CE诊断已执行、独立复核中，完整配对分组测试待完成**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**训练及完整验证审计完成，未晋升决定已冻结；CE诊断及独立复核完成，完整配对分组测试执行中**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；完整资源、parent真实重编码及A35验证轨迹已核验。
 
@@ -23,7 +23,7 @@ seed42，完整有效验证19,423条，按Top-1优先、MRR破同分选中**同�
 完整候选回放、全轮194,119/19,423计数、选优权重及21轮资源审计通过。
 Top-1/10/20及MRR超容差退步、没有Top-k增益，按既定规则**不晋升，保留A12**，
 决定已在test前冻结。CE64简单全局拼接未支持本次检索改善假设，不能由此推断CE普遍无用。
-机制敏感性诊断已执行，独立复核与分组测试尚待完成；单seed且反复使用验证集选型，不宣称显著性、泛化或SOTA。
+机制敏感性及其解释限制见集中研究记录；完整配对分组测试尚待完成。单seed且反复使用验证集选型，不宣称显著性、泛化或SOTA。
 
 ## 主要假设
 
@@ -196,7 +196,7 @@ UUID对应的单卡列表，不放宽公共校验，证据为`gpu_measure_failur
 `resource_probe_02/resource_audit.json`为`passed_resource_only`且无pending；这不是模型收益。
 原R2模型/loader/缓存/evaluator和资源压力计算不变，故保留measure04的已封存证据。
 
-训练完成后的独立工具已实现并验证，完整科学审计已通过，CE诊断已执行、独立复核中。完成审计从真实
+训练完成后的独立工具已实现并验证，完整科学审计与CE诊断独立复核均通过。完成审计从真实
 CPU导入与GPU派发回执构造内存证据视图，保留原科学重放逻辑，不补造`status.json`；
 CE诊断在同一最终选中权重上顺序fresh评价原始CE与一次固定train-known raw中位数替换，
 未知CE及原缓存不变。修复累计worker登记计数解释后，74项相关回归、实际终态guard接口及
@@ -268,8 +268,9 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
 | 完成审计及决定 | 上述审计根内`completion_audit_02.json`、`completion_audit_guard_02/receipt.json`、`validation_decision_01.json`、`completed_training_resources_01.json`及`grouped_test_final/selection_freeze_01.json`；完整验证审计、不晋升决定及测试前冻结已完成，补充评价尚未完成 |
-| 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_ce_v2_20261025_topk256/`；尚未创建；审计根内`grouped_test_plan_01.json`及`params_grouped_workers0_01.yaml`为预登记，不代表test已执行 |
+| CE敏感性及独立CPU复核 | 上述审计根内`ce_sensitivity_01/diagnostic.json`、两臂保存快照、`ce_sensitivity_cpu_audit_01/{audit.json,analysis.md}`及`ce_sensitivity_cpu_audit_terminal_01.json`；全部19,423条排名重建吻合，保护与清理通过；结果和独立编码变化限制见集中研究记录，不用于晋升 |
+| 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_ce_v2_20261025_topk256/`；配对评价执行中，未完成整体审计；审计根内`grouped_test_final/`保存四项CPU预检、各预测请求及派发/终态/保护工件，`grouped_test_plan_01.json`及`params_grouped_workers0_01.yaml`固定协议和资源预算 |
 
 最终验证决定：不晋升，保留A12；`validation_decision_01.json`及
 `grouped_test_final/selection_freeze_01.json`已固定验证结论和测试权重清单，后续评价不更改选型。
-CE诊断已执行，独立复核与完整配对分组测试尚未完成，因此本尝试仍有补充评价待办。
+CE诊断及独立复核完成，完整配对分组测试尚未完成，因此本尝试仍有补充评价待办。
