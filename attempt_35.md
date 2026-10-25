@@ -2,9 +2,9 @@
 
 ## 状态与主要假设
 
-状态：**准备中，全量资源审计通过，A12 fresh完整验证基线已派发，A35正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**全量资源审计及A12 fresh完整验证科学审计通过，A35正式训练已派发，等待准入与启动核验；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
-静态检查和独立代码审查；CPU完整输入准备通过，CUDA资源、真实权重重编码与模型收益尚待验收。
+静态检查和独立代码审查；完整资源及parent真实权重重编码已核验，A35模型收益尚待验收。
 
 唯一主要假设：保留A12两塔与训练配方，在谱图全局表示后增加MSAlign v2的CE编码，
 能够改善完整验证检索，而不会重现A26联合条件输入的深层排名退步。
@@ -99,12 +99,12 @@ GPU训练A34既有任务RSS20.18 GiB只作外推，不是A35验收；不为未�
 仅显露该UUID并使用逻辑`cuda:0`，保留科学manifest/runtime/argv的逻辑设备配置；
 manifest中的`gpu=0`保留为原计划设备，实际物理索引、UUID及逻辑映射须单独绑定并审计。
 相同测量与完整验证必须使用同一物理UUID，不能把两张卡容量相加。
-此门槛按391节点/420边、128×16合成压力及部分实测保守外推，完整峰值仍待验收，
-不是资源独占或无OOM保证；适配实现、测试与复审通过前不重新派发。
+此门槛覆盖已测391节点/420边、128×16合成压力，本轮完整验证已验收；正式各轮仍
+记录实际峰值，不将资源准入称为独占或无OOM保证。
 复用现有每卡claim/单次派发机制，启动前核验现有任务、队列、锁、UUID及固定源码；
 不重复启动监测器，不修改活跃源码，不因OOM/超限自动重试或减少正式数据/负例。
-当前决定：实现及独立代码复审通过，允许按上述预算执行受保护的全量CPU准备；
-CUDA资源阶段仍须先核验CPU完成回执，正式训练须等待全部资源验收。
+当前决定：实现、独立代码复审、CPU准备、CUDA两阶段资源审计及fresh基线科学审计
+均通过，按原配方单次派发正式训练；每阶段仍重新等待并复查GPU及主机余量。
 准备与训练保持4个worker，BLAS/OpenMP等线程限制为1；CPU并行预算按主进程、
 4个worker及轻量控制进程计，启动时记录逻辑核数与负载，不能把GPU空闲当CPU独占。
 
@@ -222,11 +222,12 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU准备、measure04、full-validation03均完成封存；`resource_audit.json`为passed_resource_only，`resource_audit_guard_01/receipt.json`保护清理通过；旧失败工件保留 |
 | CUDA训练形状测量完成证据 | 上述审计根内`measure_control_04.json`、`gpu_measure_guard_04/receipt.json`、`deadlines/measure_04.json`、`measure_seal_guard_01/receipt.json`及资源根内`phases/measure.json`、`measure.guard_binding.json`；完整194,119条扫描、逐query自然采样、两步及最大形状压力、严格重载、保护清理和截止均通过；非正式模型结果 |
 | 完整验证资源验收入口 | 上述审计根内`full_validation_control_03.json`、`gpu_full_validation_guard_03/receipt.json`、`deadlines/full_validation_03.json`、`full_validation_seal_guard_01/receipt.json`及资源根内`phases/full-validation.json`与`full-validation.guard_binding.json`；完整计数、保护及清理通过，01/02失败证据保留 |
-| 正式阶段准入及fresh基线入口 | 上述审计根内`formal_gpu_admission_01.json`、`formal_baseline_prelaunch_01.json`、`formal_baseline_dispatch_01.json`；终态核验`formal_baseline_guard_01/receipt.json`、运行根内`stage_dispatch/baseline_validation.json`及`baseline_validation/metrics.json`；当前仅派发基线，仍须科学审计后才启动训练 |
+| 正式阶段准入及fresh基线入口 | 上述审计根内`formal_gpu_admission_01.json`、`formal_baseline_guard_01/receipt.json`、`baseline_scientific_audit_guard_02/receipt.json`、`baseline_scientific_audit_02.json`与`baseline_validation_audit_receipt_01.json`；运行根内`stage_dispatch/baseline_validation.json`及`baseline_validation/{metrics.json,baseline_epoch000.pt}`；19,423条逐query分数独立重建及绑定通过；01审计调用参数错误的工件保留，02按公共接口的三字段图指纹核验，不改评价 |
+| 正式训练派发入口 | 上述审计根内`formal_alignment_prelaunch_01.json`、`formal_alignment_dispatch_01.json`；完成时核验`formal_alignment_guard_01/receipt.json`和运行根内`stage_dispatch/alignment42.json`，派发不代表训练完成或审计通过 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
 | 完成审计及决定 | 上述审计根内，实际文件名待执行回填 |
 | 完整分组test及配对 | `/data1/zyl/SpecEmbedding/evaluations/grouped_a35_20261024/` |
 
-最终决定：尚无；实现通过有界检查，真实资源、正式训练与模型收益仍待验收。
+最终决定：尚无；真实资源及fresh parent审计通过，正式训练与模型收益仍待验收。
