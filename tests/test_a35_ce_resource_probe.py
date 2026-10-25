@@ -6,6 +6,7 @@ import os
 import resource
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1374,14 +1375,161 @@ def test_a35_natural_sampler_rejects_wrong_per_query_count():
         )
 
 
-def test_a35_measure_workspace_is_guard_scoped_and_must_be_fresh(tmp_path):
+def test_a35_gpu_resource_workspace_is_guard_scoped_and_must_be_fresh(tmp_path):
     guard_dir = tmp_path / "guard02"
     guard_dir.mkdir()
-    workspace = probe._new_measure_workspace(guard_dir)
+    workspace = probe._new_guard_resource_workspace(guard_dir)
     assert workspace == guard_dir / "resource_workspace"
     assert workspace.is_dir()
     with pytest.raises(probe.ProbeError, match="workspace already exists"):
-        probe._new_measure_workspace(guard_dir)
+        probe._new_guard_resource_workspace(guard_dir)
+
+
+def _set_external_runtime_environment(monkeypatch, storage_root: Path, runtime_root: Path) -> dict[str, str]:
+    from SpecEmbedding.utils.storage import storage_environment
+
+    environment = storage_environment(storage_root, runtime_root)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+        if name not in {
+            "SPECEMBEDDING_STORAGE_ROOT", "SPECEMBEDDING_DATA_ROOT", "SPECEMBEDDING_RUNTIME_ROOT",
+        }:
+            Path(value).mkdir(parents=True, exist_ok=True)
+    return environment
+
+
+@pytest.mark.parametrize("phase", ["measure", "full-validation"])
+def test_a35_gpu_runtime_keeps_temp_socket_under_short_external_root(monkeypatch, phase):
+    import tempfile as tempfile_module
+
+    monkeypatch.setattr(tempfile_module, "tempdir", None)
+    with tempfile.TemporaryDirectory(prefix="a35-", dir="/tmp") as temporary:
+        base = Path(temporary)
+        storage_root = base / "storage"
+        storage_root.mkdir()
+        runtime_root = storage_root / "runtime" / "short"
+        environment = _set_external_runtime_environment(monkeypatch, storage_root, runtime_root)
+        guard_dir = base / "guard"
+        guard_dir.mkdir()
+        workspace = probe._new_guard_resource_workspace(guard_dir)
+
+        probe._configure_runtime_dirs(workspace, phase)
+
+        expected_tmpdir = Path(environment["TMPDIR"]).resolve()
+        assert Path(os.environ["TMPDIR"]).resolve() == expected_tmpdir
+        assert Path(tempfile_module.gettempdir()).resolve() == expected_tmpdir
+        assert expected_tmpdir.is_relative_to(runtime_root.resolve())
+        phase_runtime = workspace / "runtime" / phase
+        assert (phase_runtime / "torch").is_dir()
+        assert (phase_runtime / "xdg").is_dir()
+        assert (phase_runtime / "numba").is_dir()
+        assert (phase_runtime / "matplotlib").is_dir()
+        assert not (phase_runtime / "tmp").exists()
+
+
+def test_a35_gpu_runtime_rejects_old_length_external_tmpdir_before_phase_setup(monkeypatch):
+    with tempfile.TemporaryDirectory(prefix="a35-", dir="/tmp") as temporary:
+        base = Path(temporary)
+        storage_root = base / "storage"
+        storage_root.mkdir()
+        runtime_prefix = storage_root / "runtime"
+        tmpdir_bytes = 83
+        component_bytes = tmpdir_bytes - len(os.fsencode(str(runtime_prefix))) - 1 - len(os.fsencode("/tmp"))
+        assert component_bytes > 0
+        runtime_root = runtime_prefix / ("x" * component_bytes)
+        environment = _set_external_runtime_environment(monkeypatch, storage_root, runtime_root)
+        assert len(os.fsencode(environment["TMPDIR"])) == tmpdir_bytes
+
+        workspace = base / "guard" / "resource_workspace"
+        workspace.mkdir(parents=True)
+        with pytest.raises(probe.ProbeError, match="AF_UNIX resource-sharer path budget"):
+            probe._configure_runtime_dirs(workspace, "full-validation")
+        assert not (workspace / "runtime" / "full-validation").exists()
+
+
+def test_a35_full_validation_uses_new_guard_workspace_and_preserves_old_runtime(
+    monkeypatch,
+):
+    import tempfile as tempfile_module
+
+    monkeypatch.setattr(tempfile_module, "tempdir", None)
+    with tempfile.TemporaryDirectory(prefix="a35-", dir="/tmp") as temporary:
+        base = Path(temporary)
+        storage_root = base / "storage"
+        storage_root.mkdir()
+        runtime_root = storage_root / "runtime" / "a35fv02"
+        environment = _set_external_runtime_environment(monkeypatch, storage_root, runtime_root)
+
+        run_root = base / "run"
+        old_runtime = run_root / "runtime" / "full-validation"
+        old_runtime.mkdir(parents=True)
+        old_runtime_marker = old_runtime / "failed-attempt.marker"
+        old_runtime_marker.write_text("preserve old failed attempt\n", encoding="utf-8")
+        old_progress = run_root / "progress" / "full-validation.json"
+        old_progress.parent.mkdir(parents=True)
+        old_progress.write_text('{"state":"old-failed-attempt"}\n', encoding="utf-8")
+        old_progress_bytes = old_progress.read_bytes()
+        old_runtime_bytes = old_runtime_marker.read_bytes()
+        guard_dir = base / "guard04"
+        guard_dir.mkdir()
+
+        guard_context = {"pid": 4321, "starttime": 123456, "session_id": 4321}
+        gpu_binding = {"physical_index": 1, "physical_uuid": "GPU-synthetic-1"}
+        measure_report = {
+            "state": "complete",
+            "resource_model_state": {"promotable": False},
+        }
+        monkeypatch.setenv("SPECEMBEDDING_EXPECTED_CUDA_UUID", "GPU-synthetic-1")
+        monkeypatch.setattr(probe, "validate_guard_context", lambda _phase: guard_context)
+        monkeypatch.setattr(probe, "_resource_cli_identity", lambda: (["synthetic"], "a" * 64))
+        monkeypatch.setattr(
+            probe,
+            "_validate_gpu_binding_receipt",
+            lambda *_args, **_kwargs: (gpu_binding, {"path": "synthetic", "sha256": "b" * 64}),
+        )
+        monkeypatch.setattr(probe, "_verify_prepare_binding", lambda _root: ({}, {}))
+        monkeypatch.setattr(
+            probe, "_verify_sealed_phase", lambda _root, _phase: (measure_report, {}),
+        )
+        monkeypatch.setattr(probe, "_verify_stage_gpu_binding", lambda _stage, _phase: gpu_binding)
+
+        class StopBeforeCompute(RuntimeError):
+            pass
+
+        class StopAtDeadlineEntry:
+            def __enter__(self):
+                raise StopBeforeCompute
+
+            def __exit__(self, exc_type, exc, traceback):
+                return False
+
+        monkeypatch.setattr(
+            probe, "bounded_deadline", lambda *_args, **_kwargs: StopAtDeadlineEntry(),
+        )
+        args = SimpleNamespace(
+            device="cuda:0",
+            run_root=str(run_root),
+            guard_output_dir=str(guard_dir),
+            preflight_manifest=str(base / "unused-preflight.json"),
+            deadline_seconds=10,
+        )
+
+        with pytest.raises(StopBeforeCompute):
+            probe.full_validation_phase(args)
+
+        workspace = guard_dir / "resource_workspace"
+        phase_runtime = workspace / "runtime" / "full-validation"
+        progress = workspace / "progress" / "full-validation.json"
+        assert phase_runtime.is_dir()
+        assert progress.is_file()
+        assert Path(tempfile_module.gettempdir()).resolve() == Path(environment["TMPDIR"]).resolve()
+        assert not (phase_runtime / "tmp").exists()
+        assert old_runtime_marker.read_bytes() == old_runtime_bytes
+        assert old_progress.read_bytes() == old_progress_bytes
+        assert not probe._stage_file(run_root, "full-validation").exists()
+
+        with pytest.raises(probe.ProbeError, match="workspace already exists"):
+            probe.full_validation_phase(args)
 
 
 def test_a35_measure_hashlib_uses_module_scope_before_scan():

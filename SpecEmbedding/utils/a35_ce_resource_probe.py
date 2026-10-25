@@ -25,6 +25,8 @@ from typing import Any, Callable, Mapping
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 TIB = 1024 * GIB
+AF_UNIX_PATH_MAX_BYTES = 108
+MP_RESOURCE_SHARER_SUFFIX_BYTES = len(b"/pymp-") + 8 + len(b"/listener-") + 8
 SCHEMA = "a35-ce-resource-probe-v1"
 GPU_BINDING_SCHEMA = "a35-gpu-binding-v1"
 GPU_ADMISSION_MIN_FREE_MIB = 24_000
@@ -598,27 +600,62 @@ def verify_bound_files(bindings: Mapping[str, Any], *, exclude: set[str] | None 
                 f"A35 bound input changed after prepare: {path}")
 
 
+def _external_runtime_tmpdir() -> Path:
+    storage_value = os.environ.get("SPECEMBEDDING_STORAGE_ROOT")
+    runtime_value = os.environ.get("SPECEMBEDDING_RUNTIME_ROOT")
+    require(bool(storage_value and runtime_value),
+            "A35 GPU phases require run_with_storage.py and a dedicated external runtime root")
+    from SpecEmbedding.utils.storage import external_storage_root, storage_environment
+
+    storage_root = external_storage_root(storage_value)
+    expected = storage_environment(storage_root, Path(runtime_value))
+    mismatched = [name for name, value in expected.items() if os.environ.get(name) != value]
+    require(not mismatched,
+            f"A35 GPU phase storage environment differs from run_with_storage.py: {mismatched}")
+    runtime_root = Path(expected["SPECEMBEDDING_RUNTIME_ROOT"]).resolve(strict=True)
+    tmpdir = Path(expected["TMPDIR"]).resolve(strict=True)
+    require(runtime_root.is_dir() and runtime_root.is_relative_to(storage_root)
+            and runtime_root != storage_root and tmpdir.is_dir() and tmpdir.is_relative_to(runtime_root),
+            "A35 GPU phase TMPDIR is not an existing child of its dedicated external runtime root")
+    tmpdir_bytes = len(os.fsencode(str(tmpdir)))
+    socket_path_bytes = tmpdir_bytes + MP_RESOURCE_SHARER_SUFFIX_BYTES
+    require(socket_path_bytes < AF_UNIX_PATH_MAX_BYTES,
+            "A35 GPU phase TMPDIR exceeds the Linux AF_UNIX resource-sharer path budget: "
+            f"tmpdir={tmpdir_bytes} bytes, maximum socket={socket_path_bytes} bytes, "
+            f"sun_path={AF_UNIX_PATH_MAX_BYTES} bytes; use a shorter external runtime root")
+    return tmpdir
+
+
 def _configure_runtime_dirs(run_root: Path, phase: str) -> None:
+    external_tmpdir = _external_runtime_tmpdir() if phase in ("measure", "full-validation") else None
     runtime = run_root / "runtime" / phase
     runtime.mkdir(parents=True, exist_ok=False)
     for name, suffix in (
         ("TMPDIR", "tmp"), ("TORCH_HOME", "torch"), ("XDG_CACHE_HOME", "xdg"),
         ("NUMBA_CACHE_DIR", "numba"), ("MPLCONFIGDIR", "matplotlib"),
     ):
-        path = runtime / suffix
-        path.mkdir()
+        path = external_tmpdir if name == "TMPDIR" and external_tmpdir is not None else runtime / suffix
+        if path != external_tmpdir:
+            path.mkdir()
         os.environ[name] = str(path)
+    import tempfile
+
+    tempfile.tempdir = None
+    effective_tmpdir = Path(tempfile.gettempdir()).resolve(strict=True)
+    configured_tmpdir = Path(os.environ["TMPDIR"]).resolve(strict=True)
+    require(effective_tmpdir == configured_tmpdir,
+            "A35 runtime TMPDIR differs from Python's effective tempfile directory")
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 
-def _new_measure_workspace(guard_output_dir: str | Path) -> Path:
+def _new_guard_resource_workspace(guard_output_dir: str | Path) -> Path:
     guard_dir = Path(guard_output_dir).expanduser().resolve(strict=True)
-    require(guard_dir.is_dir(), "A35 measure guard output must be an existing directory")
+    require(guard_dir.is_dir(), "A35 GPU guard output must be an existing directory")
     workspace = guard_dir / "resource_workspace"
     require(not workspace.exists() and not workspace.is_symlink(),
-            f"A35 measure resource workspace already exists: {workspace}")
+            f"A35 guard resource workspace already exists: {workspace}")
     workspace.mkdir(mode=0o700)
     return workspace
 
@@ -2029,7 +2066,7 @@ def measure_phase(args) -> dict[str, Any]:
     runtime_recipe_binding = _preflight_recipe_binding(preflight_receipt, runtime, args.device)
     align_settings = _runtime_alignment_settings(runtime)
     model_config, parent_model_config = _assert_model_recipe(runtime, bindings)
-    workspace = _new_measure_workspace(args.guard_output_dir)
+    workspace = _new_guard_resource_workspace(args.guard_output_dir)
     _configure_runtime_dirs(workspace, "measure")
     progress_path = workspace / "progress" / "measure.json"
     _write_measure_progress(progress_path, "measure_setup_started")
@@ -2474,10 +2511,9 @@ def full_validation_phase(args) -> dict[str, Any]:
         "A35 measure and full validation must use the same admitted physical GPU UUID",
     )
     output_file = require_new_phase_file(_stage_file(run_root, "full-validation"))
-    require(not (run_root / "runtime" / "full-validation").exists(),
-            "Full-validation runtime directory already exists")
-    _configure_runtime_dirs(run_root, "full-validation")
-    progress_path = run_root / "progress" / "full-validation.json"
+    workspace = _new_guard_resource_workspace(args.guard_output_dir)
+    _configure_runtime_dirs(workspace, "full-validation")
+    progress_path = workspace / "progress" / "full-validation.json"
     write_progress(progress_path, {"phase": "full-validation", "state": "running",
                                    "completed_queries": 0, "expected_queries": EXPECTED_ELIGIBLE_COUNTS["val"]})
     started = time.monotonic()
@@ -2552,6 +2588,7 @@ def full_validation_phase(args) -> dict[str, Any]:
             "phase": "full-validation",
             "state": "complete",
             "run_root": str(run_root),
+            "resource_workspace": str(workspace),
             "guard_output_dir": str(Path(args.guard_output_dir).expanduser().resolve()),
             "guard_context": guard_context,
             "payload_command": payload_command,

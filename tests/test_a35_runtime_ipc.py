@@ -3,6 +3,9 @@
 This integration test writes only under explicit, fresh /data1 output paths and
 is skipped in ordinary test runs. It uses synthetic tensors and the existing
 storage and memory-budget launchers; it never loads project data or uses CUDA.
+The short case applies the actual A35 full-validation runtime helper to a fresh
+guard workspace before importing torch; the long case keeps the raw 83-byte
+launcher TMPDIR to reproduce the original socket-path failure.
 """
 
 from __future__ import annotations
@@ -39,6 +42,44 @@ import json
 import os
 import signal
 import sys
+from pathlib import Path
+
+def _alarm(_signum, _frame):
+    raise TimeoutError("15-second IPC smoke payload deadline")
+
+
+expected_tmpdir = sys.argv[1]
+mode = sys.argv[2]
+output_dir = Path(sys.argv[3])
+helper_applied = False
+guard_workspace = None
+phase_cache_dir = None
+if mode == "short-helper":
+    from SpecEmbedding.utils import a35_ce_resource_probe as probe
+
+    guard_dir = output_dir / "guard"
+    guard_dir.mkdir(exist_ok=False)
+    guard_workspace = probe._new_guard_resource_workspace(guard_dir)
+    probe._configure_runtime_dirs(guard_workspace, "full-validation")
+    helper_applied = True
+    phase_cache_dir = os.environ["TORCH_HOME"]
+elif mode != "long-raw":
+    raise AssertionError(f"unknown IPC smoke mode: {mode}")
+
+assert os.environ["TMPDIR"] == expected_tmpdir
+import tempfile
+
+effective_tmpdir = str(Path(tempfile.gettempdir()).resolve())
+assert effective_tmpdir == str(Path(expected_tmpdir).resolve())
+print(json.dumps({
+    "mode": mode,
+    "tmpdir": effective_tmpdir,
+    "tmpdir_bytes": len(os.fsencode(effective_tmpdir)),
+    "helper_applied": helper_applied,
+    "guard_workspace": str(guard_workspace) if guard_workspace is not None else None,
+    "phase_cache_dir": phase_cache_dir,
+    "phase_cache_dir_bytes": len(os.fsencode(phase_cache_dir)) if phase_cache_dir else None,
+}), flush=True)
 
 import torch
 from torch.utils.data import DataLoader, Dataset
@@ -57,16 +98,10 @@ class TinyTensorDataset(Dataset):
         return torch.full((4096,), index, dtype=torch.float32)
 
 
-def _alarm(_signum, _frame):
-    raise TimeoutError("15-second IPC smoke payload deadline")
-
-
-expected_tmpdir = sys.argv[1]
 signal.signal(signal.SIGALRM, _alarm)
 signal.alarm(15)
 torch.set_num_threads(1)
 torch.multiprocessing.set_sharing_strategy("file_descriptor")
-assert os.environ["TMPDIR"] == expected_tmpdir
 loader = DataLoader(
     TinyTensorDataset(),
     batch_size=1,
@@ -119,7 +154,7 @@ def _long_runtime_root() -> Path:
     return runtime_root
 
 
-def _case_command(runtime_root: Path, output_dir: Path, expected_tmpdir: Path) -> list[str]:
+def _case_command(runtime_root: Path, output_dir: Path, expected_tmpdir: Path, mode: str) -> list[str]:
     return [
         sys.executable,
         str(REPO_ROOT / "run_with_storage.py"),
@@ -149,10 +184,14 @@ def _case_command(runtime_root: Path, output_dir: Path, expected_tmpdir: Path) -
         "-c",
         _DATALOADER_PAYLOAD,
         str(expected_tmpdir),
+        mode,
+        str(output_dir),
     ]
 
 
-def _run_case(runtime_root: Path, output_dir: Path, expected_tmpdir: Path) -> tuple[int, str, str]:
+def _run_case(
+    runtime_root: Path, output_dir: Path, expected_tmpdir: Path, mode: str,
+) -> tuple[int, str, str]:
     environment = os.environ.copy()
     environment.update(
         {
@@ -165,7 +204,7 @@ def _run_case(runtime_root: Path, output_dir: Path, expected_tmpdir: Path) -> tu
         }
     )
     process = subprocess.Popen(
-        _case_command(runtime_root, output_dir, expected_tmpdir),
+        _case_command(runtime_root, output_dir, expected_tmpdir, mode),
         cwd=REPO_ROOT,
         env=environment,
         text=True,
@@ -238,7 +277,9 @@ def test_a35_runtime_tmpdir_controls_real_torch_tensor_ipc():
     short_bytes = len(os.fsencode(str(short_tmpdir)))
     if short_bytes + SOCKET_SUFFIX_BYTES >= AF_UNIX_SUN_PATH_BYTES:
         pytest.fail(f"Proposed short TMPDIR still exceeds AF_UNIX limit: {short_bytes} bytes")
-    short_code, short_stdout, short_stderr = _run_case(short_runtime, short_output, short_tmpdir)
+    short_code, short_stdout, short_stderr = _run_case(
+        short_runtime, short_output, short_tmpdir, "short-helper",
+    )
     short_receipt = _read_receipt(short_output)
     _assert_protection_receipt(short_receipt)
     if (
@@ -252,9 +293,22 @@ def test_a35_runtime_tmpdir_controls_real_torch_tensor_ipc():
             f"exit={short_code}, receipt={short_receipt}, stderr={short_stderr[-2000:]}, "
             f"launcher_stdout={short_stdout[-1000:]}"
         )
-    short_payload = json.loads((short_output / "stdout.log").read_text(encoding="utf-8").splitlines()[-1])
+    short_stdout_lines = (short_output / "stdout.log").read_text(encoding="utf-8").splitlines()
+    short_transport = json.loads(short_stdout_lines[0])
+    short_payload = json.loads(short_stdout_lines[-1])
+    expected_cache_dir = (
+        short_output / "guard" / "resource_workspace" / "runtime" / "full-validation" / "torch"
+    )
     if (
-        short_payload.get("tmpdir") != str(short_tmpdir)
+        short_transport.get("mode") != "short-helper"
+        or short_transport.get("tmpdir") != str(short_tmpdir)
+        or short_transport.get("tmpdir_bytes") != short_bytes
+        or short_transport.get("helper_applied") is not True
+        or short_transport.get("guard_workspace")
+        != str(short_output / "guard" / "resource_workspace")
+        or short_transport.get("phase_cache_dir") != str(expected_cache_dir)
+        or short_transport.get("phase_cache_dir_bytes", 0) <= short_bytes
+        or short_payload.get("tmpdir") != str(short_tmpdir)
         or short_payload.get("tmpdir_bytes") != short_bytes
         or len(short_payload.get("worker_pids", [])) != 4
         or short_payload.get("batches_received") != 4
@@ -266,16 +320,24 @@ def test_a35_runtime_tmpdir_controls_real_torch_tensor_ipc():
     long_tmpdir = long_runtime / "tmp"
     if len(os.fsencode(str(long_tmpdir))) + SOCKET_SUFFIX_BYTES < AF_UNIX_SUN_PATH_BYTES:
         pytest.fail("Synthetic long TMPDIR no longer crosses the AF_UNIX pathname limit")
-    long_code, long_stdout, long_stderr = _run_case(long_runtime, long_output, long_tmpdir)
+    long_code, long_stdout, long_stderr = _run_case(
+        long_runtime, long_output, long_tmpdir, "long-raw",
+    )
     long_receipt = _read_receipt(long_output)
     _assert_protection_receipt(long_receipt)
     long_logs = "\n".join(
         [long_stderr, (long_output / "stderr.log").read_text(encoding="utf-8", errors="replace")]
     )
+    long_stdout_lines = (long_output / "stdout.log").read_text(encoding="utf-8").splitlines()
+    long_transport = json.loads(long_stdout_lines[0]) if long_stdout_lines else {}
     if (
         long_code == 0
         or long_receipt.get("terminal_state") == "completed"
         or "AF_UNIX path too long" not in long_logs
+        or long_transport.get("mode") != "long-raw"
+        or long_transport.get("tmpdir") != str(long_tmpdir)
+        or long_transport.get("tmpdir_bytes") != OLD_TMPDIR_BYTES
+        or long_transport.get("helper_applied") is not False
     ):
         pytest.fail(
             "Same-length isolated TMPDIR did not reproduce and cleanly report the socket-path failure: "
