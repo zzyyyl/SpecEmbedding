@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**全量资源审计及A12 fresh完整验证科学审计通过，A35正式训练已派发，等待准入与启动核验；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**正式训练中，已核验GPU UUID、CE64初始化及全量训练/验证计数；尚未完成最终选优与审计，暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；完整资源及parent真实权重重编码已核验，A35模型收益尚待验收。
 
@@ -65,12 +65,13 @@ tokenizer；只在来源和完整构造指纹一致时只读复用固定图缓�
 | 公式/保存重载synthetic检查 | 1–4 GiB，单进程 | 无GPU | 1–5分钟；小张量，不加载完整数据 |
 | 全量元数据/输入准备 | CPU02已测任务RSS3.49 GiB、低频PSS3.40 GiB；官方预检RSS3.95 GiB、低频PSS2.76 GiB | 无GPU | CPU02含守卫约162秒，官方预检约59.6秒；暖缓存观测，冷启动仍留10–60分钟预算 |
 | 正式运行CPU输入导入 | 已测任务RSS1.17 GiB、低频PSS0.76 GiB；AS16/DATA8 GiB、任务RSS停止16 GiB、无worker | 无GPU | 含guard约32.1秒，完整复制和复核通过；暖缓存观测，冷I/O仍有不确定性，不读取测试指标 |
-| 完整训练及最大形状压力 | 04实测任务RSS峰值16.13 GiB、低频PSS峰值7.13 GiB，含4个worker；正式训练仍预算16–32 GiB | 04本进程allocated峰值15.35、reserved峰值17.30 GiB；含最大形状压力，不保证未来负载无OOM | 全训练输入扫描约621.9秒，两步已取数optimizer约1.068/0.074秒，压力步约0.395秒，保存重载约0.278秒；每轮训练+验证+保存仍暂估15–45分钟，不能以两步推定整轮 |
+| 完整训练及最大形状压力 | 04实测任务RSS峰值16.13 GiB、低频PSS峰值7.13 GiB，含4个worker；正式训练仍预算16–32 GiB | 04本进程allocated峰值15.35、reserved峰值17.30 GiB；含最大形状压力，不保证未来负载无OOM | 04全训练输入扫描约621.9秒；正式首个完整epoch训练+验证+保存约667.5秒（11.1分钟），证据`resources/stage2_epoch001.json`；共享负载变化仍保留每轮15–45分钟保守预算 |
 | 完整验证/fresh parent | 03实测任务RSS峰值8.55 GiB、低频PSS峰值4.15 GiB；正式阶段仍预算8–24 GiB | 03本进程allocated峰值约0.41、reserved约1.57 GiB；A12 fresh另行核验 | 03完整827,600分子及19,423 query验证约48.5秒，含初始化/绑定的计算阶段约78秒；正式阶段保留5–20分钟保守预算 |
 | 保存/重载、独立审计 | 4–16 GiB任务RSS | CPU审计无GPU；重载另测 | 保存每轮1–3分钟，已含在整轮预算；最终审计0.5–2小时 |
 | 冻结后完整Mass/Formula测试与分组 | 6–16 GiB任务RSS | 同验证，必须实测实际最大图形状 | 暂估1–4小时，分块逐query落盘 |
 
-训练上限100轮对应25–75小时，另加准备、fresh parent、审计及测试约2–7小时；
+训练上限100轮按首轮吞吐线性外推约18.5小时，非全程测量；预算仍保留25–75小时，
+另加准备、fresh parent、审计及测试约2–7小时；
 不是完成时间承诺，不依赖早停保证。排队时间未知，共享负载、worker与冷缓存影响较大。
 新CE只增加小投影，但RAM估计覆盖原数据路径，不能按新增参数量替代完整资源测量。
 显存预算须覆盖batch128、16负例、最大图/峰序列、完整optimizer step与全部验证编码，
@@ -223,7 +224,7 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | CUDA训练形状测量完成证据 | 上述审计根内`measure_control_04.json`、`gpu_measure_guard_04/receipt.json`、`deadlines/measure_04.json`、`measure_seal_guard_01/receipt.json`及资源根内`phases/measure.json`、`measure.guard_binding.json`；完整194,119条扫描、逐query自然采样、两步及最大形状压力、严格重载、保护清理和截止均通过；非正式模型结果 |
 | 完整验证资源验收入口 | 上述审计根内`full_validation_control_03.json`、`gpu_full_validation_guard_03/receipt.json`、`deadlines/full_validation_03.json`、`full_validation_seal_guard_01/receipt.json`及资源根内`phases/full-validation.json`与`full-validation.guard_binding.json`；完整计数、保护及清理通过，01/02失败证据保留 |
 | 正式阶段准入及fresh基线入口 | 上述审计根内`formal_gpu_admission_01.json`、`formal_baseline_guard_01/receipt.json`、`baseline_scientific_audit_guard_02/receipt.json`、`baseline_scientific_audit_02.json`与`baseline_validation_audit_receipt_01.json`；运行根内`stage_dispatch/baseline_validation.json`及`baseline_validation/{metrics.json,baseline_epoch000.pt}`；19,423条逐query分数独立重建及绑定通过；01审计调用参数错误的工件保留，02按公共接口的三字段图指纹核验，不改评价 |
-| 正式训练派发入口 | 上述审计根内`formal_alignment_prelaunch_01.json`、`formal_alignment_dispatch_01.json`；完成时核验`formal_alignment_guard_01/receipt.json`和运行根内`stage_dispatch/alignment42.json`，派发不代表训练完成或审计通过 |
+| 正式训练派发入口 | 上述审计根内`formal_alignment_prelaunch_01.json`、`formal_alignment_dispatch_01.json`；运行根内`alignment42_topk256/initialization_receipt.json`与`align_train.log`已核验CE64、随机初始化、GPU UUID及完整train/val计数；完成时核验`formal_alignment_guard_01/receipt.json`和`stage_dispatch/alignment42.json`，启动不代表完成或审计通过 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
