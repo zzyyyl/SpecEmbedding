@@ -531,6 +531,20 @@ def _audit_a29_sigmoid_run(
 
 
 def audit_optimization_run(run, *, recovery_evidence_path=None):
+    """Audit a completed runner-managed optimization run."""
+
+    return _audit_optimization_run_core(run, recovery_evidence_path=recovery_evidence_path)
+
+
+def _audit_optimization_run_core(run, *, recovery_evidence_path=None, derived_status_view=None):
+    """Run the original scientific audit with an optional private status view.
+
+    Normal callers still read and fingerprint the runner's ``status.json``.
+    The A35 completion adapter may provide a derived in-memory view only after
+    independently validating its dispatch and guard receipts; that view is
+    deliberately not added to the artifact fingerprint map as if it were a
+    runner-written file.
+    """
     run = Path(run).resolve()
     hashes = {}
 
@@ -545,7 +559,13 @@ def audit_optimization_run(run, *, recovery_evidence_path=None):
         fingerprint(path)
         return json.loads(Path(path).read_text())
 
-    status = read_json(run / "status.json")
+    if derived_status_view is None:
+        status = read_json(run / "status.json")
+    else:
+        require(recovery_evidence_path is None,
+                "Derived status views cannot be combined with failed-run recovery")
+        require(isinstance(derived_status_view, dict), "Derived status view must be an in-memory mapping")
+        status = dict(derived_status_view)
     complete = status["state"] == "complete" and all(row["state"] == "complete" for row in status["stages"])
     if complete:
         require(recovery_evidence_path is None, "Recovery authorization is only valid for a failed run")
