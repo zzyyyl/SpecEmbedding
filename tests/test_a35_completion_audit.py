@@ -49,7 +49,7 @@ def _make_guard(audit_root, phase, gpu):
         "supervisor_pid": supervisor_pid,
         "command_sha256": "a" * 64,
         "command_arg_count": 20,
-        "worker_registration_count": 4,
+        "worker_registration_count": 4 if phase == "baseline_validation" else 252,
         "budget": completion.MEMORY_BUDGET,
     }
     receipt_path = _write_json(guard_dir / "receipt.json", guard)
@@ -496,6 +496,39 @@ def test_a35_completion_rejects_missing_alignment_guard_receipt(synthetic_a35):
     _write_json(stage_path, stage)
 
     with pytest.raises(ValueError, match="guard terminal receipt"):
+        completion.audit_a35_completion(fixture["run_root"], fixture["audit_root"])
+
+
+@pytest.mark.parametrize("registration_count", [0, True])
+def test_alignment_guard_rejects_missing_or_invalid_cumulative_registrations(
+    synthetic_a35, registration_count,
+):
+    fixture = synthetic_a35
+    stage_path = fixture["stage_paths"]["alignment42"]
+    stage = json.loads(stage_path.read_text())
+    guard_path = Path(stage["guard_receipt"]["path"])
+    guard = json.loads(guard_path.read_text())
+    guard["worker_registration_count"] = registration_count
+    _write_json(guard_path, guard)
+    stage["guard_receipt"]["sha256"] = _sha(guard_path)
+    _write_json(stage_path, stage)
+
+    with pytest.raises(ValueError, match="four-child memory budget"):
+        completion.audit_a35_completion(fixture["run_root"], fixture["audit_root"])
+
+
+def test_alignment_guard_rejects_a_budget_above_four_concurrent_children(synthetic_a35):
+    fixture = synthetic_a35
+    stage_path = fixture["stage_paths"]["alignment42"]
+    stage = json.loads(stage_path.read_text())
+    guard_path = Path(stage["guard_receipt"]["path"])
+    guard = json.loads(guard_path.read_text())
+    guard["budget"]["max_owned_children"] = 5
+    _write_json(guard_path, guard)
+    stage["guard_receipt"]["sha256"] = _sha(guard_path)
+    _write_json(stage_path, stage)
+
+    with pytest.raises(ValueError, match="four-child memory budget"):
         completion.audit_a35_completion(fixture["run_root"], fixture["audit_root"])
 
 

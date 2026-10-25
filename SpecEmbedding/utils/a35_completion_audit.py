@@ -338,6 +338,11 @@ def _validate_guard(stage: Mapping[str, Any], dispatch_root: Mapping[str, Any],
     guard_path = guard_dir / "receipt.json"
     guard_record = _record(stage.get("guard_receipt"), f"{phase} guard terminal receipt", path=guard_path)
     guard = _json(guard_path, f"{phase} process-boundary guard receipt")
+    worker_registrations = guard.get("worker_registration_count")
+    registration_count_valid = (
+        type(worker_registrations) is int
+        and (worker_registrations == 4 if phase == "baseline_validation" else worker_registrations >= 4)
+    )
     _require(guard.get("receipt_type") == "process_boundary_terminal"
              and guard.get("terminal_state") == "completed"
              and guard.get("payload_exit_code") == 0
@@ -348,9 +353,9 @@ def _validate_guard(stage: Mapping[str, Any], dispatch_root: Mapping[str, Any],
              and guard.get("sentinel_exit_code") == 0
              and guard.get("training_completion_claim") is False
              and guard.get("cleanup_errors") == []
-             and guard.get("worker_registration_count") == 4
+             and registration_count_valid
              and guard.get("budget") == dict(expected_budget),
-             f"{phase} guard did not complete with the registered four-worker memory budget")
+             f"{phase} guard did not complete with the admitted four-child memory budget")
     _require(guard.get("command_sha256") == stage.get("guard_payload_command_sha256")
              and isinstance(guard.get("command_arg_count"), int)
              and guard["command_arg_count"] > 0,
