@@ -2,7 +2,7 @@
 
 ## 状态与主要假设
 
-状态：**准备中，CPU完整准备、官方预检及GPU训练形状测量通过；IPC短路径修复实测通过，完整验证资源验收02已派发，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
+状态：**准备中，CPU完整准备、官方预检及GPU训练形状测量通过；独立工作区与有效短TMPDIR修复实测通过，完整验证资源验收03已派发，正式训练未启动；暂无最终结果**。本项对应用户“参考MSAlign2对CE的处理”
 的新增授权；已核验其arXiv v2及官方编码器。CE输入链路已实现并通过有界synthetic、
 静态检查和独立代码审查；CPU完整输入准备通过，CUDA资源、真实权重重编码与模型收益尚待验收。
 
@@ -121,10 +121,10 @@ A12固定配方与parent、同一preflight及保护终态，最终资源审计�
 数据路径仍须在本轮受保护资源验收中实际通过，不通过则不派发。
 专项测试只证明synthetic链路与strict roundtrip，不代表已加载真实A12/A26权重，
 也不代表训练、资源、选优或分组测试完成。初始化与条件缓存的兼容边界见集中研究记录。
-资源探针、截止控制与单阶段派发器修复后合并92项受限synthetic测试、Ruff及限定编译通过；其中真实
+资源探针、截止控制与单阶段派发器修复后合并96项受限synthetic测试、Ruff及限定编译通过；其中真实
 小进程覆盖原内存supervisor、storage、adapter、回执及超时清理，测试专用路径检查
 替换为临时目录、预算为小型synthetic值，GPU准入仅mock；不是正式资源验收。
-实现检查与源码哈希集中保存于下表的`resource_tool_checks_06/receipt.json`。
+实现检查与源码哈希集中保存于下表的`resource_tool_checks_07/receipt.json`。
 首次CPU准备因误读缓存payload的`provenance`字段失败；接口已修复，02完整准备及
 guard/deadline交叉封存通过，完整train194,119和可用val19,423及CE缓存已绑定。
 01失败和清理工件保留于`cpu_prepare_failure_01.json`，不记作模型失败或新增attempt。
@@ -132,7 +132,7 @@ CPU通过不代表CUDA或正式训练通过；官方runner已以`--write-preflig
 没有执行GPU阶段。CLI封存参数分发与canonical preflight格式的接口修复单独验证，不改配方。
 正式GPU单阶段派发器一并通过上述检查及独立复审；在实际导入输入上
 以有界流式哈希核验manifest、数据、候选、验证索引及parent权重，不反序列化或启动GPU。
-当前回执为审计根内`resource_tool_checks_06/receipt.json`；旧版回执保留，
+当前回执为审计根内`resource_tool_checks_07/receipt.json`；旧版回执保留，
 仅证明实现与内容绑定可用，不代表资源或模型通过。
 CUDA测量01在自然小候选池处失败：探针错误要求每query恰有16个负例，而A12原采样器
 返回`min(16, 可用二维负例身份数)`，保留所有query。修复仅使探针按原协议计数，
@@ -157,14 +157,19 @@ UUID对应的单卡列表，不放宽公共校验，证据为`gpu_measure_failur
 不再仅mock等待函数；测试通过仍不代表已完成GPU资源测量。
 
 完整验证01因multiprocessing张量共享的Unix socket路径超长而无法推进，外层7200秒
-截止触发并完成身份限定清理，未生成完整验证报告；不是模型结果。原TMPDIR长83字节，
-加上Python的`pymp-*/listener-*`后约115字节，超过Linux pathname socket的107字节上限。
+截止触发并完成身份限定清理，未生成完整验证报告；不是模型结果。launcher报告的TMPDIR
+长83字节，但原helper又将有效TMPDIR改为资源根内109字节路径，加上Python的
+`pymp-*/listener-*`后约141字节，超过Linux pathname socket的107字节上限。
 实际任务RSS峰值5.80 GiB、低频PSS峰值1.54 GiB，未见OOM。诊断和原始证据指纹为
-`gpu_full_validation_failure_01.json`。受保护的真实4-worker小张量IPC验收已通过：短路径
-正常收到四批，独立83字节TMPDIR复现原错误，双方worker注册及清理均核验，回执为
-`gpu_full_validation_ipc_smoke_01/{short_path,long_path}/receipt.json`；1项opt-in测试通过，
-不代表完整数据资源验收。完整验证02仅将独立外部runtime缩短为
-`/data1/zyl/SpecEmbedding/runtime/a35fv02`后显式派发；不修改数据、模型、worker数或选优协议，
+`gpu_full_validation_failure_01.json`，有效路径的源码更正为
+`gpu_full_validation_runtime_diagnosis_addendum_01.json`。02因原helper复用失败遗留内部目录
+而拒绝执行，保护完整且清理通过，证据为`gpu_full_validation_failure_02.json`。
+修复改用guard独立工作区，保留并核验外部短TMPDIR、重置Python tempfile缓存，超长即拒绝。
+受保护的真实helper及4-worker小张量IPC验收已通过：短路径正常收到四批，独立83字节
+原始TMPDIR复现错误，双方worker注册及清理均核验；回执为
+`gpu_full_validation_ipc_smoke_02/{short_path,long_path}/receipt.json`，1项opt-in测试通过，
+不代表完整数据资源验收。完整验证03使用独立外部runtime
+`/data1/zyl/SpecEmbedding/runtime/a35fv03`显式派发；不修改数据、模型、worker数或选优协议，
 不覆盖失败工件或自动重试。已有训练形状测量保持原证据，完整资源审计仍待通过。
 
 ## 预登记诊断与验收
@@ -201,20 +206,20 @@ Formula明确称为formula-conditioned retrieval。主报告使用独立官方�
 | --- | --- |
 | 运行根 | `/data1/zyl/SpecEmbedding/experiments/massspecgym_v15_opt_a35_20261024_topk256/` |
 | 科学配置与预检固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r2-20261024/`，detached commit `c2a4371bdc90df056b00ebbf929dba95ffe119e5`；已有源码保留不改 |
-| 当前资源验收与正式派发固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r6-20261025/`，detached commit `3a566324156323a21ad88e7ca3c5ddc8e4df9e07`；科学模型、loader、缓存及evaluator不变的证据为审计根内`compute_equivalence_04.json`；正式阶段只包装原manifest中的R2命令，旧固定源码保留不改 |
+| 当前资源验收与正式派发固定源码 | `/data1/zyl/repos/SpecEmbedding-a35-ce-v2-r7-20261025/`，detached commit `28829abb6855497159cd5f4c695bbe9aad37bd8c`；科学模型、loader、缓存及evaluator不变的证据为审计根内`compute_equivalence_05.json`；正式阶段只包装原manifest中的R2命令，旧固定源码保留不改 |
 | 资源/输入/初始化/保护验收 | `/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/` |
 | 已生成的官方编码器原文/来源归档 | 上述审计根内`literature_01/official_encoders.py`、`literature_01/manifest.json`；未执行下载代码 |
 | 已生成的实现检查回执 | 上述审计根内`feature_checks_01/receipt.json`；含专项、回归与既有超时的边界，不是资源通过回执 |
-| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_06/receipt.json`；保留旧回执，不代表CUDA资源验收 |
+| 已生成的资源工具实现检查 | 上述审计根内`resource_tool_checks_07/receipt.json`；保留旧回执，不代表CUDA资源验收 |
 | 当前CPU准备请求 | 上述审计根内`prepare_control_02.json`、`cpu_prepare_prelaunch_02.json`；同模型、数据和预算，固定新源码与独立输出，01回执保留 |
 | CPU准备完成证据 | 上述审计根内`cpu_prepare_guard_02/receipt.json`、`deadlines/prepare_02.json`、`resource_probe_02/phases/prepare.json`与`prepare.guard_binding.json`；完成、保护及清理均通过 |
 | 官方CPU预检完成证据 | 上述审计根内`runner_preflight_guard_01/receipt.json`、`snapshots.jsonl`；退出0、保护与清理通过；命令为`runner_preflight_command_03.json`，01/02仅为未执行的旧计划 |
 | 已生成的独立配置 | 上述审计根内`params_r2.yaml`、`runtime_config_construction_02.json`；配置SHA-256为`f5b479480b4cd6b0b0379ffa2258c54c3fadb3be18bb07777eb8ae58bf0e4fb1`；旧`params.yaml`为未使用草案，保留追溯 |
 | 实际预检接口验收 | 上述审计根内`preflight_contract_01.json`、`preflight_contract_guard_01/receipt.json`；13项绑定匹配，退出0及保护清理通过，不代表GPU验收 |
 | 正式CPU输入导入完成证据 | 上述审计根内`cpu_input_import_plan_01.json`、`cpu_input_import_dispatch_01.json`、`cpu_input_import_guard_01/receipt.json`及`snapshots.jsonl`；运行根内`formal_cpu_input_import_receipt.json`和`cpu_leaf_receipts/{import_v15,import_validation}.json`，退出0、完整计数及保护清理通过，未加载权重或启动训练 |
-| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及GPU训练形状测量已封存；完整验证02已派发，最终资源审计尚未执行；旧失败工件保留 |
+| 当前全量资源验收根 | 上述审计根内`resource_probe_02/`，CPU完整准备及GPU训练形状测量已封存；完整验证03已派发，最终资源审计尚未执行；旧失败工件保留 |
 | CUDA训练形状测量完成证据 | 上述审计根内`measure_control_04.json`、`gpu_measure_guard_04/receipt.json`、`deadlines/measure_04.json`、`measure_seal_guard_01/receipt.json`及资源根内`phases/measure.json`、`measure.guard_binding.json`；完整194,119条扫描、逐query自然采样、两步及最大形状压力、严格重载、保护清理和截止均通过；非正式模型结果 |
-| 完整验证资源验收入口 | 上述审计根内`full_validation_control_02.json`、`gpu_full_validation_prelaunch_02.json`、`gpu_full_validation_dispatch_02.json`；终态须核验`gpu_full_validation_guard_02/receipt.json`、`deadlines/full_validation_02.json`及资源根内`phases/full-validation.json`；01失败及IPC修复证据保留 |
+| 完整验证资源验收入口 | 上述审计根内`full_validation_control_03.json`、`gpu_full_validation_prelaunch_03.json`、`gpu_full_validation_dispatch_03.json`；终态须核验`gpu_full_validation_guard_03/receipt.json`、`deadlines/full_validation_03.json`及资源根内`phases/full-validation.json`；01/02失败及IPC修复证据保留 |
 | 独立runtime | `/data1/zyl/SpecEmbedding/runtime/a35_ce_v2_20261024/` |
 | 条件缓存 | 上述资源验收根内`inputs/spectrum_condition_cache/`；全量准备时新建、独立审计，后续只读绑定 |
 | 选优、fresh parent、日志、资源 | 运行根内`alignment42_topk256/alignment_selection.json`、`baseline_validation/metrics.json`、`alignment42_topk256/align_train.log`、`alignment42_topk256/resources/` |
