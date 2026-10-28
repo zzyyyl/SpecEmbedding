@@ -1,0 +1,72 @@
+{
+  "pptx_zip_ok": true,
+  "xml_ok": true,
+  "xml_errors": [],
+  "relationship_targets_ok": true,
+  "relationship_errors": [],
+  "slide_order_ok": true,
+  "slide_count": 15,
+  "pdf_pages": 15,
+  "page_count_exact": true,
+  "expected_slide_count": 15,
+  "estimated_text_overflow": [],
+  "overflow_ok": true,
+  "pdf_text_bounds": {
+    "pages": 15,
+    "word_counts": [
+      25,
+      47,
+      45,
+      34,
+      41,
+      45,
+      50,
+      57,
+      49,
+      63,
+      67,
+      59,
+      30,
+      74,
+      56
+    ],
+    "words_outside_page": [],
+    "within_page_bounds": true
+  },
+  "editable_objects": "native text, shape, connector, and bar objects",
+  "content_sha256": "00b4abc4a7bb42d12072e44d9d2fea45072debca1dd9f32857d707b2c6d0138e",
+  "pptx_sha256": "50dc7f6374c1cc93167d314884543dd5329efd1ebda08b7063b5639d53849f76",
+  "pdf_sha256": "aa6adc46985b308eb7b810acc9a1eee983206aa41a7de83bf764e3c2595c5f4a",
+  "libreoffice": "convert /home/zyl/MYPROS/SpecEmbedding/docs/meetings/2026-10-28/specembedding_meeting_2026-10-28.pptx -> /home/zyl/MYPROS/SpecEmbedding/docs/meetings/2026-10-28/specembedding_meeting_2026-10-28.pdf using filter : impress_pdf_Export\nOverwriting: /home/zyl/MYPROS/SpecEmbedding/docs/meetings/2026-10-28/specembedding_meeting_2026-10-28.pdf",
+  "previews": {
+    "page_count": 15,
+    "resolution_dpi": 72,
+    "page_images": [
+      "slide-01.png",
+      "slide-02.png",
+      "slide-03.png",
+      "slide-04.png",
+      "slide-05.png",
+      "slide-06.png",
+      "slide-07.png",
+      "slide-08.png",
+      "slide-09.png",
+      "slide-10.png",
+      "slide-11.png",
+      "slide-12.png",
+      "slide-13.png",
+      "slide-14.png",
+      "slide-15.png"
+    ],
+    "contact_sheet": "contact-sheet.png",
+    "contact_sheet_size": [
+      1016,
+      1114
+    ]
+  },
+  "resource_budget": {
+    "target_peak_rss_mib": 1024,
+    "estimate": "lightweight XML and 15-page 72dpi preview; no model/data loading",
+    "thread_limit": "OMP_NUM_THREADS=1, OPENBLAS_NUM_THREADS=1, MKL_NUM_THREADS=1"
+  }
+}

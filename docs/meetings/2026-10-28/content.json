@@ -1,0 +1,810 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "title": "SpecEmbedding：新机制验证与优化收敛",
+    "date": "2026-10-28",
+    "section": "增量组会汇报",
+    "baseline_commit": "5f2de01",
+    "scientific_snapshot": "a61fa36",
+    "main_slides": 13,
+    "appendix_slides": 2
+  },
+  "slides": [
+    {
+      "type": "title",
+      "title": "SpecEmbedding：新机制验证与优化收敛",
+      "eyebrow": "增量组会汇报 · 2026.10.28",
+      "subtitle": "蒸馏诊断 → 三项受控尝试 → 全量分组补测 → 下一步门槛",
+      "tags": [
+        {
+          "label": "新增模型",
+          "detail": "A33–A35"
+        },
+        {
+          "label": "新增证据",
+          "detail": "D2 / D3 与补测"
+        },
+        {
+          "label": "当前决定",
+          "detail": "保留 A12"
+        }
+      ],
+      "notes": "本次仅汇报5f2de01（2026-09-16）之后新增或新完成的证据。此前的数据泄露修复、A01–A32训练经过、A12形成过程、simulation专项和评价框架不重复展开。状态核验日期2026-10-28；科学记录基准a61fa36。",
+      "evidence": [
+        {
+          "label": "上次汇报",
+          "path": "git:5f2de01:docs/meetings/2026-09-16/content.md"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        }
+      ]
+    },
+    {
+      "type": "takeaway",
+      "title": "三项新机制均未晋升，新增证据缩小了搜索范围",
+      "statement": "保留 A12；不把局部收益当作整体改善",
+      "cards": [
+        {
+          "value": "3 项",
+          "label": "A33–A35 完成训练与审计"
+        },
+        {
+          "value": "0 项",
+          "label": "新增晋升模型"
+        },
+        {
+          "value": "4 组",
+          "label": "A32–A35 补测已闭环"
+        }
+      ],
+      "body": [
+        "A32：补齐教师传递诊断、尺度诊断及冻结后测试。",
+        "A33 / A34 / A35：分别检验分子全局交互、峰对关系、独立 CE 输入。",
+        "OOM 后补齐 RAM / VRAM / 耗时预算与受保护单卡执行。"
+      ],
+      "side": [
+        "所有结论保留单 seed 与反复验证选模边界。",
+        "测试只作冻结后报告，不反向挑设置。"
+      ],
+      "notes": "“4组”表示A32/A33/A34/A35四个模型的补测任务组，并非只有4次预测。每组报告Mass与Formula-conditioned完整test，并使用同批/已核验同evaluator的A12对照。三项新模型指A33-A35，均以全量194119训练和19423有效验证为主协议。",
+      "evidence": [
+        {
+          "label": "a32_acceptance",
+          "path": "/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        },
+        {
+          "label": "a34_decision",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/decision.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        }
+      ]
+    },
+    {
+      "type": "chart",
+      "title": "D2：A32 没有更接近完整验证池的教师分布",
+      "kicker": "新增诊断 · 验证集 / 不做 forward",
+      "categories": [
+        "fresh A12",
+        "A31 续训控制",
+        "A32 蒸馏学生"
+      ],
+      "series": [
+        {
+          "name": "完整候选 KL 均值 ↓",
+          "values": [
+            0.05299133043772829,
+            0.09204853851724723,
+            0.09907875966171112
+          ],
+          "color": "216C8C"
+        }
+      ],
+      "value_format": "decimal",
+      "max": 0.12,
+      "caption": "Top-1 获得 1,043 / 丢失 1,018 → 净增 25；固定温度 0.14 / 19,423 条",
+      "notes": "新增完成D2，非重复报告上次A32训练成绩。均值A12=.052991、A31=.092049、A32=.099079；中位数分别.047634/.081501/.085515。A32相对fresh A12 Top-1获得1043、丢失1018，仅净增25；教师与A12均命中的2780条中学生仍丢672。A12占教师一半，采样/增强视图不同，不能把固定全池KL与逐轮采样训练KD直接比较，也不能确定原因是容量、校准或增强。该证据削弱充分传递教师分布的解释；不据此自动增加KD权重或宽度。CPU8.34秒，无新模型推理。",
+      "evidence": [
+        {
+          "label": "d2",
+          "path": "/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer/summary.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "D3：没有出现“关系更好、尺度更差”的预登记现象",
+      "kicker": "新增诊断 · 是否值得做标准化蒸馏",
+      "columns": [
+        "固定完整验证对象",
+        "关系误差 E ↓",
+        "尺度误差 ↓"
+      ],
+      "rows": [
+        {
+          "固定完整验证对象": "fresh A12",
+          "关系误差 E ↓": "0.029715",
+          "尺度误差 ↓": "0.171259"
+        },
+        {
+          "固定完整验证对象": "A31 续训控制",
+          "关系误差 E ↓": "0.065241",
+          "尺度误差 ↓": "0.152677"
+        },
+        {
+          "固定完整验证对象": "A32 蒸馏学生",
+          "关系误差 E ↓": "0.065012",
+          "尺度误差 ↓": "0.123842"
+        }
+      ],
+      "column_weights": [
+        2,
+        1.2,
+        1.2
+      ],
+      "caption": "A32 相对 A31：两种误差都降低 → 本轮不优先 S1 标准化蒸馏",
+      "notes": "E=mean((z_student-z_teacher)^2)/2=1-rho；尺度误差=abs(log(sigma_student/sigma_teacher))。这里均为全19423条均值，非检索指标；中位数在原工件。预登记要求：关系改善而尺度失配加重才支持优先S1；实际均值差E−.000229、尺度−.028835，中位数也均下降，因此未触发。相对A12，A32关系更差而尺度更近。不能由此否定原论文，也不能把二阶描述量替代Top1/MRR。不扫描温度。",
+      "evidence": [
+        {
+          "label": "d3",
+          "path": "/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d3_scale/summary.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "A32 新增补测：Mass 前列改善，Formula 与深层仍有取舍",
+      "kicker": "新增完成 · 上次尚未汇总的完整 test",
+      "columns": [
+        "候选协议",
+        "A32 Top-1",
+        "ΔTop-1 / pp",
+        "ΔTop-20 / pp",
+        "ΔMRR"
+      ],
+      "rows": [
+        {
+          "候选协议": "Mass",
+          "A32 Top-1": "16.48%",
+          "ΔTop-1 / pp": "+0.957",
+          "ΔTop-20 / pp": "-0.313",
+          "ΔMRR": "+0.008767"
+        },
+        {
+          "候选协议": "Formula-conditioned",
+          "A32 Top-1": "12.35%",
+          "ΔTop-1 / pp": "-0.461",
+          "ΔTop-20 / pp": "-0.120",
+          "ΔMRR": "-0.002866"
+        }
+      ],
+      "column_weights": [
+        1.8,
+        1.05,
+        1.15,
+        1.2,
+        1.1
+      ],
+      "caption": "完整 test 17,556 条；Δ 相对本次已绑定 A12；验证不晋升决定保持不变",
+      "notes": "此前汇报只含A32验证结果，明确补测尚未完成。本页仅新增补测：Mass完整R1 16.4844%、R5 38.9895%、R20 64.8268%、MRR .280160；Formula R1 12.3491%、R5 30.0353%、R20 55.5138%、MRR .217729。Mass simulation组与补集R1均提高，Formula两组R1均下降。两类失败0、目标/可编码候选覆盖100%，Mass源候选有31个query加权图资格排除条目。不用test重新晋升或选参数。",
+      "evidence": [
+        {
+          "label": "a32_test",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/report/metrics.json"
+        },
+        {
+          "label": "a32_pair",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/a12_vs_a32_compare/paired_changes.json"
+        },
+        {
+          "label": "a32_acceptance",
+          "path": "/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json"
+        }
+      ]
+    },
+    {
+      "type": "flow",
+      "title": "A33：换成小型 Graphormer，未缓解本次检索瓶颈",
+      "kicker": "新尝试 1 · 分子侧全局交互",
+      "steps": [
+        {
+          "title": "原子 / 键",
+          "body": "保留原分子输入\n无外部权重"
+        },
+        {
+          "title": "结构偏置",
+          "body": "度数、最短路径\n多跳键"
+        },
+        {
+          "title": "全局交互",
+          "body": "4 层 × 128 维\n8 头 / FFN512"
+        },
+        {
+          "title": "双塔检索",
+          "body": "谱图塔与监督不变\n投影至 512 维"
+        }
+      ],
+      "bottom": "验证 Top-1 13.36%（−4.03 pp）；低覆盖组的预登记改善预测未获支持",
+      "notes": "A33 epoch29/34轮，selectedTop1=.133553，freshA12=.173815，MRR .236454 vs .293079；五项均退步。低覆盖组Top1/MRR delta−7.3092pp/−.108245，高覆盖−7.0726pp/−.100871，低减高−.2366pp/−.007374。20层覆盖8911query，2130身份；不是任意test挑组。分子塔参数304584→864344，完整模型9046985→9606745，非参数匹配消融。Graphormer原文/GLACIER只提供机制参考，碎片预测与本地双塔不同；退步不能解释为所有全局注意力无效。正式训练分块保留逻辑batch、负例和完整损失，分块会改变dropout轨迹。",
+      "evidence": [
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a33_mechanism",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/mechanism_02/receipt.json"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        }
+      ]
+    },
+    {
+      "type": "flow",
+      "title": "A34：显式峰对质量差偏置，目标区分间隔反而下降",
+      "kicker": "新尝试 2 · 谱图峰关系",
+      "steps": [
+        {
+          "title": "峰对差值",
+          "body": "Δm/z = mᵢ − mⱼ\n不加真值分子式"
+        },
+        {
+          "title": "Fourier + MLP",
+          "body": "128 维编码\n共享关系网络"
+        },
+        {
+          "title": "逐层偏置",
+          "body": "加入 QKᵀ / √d\n每层每头学习"
+        },
+        {
+          "title": "原双塔目标",
+          "body": "分子塔不变\n候选监督不变"
+        }
+      ],
+      "bottom": "验证 Top-1 −6.153 pp；获得 1,116 / 丢失 2,311；平均目标间隔 −0.01444",
+      "notes": "A34 epoch5/10轮；Top1 11.321629% vs freshA12 17.474129%，MRR .216708 vs .293773，五指标全退步。固定raw cosine尺度下目标相对最强错误候选margin变化均值−.01444058、中位数−.00762165；未出现预登记margin和parent命中保留改善。参考Pairwise Attention JPR2025 Eq3–11，原任务为肽段de novo，与小分子结构/标签/规模不同。本地适配失败不等于原论文机制普遍无效。固定token100、原输入/训练与双塔边界，不同时叠加其他模块。",
+      "evidence": [
+        {
+          "label": "a34_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/completion_validation_01/receipt.json"
+        },
+        {
+          "label": "a34_diag",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/paired_selected_diagnostic_01/summary.json"
+        },
+        {
+          "label": "a34_decision",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/decision.json"
+        }
+      ]
+    },
+    {
+      "type": "flow",
+      "title": "A35：独立 CE 输入已落地，但未改善整体检索",
+      "kicker": "新尝试 3 · 参考 MSAlign arXiv v2",
+      "steps": [
+        {
+          "title": "原始 CE",
+          "body": "保留数值与来源\nknown mask"
+        },
+        {
+          "title": "数值缩放",
+          "body": "float32(e) / 100\n不改单位 / 不填补"
+        },
+        {
+          "title": "64 维编码",
+          "body": "32 对 sin / cos\n缺失用 learned 向量"
+        },
+        {
+          "title": "谱图投影",
+          "body": "与全局谱图表示拼接\n再投影、归一化"
+        }
+      ],
+      "bottom": "验证 Top-1 16.87%（−0.499 pp）；MRR 0.286471（−0.006583）；不晋升",
+      "notes": "仅CE输入，无adduct/instrument特征，A12无CE。借鉴MSAlign arXiv2605.19752v2附录B.3与固定官方编码器，论文含冻结外部编码器、adduct及其他协议，不能把整套成绩归因CE64。known-zero不同missing。新增projection列零初始化、独立随机流，保持起始A12函数；从头训练seed42非parent续训。固定权重中位数30替换已知CE后，known组R1−.0903pp、MRR−.001386；但两臂fresh编码导致未知组69rank变化（最大score差3.58e-7），不能把全部差异归因为CE。完整公式与来源见集中研究记录，非完整MSAlign复现。",
+      "evidence": [
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        },
+        {
+          "label": "a35_ce_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/ce_sensitivity_cpu_audit_01/audit.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "三项新机制相对各自 fresh A12 均未通过整体规则",
+      "kicker": "核心验证结论 · 同一选中 checkpoint",
+      "columns": [
+        "尝试",
+        "选中 epoch",
+        "Top-1",
+        "ΔTop-1 / pp",
+        "ΔTop-20 / pp",
+        "ΔMRR"
+      ],
+      "rows": [
+        {
+          "尝试": "A33",
+          "选中 epoch": "29",
+          "Top-1": "13.36%",
+          "ΔTop-1 / pp": "-4.026",
+          "ΔTop-20 / pp": "-10.513",
+          "ΔMRR": "-0.056625"
+        },
+        {
+          "尝试": "A34",
+          "选中 epoch": "5",
+          "Top-1": "11.32%",
+          "ΔTop-1 / pp": "-6.152",
+          "ΔTop-20 / pp": "-10.663",
+          "ΔMRR": "-0.077065"
+        },
+        {
+          "尝试": "A35",
+          "选中 epoch": "16",
+          "Top-1": "16.87%",
+          "ΔTop-1 / pp": "-0.499",
+          "ΔTop-20 / pp": "-2.240",
+          "ΔMRR": "-0.006583"
+        }
+      ],
+      "column_weights": [
+        0.8,
+        1.1,
+        1,
+        1.3,
+        1.45,
+        1.2
+      ],
+      "caption": "seed42 / Mass / 有效验证 19,423 条；每项使用当次重编码 parent，不能混作单一排行榜",
+      "notes": "完整选中Top1/5/10/20/MRR在附录14，三个freshA12有细微推理数值差异，不能用某一次baseline替代全部。原晋升规则未改：至少一Topk增益>.002，且各Topk和MRR均无>.002退步。A33/A34五指标退步，A35的Top1/10/20/MRR超容差退步。训练轮数分别34/10/21；所有正式query每轮194119，完整val19423。单seed、不主张显著性或SOTA。",
+      "evidence": [
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a34_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/completion_validation_01/receipt.json"
+        },
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "A35 完整 test：Top-5 的局部收益未转化为 Top-1 / MRR",
+      "kicker": "冻结后报告 · 每模型 / 候选均 17,556 条",
+      "columns": [
+        "候选 / 模型",
+        "Top-1",
+        "Top-5",
+        "Top-20",
+        "MRR"
+      ],
+      "rows": [
+        {
+          "候选 / 模型": "Mass / A12",
+          "Top-1": "15.53%",
+          "Top-5": "37.76%",
+          "Top-20": "65.13%",
+          "MRR": "0.2714"
+        },
+        {
+          "候选 / 模型": "Mass / A35",
+          "Top-1": "15.08%",
+          "Top-5": "38.77%",
+          "Top-20": "64.80%",
+          "MRR": "0.2702"
+        },
+        {
+          "候选 / 模型": "Formula / A12",
+          "Top-1": "12.84%",
+          "Top-5": "29.79%",
+          "Top-20": "55.63%",
+          "MRR": "0.2208"
+        },
+        {
+          "候选 / 模型": "Formula / A35",
+          "Top-1": "12.35%",
+          "Top-5": "29.60%",
+          "Top-20": "54.30%",
+          "MRR": "0.2153"
+        }
+      ],
+      "column_weights": [
+        1.7,
+        1,
+        1,
+        1,
+        1.1
+      ],
+      "caption": "两类 Top-1 / MRR 均下降；失败 0；Formula 为已知分子式条件检索",
+      "notes": "完整test预测四项、四独立CPU审计、两summary及配对比较完成。A35 MassR1 delta−.450pp、R5 +1.003pp、R20−.336pp、MRR−.001194；FormulaR1−.484pp、R5−.188pp、R20−1.333pp、MRR−.005476。所有query保留且缺失CE不自动失败；target100%、eligible候选预测100%，Mass源候选4,457,058中31不可图构造，源覆盖99.999304%，Formula 2,909,859全部可编码。测试只报告，不改变验证决定。",
+      "evidence": [
+        {
+          "label": "a35_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A35_02/metrics.json"
+        },
+        {
+          "label": "a35_base_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A12_02/metrics.json"
+        },
+        {
+          "label": "a35_pair",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/compare_A12_to_A35_02/paired_changes.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "A35 的条件组收益与退步并存，不能只看小组增益",
+      "kicker": "新增分组证据 · Δ 相对同协议 A12",
+      "columns": [
+        "原始 CE / 加合物",
+        "n",
+        "Mass ΔR1 / pp",
+        "Formula ΔR1 / pp",
+        "Mass ΔMRR"
+      ],
+      "rows": [
+        {
+          "原始 CE / 加合物": "已知 / [M+H]+",
+          "n": "9957",
+          "Mass ΔR1 / pp": "+0.261",
+          "Formula ΔR1 / pp": "-0.623",
+          "Mass ΔMRR": "-0.00321"
+        },
+        {
+          "原始 CE / 加合物": "已知 / [M+Na]+",
+          "n": "205",
+          "Mass ΔR1 / pp": "+3.902",
+          "Formula ΔR1 / pp": "+3.415",
+          "Mass ΔMRR": "+0.05343"
+        },
+        {
+          "原始 CE / 加合物": "缺失 / [M+H]+",
+          "n": "4109",
+          "Mass ΔR1 / pp": "-0.535",
+          "Formula ΔR1 / pp": "-0.511",
+          "Mass ΔMRR": "+0.00100"
+        },
+        {
+          "原始 CE / 加合物": "缺失 / [M+Na]+",
+          "n": "3285",
+          "Mass ΔR1 / pp": "-2.770",
+          "Formula ΔR1 / pp": "-0.274",
+          "Mass ΔMRR": "-0.00123"
+        }
+      ],
+      "column_weights": [
+        1.7,
+        0.65,
+        1.35,
+        1.5,
+        1.2
+      ],
+      "caption": "simulation=True：Mass R1 +0.261 pp，但 MRR −0.003217；Formula R1 −0.623 pp",
+      "notes": "互斥CE×adduct四组9957+205+4109+3285=17556，无重复遗漏。simTrue9954/False7602均保留。simFalse MassR1−1.381pp、MRR+.001454；FormulaR1−.303pp、MRR−.003635。已知Na组仅205，描述性改善不能说明普遍收益。instrumentmissing409、Orbitrap14723、QTOF2424均在完整源表中，没因为不利而删组。原始CE vs实际输入分别记录，无GLACIER填补。分组混杂分子组成/仪器/候选，不作CE/adduct因果；不从test挑下一CE策略。",
+      "evidence": [
+        {
+          "label": "a35_pair",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/compare_A12_to_A35_02/paired_changes.json"
+        },
+        {
+          "label": "a35_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A35_02/metrics.json"
+        },
+        {
+          "label": "a35_base_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A12_02/metrics.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "OOM 后已能受保护完成训练，但 Graphormer 成本仍高",
+      "kicker": "新增工程闭环 · 保留完整数据与监督",
+      "columns": [
+        "最终正式运行",
+        "轮数",
+        "训练 guard / h",
+        "任务 RSS / GiB",
+        "显存 A/R / GiB"
+      ],
+      "rows": [
+        {
+          "最终正式运行": "A33 Graphormer",
+          "轮数": "34",
+          "训练 guard / h": "40.53",
+          "任务 RSS / GiB": "11.40",
+          "显存 A/R / GiB": "13.70 / 15.24"
+        },
+        {
+          "最终正式运行": "A34 峰对偏置",
+          "轮数": "10",
+          "训练 guard / h": "1.72",
+          "任务 RSS / GiB": "20.18",
+          "显存 A/R / GiB": "6.11 / 7.00"
+        },
+        {
+          "最终正式运行": "A35 CE-only",
+          "轮数": "21",
+          "训练 guard / h": "3.53",
+          "任务 RSS / GiB": "21.45",
+          "显存 A/R / GiB": "3.67 / 8.29"
+        }
+      ],
+      "column_weights": [
+        1.8,
+        0.55,
+        1.25,
+        1.4,
+        1.5
+      ],
+      "caption": "分阶段预算 + 每进程限额 + 任务看门狗 + 有界缓存；不等价于 cgroup 总 RAM 硬限",
+      "notes": "不是按每轮或同训练轮数的速度排行榜。A33最终r3 40.53h包括完整验证/保存和guard阶段，另有此前中断28.26h不混入；A34和A35guard约1.72/3.53h，准备、独立审计、test另计，三者阶段统计并非部署latency。RSS保守进程树求和可能重复共享页，PSS低频不是瞬时峰值，CUDA为本进程allocator不是整卡。A33 RAM适配为worker0、按图数/节点对预算分块、磁盘有界关系缓存，不删训练query或负例。无管理员保护覆盖受管进程、PID身份、失联和终态清理，仍有采样突增/共享映射/文件缓存/驱动覆盖缺口。当前按已验收单卡规则，不声称已恢复双卡并发。",
+      "evidence": [
+        {
+          "label": "a33_cost",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/training_cost_summary_01.json"
+        },
+        {
+          "label": "a34_guard",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/formal_alignment42_guard_03/receipt.json"
+        },
+        {
+          "label": "a35_cost",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/completed_training_resources_01.json"
+        },
+        {
+          "label": "内存保护方案",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/docs/unprivileged_memory_protection_zh.md"
+        },
+        {
+          "label": "A34实际成本",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/attempt_34.md"
+        }
+      ]
+    },
+    {
+      "type": "cards",
+      "title": "下一步先补足训练 / 验证证据，再决定是否新增尝试",
+      "kicker": "讨论建议 · 未登记为新训练队列",
+      "columns": 3,
+      "cards": [
+        {
+          "title": "保留可复用基线",
+          "body": "A12 仍是整体对照\n固定完整划分与选优规则\n不放宽晋升门槛"
+        },
+        {
+          "title": "优先区分失败原因",
+          "body": "复用训练 / 验证分数\n检验视图与候选监督差距\n避免直接扩大模型或扫权重"
+        },
+        {
+          "title": "再训练需过门槛",
+          "body": "主要假设与反证明确\n本地诊断 + 原文依据\n预算可接受后才登记派发"
+        }
+      ],
+      "bottom": "本阶段没有接近 SOTA 的新证据；先提高每次尝试的信息价值",
+      "notes": "这是建议而非声称新实验已经计划完成或启动。本次未运行任何训练或test调参。D2/D3不支持直接加大KL或优先标准化；A33不支持原配置更大Graphormer，A34不支持无新证据的峰对参数扫描，A35不追加CE尺度/维度扫描。不由test小组增益来设计设置。若新方向需不同训练范围、外部数据/权重、reranker或生成路径，应另行讨论研究边界。",
+      "evidence": [
+        {
+          "label": "研究队列",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/analysis/research_queue_20260916.md"
+        },
+        {
+          "label": "跨领域机制筛选",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/analysis/cross_domain_research_20260916.md"
+        },
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "附录：各次 fresh parent 与同一选中权重的完整验证指标",
+      "kicker": "补充数据 · 不是跨运行统一排行榜",
+      "columns": [
+        "比较",
+        "模型",
+        "Top-1",
+        "Top-5",
+        "Top-10",
+        "Top-20",
+        "MRR"
+      ],
+      "rows": [
+        {
+          "比较": "A33",
+          "模型": "fresh A12",
+          "Top-1": "17.38%",
+          "Top-5": "40.84%",
+          "Top-10": "55.71%",
+          "Top-20": "67.61%",
+          "MRR": "0.2931"
+        },
+        {
+          "比较": "A33",
+          "模型": "A33 e29",
+          "Top-1": "13.36%",
+          "Top-5": "33.81%",
+          "Top-10": "45.09%",
+          "Top-20": "57.10%",
+          "MRR": "0.2365"
+        },
+        {
+          "比较": "A34",
+          "模型": "fresh A12",
+          "Top-1": "17.47%",
+          "Top-5": "40.87%",
+          "Top-10": "55.75%",
+          "Top-20": "67.64%",
+          "MRR": "0.2938"
+        },
+        {
+          "比较": "A34",
+          "模型": "A34 e5",
+          "Top-1": "11.32%",
+          "Top-5": "31.28%",
+          "Top-10": "45.48%",
+          "Top-20": "56.97%",
+          "MRR": "0.2167"
+        },
+        {
+          "比较": "A35",
+          "模型": "fresh A12",
+          "Top-1": "17.37%",
+          "Top-5": "40.83%",
+          "Top-10": "55.72%",
+          "Top-20": "67.57%",
+          "MRR": "0.2931"
+        },
+        {
+          "比较": "A35",
+          "模型": "A35 e16",
+          "Top-1": "16.87%",
+          "Top-5": "40.75%",
+          "Top-10": "53.58%",
+          "Top-20": "65.33%",
+          "MRR": "0.2865"
+        }
+      ],
+      "column_weights": [
+        0.62,
+        1.3,
+        1,
+        1,
+        1,
+        1,
+        1.1
+      ],
+      "caption": "Mass / 19,423 条 / seed42；每次单独重新编码 A12，保留数值差异",
+      "notes": "原始selected_checkpoint SHA与选优epoch、完整轨迹见evidence.json。A33 epoch29、A34 epoch5、A35 epoch16；各行来自同一checkpoint，不拼不同epoch最好值。差异按当次parent计算，不能借旧A12指标挑有利变化。",
+      "evidence": [
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a34_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/completion_validation_01/receipt.json"
+        },
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "附录：四组补测均完成，完整表与逐查询工件可追溯",
+      "kicker": "新增闭环清单 · 分组收益与退步都保留",
+      "columns": [
+        "新完成补测",
+        "Mass ΔR1 / pp",
+        "Formula ΔR1 / pp",
+        "每类查询 / 失败",
+        "状态"
+      ],
+      "rows": [
+        {
+          "新完成补测": "A32",
+          "Mass ΔR1 / pp": "+0.957",
+          "Formula ΔR1 / pp": "-0.461",
+          "每类查询 / 失败": "17,556 / 0",
+          "状态": "冻结后补测完成"
+        },
+        {
+          "新完成补测": "A33",
+          "Mass ΔR1 / pp": "-4.933",
+          "Formula ΔR1 / pp": "-3.270",
+          "每类查询 / 失败": "17,556 / 0",
+          "状态": "冻结后补测完成"
+        },
+        {
+          "新完成补测": "A34",
+          "Mass ΔR1 / pp": "-5.799",
+          "Formula ΔR1 / pp": "-1.897",
+          "每类查询 / 失败": "17,556 / 0",
+          "状态": "冻结后补测完成"
+        },
+        {
+          "新完成补测": "A35",
+          "Mass ΔR1 / pp": "-0.450",
+          "Formula ΔR1 / pp": "-0.484",
+          "每类查询 / 失败": "17,556 / 0",
+          "状态": "冻结后补测完成"
+        }
+      ],
+      "column_weights": [
+        1.05,
+        1.3,
+        1.55,
+        1.5,
+        1.5
+      ],
+      "caption": "Δ 只比较各自已核验的同协议 A12；含 simulation、原始 CE 交叉及仪器视图",
+      "notes": "各次evaluator/推理批量存在差异，这些是同次模型—parent配对变化，不将模型绝对分数跨run排序。A34/A33对应parenttest Mass15.5275%、Formula12.8161%，A35 fresh Formula12.8389%，A32自己的parent见原比较。目标覆盖和合格候选预测覆盖均100%；Mass31个图资格排除条目单列源覆盖。原始CE缺失7394、仪器缺失409，均保留不自动失败。完整表及原始证据路径见README和evidence.json；15页备注逐页绑定来源。",
+      "evidence": [
+        {
+          "label": "a32_acceptance",
+          "path": "/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json"
+        },
+        {
+          "label": "a32_pair",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/a12_vs_a32_compare/paired_changes.json"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        },
+        {
+          "label": "a34_decision",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/decision.json"
+        },
+        {
+          "label": "a34_test",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/summaries/A34/metrics.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        },
+        {
+          "label": "a35_pair",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/compare_A12_to_A35_02/paired_changes.json"
+        }
+      ]
+    }
+  ]
+}

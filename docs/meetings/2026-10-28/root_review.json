@@ -1,0 +1,100 @@
+{
+  "state": "pass",
+  "review_date": "2026-10-28",
+  "previous_report_commit": "5f2de01",
+  "scientific_snapshot": "a61fa36",
+  "scope_review": {
+    "previous_actual_pptx_pages": 26,
+    "new_pages": 15,
+    "main_pages": 13,
+    "appendix_pages": 2,
+    "new_evidence": [
+      "A32 D2/D3 diagnostics and completed test",
+      "A33/A34/A35 completed model attempts",
+      "post-OOM memory protection and actual costs"
+    ],
+    "not_repeated": [
+      "data leakage repair history",
+      "A01-A32 reported training results",
+      "A12 formation and earlier simulation experiment",
+      "earlier C1 ensemble result"
+    ]
+  },
+  "scientific_review": {
+    "source_fingerprints_verified": 23,
+    "selected_checkpoint_and_fresh_parent_table_verified": true,
+    "same_protocol_test_pairs_and_CE_group_deltas_verified": true,
+    "test_used_for_selection": false,
+    "new_promotion_claim": false,
+    "single_seed_limit_retained": true,
+    "causal_and_SOTA_claims_avoided": true,
+    "resource_units": "GiB = bytes / 2**30; CUDA allocated/reserved not whole-device occupancy"
+  },
+  "artifact_checks": {
+    "pptx_and_pdf_pages": 15,
+    "speaker_notes_pages": 15,
+    "all_table_cell_strings_in_pptx": true,
+    "native_editable_text_and_shapes": true,
+    "raster_slide_images_in_pptx": false,
+    "decimal_axis_and_CE_units_checked": true,
+    "layout_validation_passed": true
+  },
+  "visual_review": {
+    "all_15_pages_contact_sheet_reviewed": true,
+    "detail_pages_reviewed": [
+      2,
+      3,
+      9,
+      11,
+      12,
+      14
+    ],
+    "final_page02_marker_coordinates_verified": true,
+    "observations": "No clipped titles/cells; axis uses decimal ticks; resource header states GiB. Final marker fix verified in native XML and fresh PDF render.",
+    "rendering_environment": "LibreOffice 6.4.7.2 / Poppler 0.86.1 / Noto Sans CJK SC; Microsoft PowerPoint GUI not used"
+  },
+  "checks": [
+    "Ruff new builder passed",
+    "AST parse passed",
+    "Git diff --check passed",
+    "PPTX ZIP/XML/relationships/page order passed",
+    "15-page PDF actual text bounds passed",
+    "23 primary input fingerprints rechecked",
+    "all table cell display strings checked against PPTX XML"
+  ],
+  "artifacts": {
+    "content.json": {
+      "path": "content.json",
+      "sha256": "00b4abc4a7bb42d12072e44d9d2fea45072debca1dd9f32857d707b2c6d0138e"
+    },
+    "content.md": {
+      "path": "content.md",
+      "sha256": "d103cc7fc9d23effc623c174724ef56cbded17f8239674077d1eaba91c37fd9e"
+    },
+    "evidence.json": {
+      "path": "evidence.json",
+      "sha256": "77ac6fd2be84e4167b40890f0044f8e765401b67ac1d6e35e8663a0646f3d0f6"
+    },
+    "build_deck.py": {
+      "path": "build_deck.py",
+      "sha256": "52d959d492ac636a037c1ac9a89e7d4a005524037c6e175858a9e6136282d82e"
+    },
+    "specembedding_meeting_2026-10-28.pptx": {
+      "path": "specembedding_meeting_2026-10-28.pptx",
+      "sha256": "50dc7f6374c1cc93167d314884543dd5329efd1ebda08b7063b5639d53849f76"
+    },
+    "specembedding_meeting_2026-10-28.pdf": {
+      "path": "specembedding_meeting_2026-10-28.pdf",
+      "sha256": "aa6adc46985b308eb7b810acc9a1eee983206aa41a7de83bf764e3c2595c5f4a"
+    },
+    "validation.json": {
+      "path": "validation.json",
+      "sha256": "209d7e7756933857760c6f279c2c2409b6d43a076e2f5f45e3245c2acdc4152f"
+    },
+    "preview/contact-sheet.png": {
+      "path": "preview/contact-sheet.png",
+      "sha256": "c2da6f108cea1d49e32b5d70cbc9edf3e1bb389c1c739bb568056f5c13fe2c61"
+    }
+  },
+  "training_started_for_report": false
+}

@@ -1,0 +1,552 @@
+{
+  "schema_version": 1,
+  "report_date": "2026-10-28",
+  "previous_report_commit": "5f2de01",
+  "scientific_snapshot": "a61fa36",
+  "scope": "Only newly completed evidence after previous meeting; no new training or test tuning.",
+  "not_repeated": [
+    "输入重叠与表示捷径修复",
+    "A01–A32 已报告训练与晋升",
+    "A12形成过程",
+    "既有simulation专项",
+    "既有C1集成结果与评价体系介绍"
+  ],
+  "new_evidence": [
+    "A32 D2/D3 diagnostics and completed grouped test",
+    "A33 Graphormer",
+    "A34 pairwise mass-difference attention",
+    "A35 MSAlign-v2-style CE input",
+    "Accepted and verified unprivileged memory protection and final measured costs"
+  ],
+  "sources": {
+    "a34_test_parent": {
+      "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/summaries/A12/metrics.json",
+      "sha256": "b4aa0a9ac7990a2c68f437c54a860fe9e42cecb30405c1830fa05924d399d759",
+      "bytes": 32013,
+      "scope": "Same-pair A12 test baseline for A34; do not substitute the A35 fresh evaluation"
+    },
+    "d2": {
+      "path": "/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer/summary.json",
+      "sha256": "d3274cba28cb325d0fc09761e4d091d528dd2c3ec598bb0d81184b08328b0663",
+      "bytes": 27026,
+      "state": "complete_a32_d2_cpu_diagnostic"
+    },
+    "d3": {
+      "path": "/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d3_scale/summary.json",
+      "sha256": "55726c47e2f4c435d504a0541173c1d1405f0a2b7b397dc324d3e11fd17f3119",
+      "bytes": 11095,
+      "state": "complete_a32_d3_scale_cpu_diagnostic"
+    },
+    "a32_test": {
+      "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/report/metrics.json",
+      "sha256": "e617ac9e969770934b0b333b0cc99a496d5f4f5beec7608a06ef6a589f42a118",
+      "bytes": 32003,
+      "state": null
+    },
+    "a32_pair": {
+      "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/a12_vs_a32_compare/paired_changes.json",
+      "sha256": "b1b76e0c1fd01ee72fa93c3de535c12aa4bec43e7034f92262b792a57a25e8bf",
+      "bytes": 14449,
+      "state": "complete_paired_comparison"
+    },
+    "a32_acceptance": {
+      "path": "/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json",
+      "sha256": "5e4d278a4eea14c750d12450d474878bed8fa8ef19bca19f60bf9f25127425b6",
+      "bytes": 80145,
+      "state": "pass"
+    },
+    "a33_decision": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json",
+      "sha256": "227f93c14a234b62030134e032fd53d78481ddd31fe1c58162e14ba4bb4709cb",
+      "bytes": 2750,
+      "state": "complete_decision"
+    },
+    "a33_final": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json",
+      "sha256": "acdcc93f90d16f8f6b811876670eb8fc45c6a6dd08ad64c0aa2415b0426c6ca8",
+      "bytes": 18161,
+      "state": "verified_complete_a33_training_validation_mechanism_and_grouped_test"
+    },
+    "a33_cost": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/training_cost_summary_01.json",
+      "sha256": "3ba7bef5411c2181f985a93cf8501a37505d95a69ba706986940d9cc059c9f11",
+      "bytes": 1349,
+      "state": "complete_streamed_training_cost_summary"
+    },
+    "a33_mechanism": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/mechanism_02/receipt.json",
+      "sha256": "7e66ed4b72a6029ad0aec6decbdb49691d42991a0b06890287460e79198fcede",
+      "bytes": 46899,
+      "state": "complete_a33_fixed_strata_mechanism_diagnostic"
+    },
+    "a34_audit": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/completion_validation_01/receipt.json",
+      "sha256": "d4cbaa803495447f8df1703cc906b19a0e2a234712a6ca4a241a657711045cd1",
+      "bytes": 26202,
+      "state": "complete_validation_audit"
+    },
+    "a34_decision": {
+      "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/decision.json",
+      "sha256": "b09138c3a90788a5ccd91112218d4cd53c4b74bac0682842f1e485eb3fa0c51b",
+      "bytes": 21873,
+      "state": "complete_validation_decision_no_promotion"
+    },
+    "a34_diag": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/paired_selected_diagnostic_01/summary.json",
+      "sha256": "614439d2d2a1d0bab8086732a619722b35ff166ab1ea4248bbb28441b7c54683",
+      "bytes": 16606,
+      "state": "complete_paired_retrieval_margin_diagnostic"
+    },
+    "a34_test": {
+      "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/summaries/A34/metrics.json",
+      "sha256": "4e04a746162b51edab84b54ef249743b05e6319a12e7620f1fbfdd8a17f3998f",
+      "bytes": 32010,
+      "state": null
+    },
+    "a34_guard": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/formal_alignment42_guard_03/receipt.json",
+      "sha256": "46d6a19c19edf49efebbae7e00ef2961cbdefcfabe3508ca0490344a2eebe43c",
+      "bytes": 2962,
+      "state": null
+    },
+    "a35_decision": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json",
+      "sha256": "9398a74b098fef32cface5b91296bfbf65af3b1fed4b441580e82e5090318ac1",
+      "bytes": 2306,
+      "state": "complete_decision"
+    },
+    "a35_audit": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/completion_audit_02.json",
+      "sha256": "8ba28f66a95c9419d75c6586b9cd402740a5b169b7c876a7fc3a0c067b7e8405",
+      "bytes": 73760,
+      "state": "complete_validation_audit"
+    },
+    "a35_test": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A35_02/metrics.json",
+      "sha256": "b599207a32b4481d4a1266ed94feda076b08342517a80cba96fb9d271f60066c",
+      "bytes": 31969,
+      "state": null
+    },
+    "a35_base_test": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A12_02/metrics.json",
+      "sha256": "7df8bc9f8e2bed1d937c3d81a3ad579dc0107877a2dc87cf96e04aef8d6543c5",
+      "bytes": 31999,
+      "state": null
+    },
+    "a35_pair": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/compare_A12_to_A35_02/paired_changes.json",
+      "sha256": "db70d2abc9487b0111eb8f77acc69a725e60385c2b0b68fa36711db5725ea08f",
+      "bytes": 14588,
+      "state": "complete_paired_comparison"
+    },
+    "a35_ce_audit": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/ce_sensitivity_cpu_audit_01/audit.json",
+      "sha256": "1da5588b51a593f879be7e3c19bf5459c8fa75d6e3c3a760c6dd0b1df03c8d05",
+      "bytes": 11520,
+      "state": "complete_cpu_snapshot_rank_audit"
+    },
+    "a35_cost": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/completed_training_resources_01.json",
+      "sha256": "5ddd51b28887f933e61408a630afb951de95510d1c2f0d2ae6a8806462fc3596",
+      "bytes": 831,
+      "state": "verified_completed_training_resource_summary"
+    },
+    "a35_final": {
+      "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json",
+      "sha256": "f0d86c70059ec3597fceacc76e8e9113df5f0a4ceb1ce1a1f663422029615f59",
+      "bytes": 1101,
+      "state": "all_audits_summaries_and_paired_comparisons_complete"
+    }
+  },
+  "validation": {
+    "A33": {
+      "selected": {
+        "top1": 0.13355300417031354,
+        "top5": 0.3380528239715801,
+        "top10": 0.45090871647016423,
+        "top20": 0.5709725583071616,
+        "mrr": 0.23645393327145522
+      },
+      "parent": {
+        "top1": 0.1738145497605931,
+        "top5": 0.40838181537352625,
+        "top10": 0.5571229985069248,
+        "top20": 0.6761056479431602,
+        "mrr": 0.29307853267048145
+      },
+      "epoch": 29,
+      "outcome": "not_promoted",
+      "checkpoint": "63043378631195d124a0d130f7efb0e45cf0f642c6535718870ac112cd90eb32"
+    },
+    "A35": {
+      "selected": {
+        "mrr": 0.2864709639674021,
+        "top1": 0.1686660145188694,
+        "top10": 0.5358080626061885,
+        "top20": 0.6533491221747413,
+        "top5": 0.407455079030016
+      },
+      "parent": {
+        "mrr": 0.2930536943190344,
+        "top1": 0.1736600937033414,
+        "top10": 0.5572259692117593,
+        "top20": 0.6757452504762395,
+        "top5": 0.40833033002110897
+      },
+      "epoch": 16,
+      "outcome": "not_promoted",
+      "checkpoint": "3488b0d52a97f29e769f00a7568545df8e48b3301f86832ba5a6393535d2760a"
+    },
+    "A34": {
+      "selected": {
+        "top1": 0.11321628996550481,
+        "top5": 0.3128250012871338,
+        "top10": 0.4548216032538743,
+        "top20": 0.5697369098491479,
+        "mrr": 0.2167081402566251
+      },
+      "parent": {
+        "top1": 0.1747412861041034,
+        "top5": 0.40869072748802965,
+        "top10": 0.5574833959738454,
+        "top20": 0.6763630747052464,
+        "mrr": 0.2937727845891581
+      },
+      "epoch": 5,
+      "outcome": {
+        "a12_fresh_baseline_metrics": {
+          "mrr": 0.2937727845891581,
+          "top1": 0.1747412861041034,
+          "top10": 0.5574833959738454,
+          "top20": 0.6763630747052464,
+          "top5": 0.40869072748802965
+        },
+        "a12_promoted": true,
+        "a34_minus_a12_raw": {
+          "mrr": -0.07706464433253302,
+          "top1": -0.061524996138598576,
+          "top10": -0.10266179271997117,
+          "top20": -0.10662616485609844,
+          "top5": -0.09586572620089584
+        },
+        "a34_promoted": false,
+        "a34_selected_epoch": 5,
+        "a34_selected_metrics": {
+          "mrr": 0.2167081402566251,
+          "top1": 0.11321628996550481,
+          "top10": 0.4548216032538743,
+          "top20": 0.5697369098491479,
+          "top5": 0.3128250012871338
+        },
+        "candidate": "A34",
+        "incumbent": "A12",
+        "material_regressions": [
+          "top1",
+          "top5",
+          "top10",
+          "top20",
+          "mrr"
+        ],
+        "metrics": [
+          "top1",
+          "top5",
+          "top10",
+          "top20",
+          "mrr"
+        ],
+        "pareto_candidate_count": 4,
+        "reason": "Independent saved-score validation audit shows all five selected metrics regressed; all audited Pareto candidates also fail the registered comparison.",
+        "test_evaluation_changes_decision": false
+      },
+      "checkpoint": "dddc9533c1befc7206657cfb6bf2bb4da10336fd1d1124fc98c985756b01b501"
+    }
+  },
+  "slides": [
+    {
+      "slide": 1,
+      "title": "SpecEmbedding：新机制验证与优化收敛",
+      "evidence": [
+        {
+          "label": "上次汇报",
+          "path": "git:5f2de01:docs/meetings/2026-09-16/content.md"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        }
+      ]
+    },
+    {
+      "slide": 2,
+      "title": "三项新机制均未晋升，新增证据缩小了搜索范围",
+      "evidence": [
+        {
+          "label": "a32_acceptance",
+          "path": "/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        },
+        {
+          "label": "a34_decision",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/decision.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        }
+      ]
+    },
+    {
+      "slide": 3,
+      "title": "D2：A32 没有更接近完整验证池的教师分布",
+      "evidence": [
+        {
+          "label": "d2",
+          "path": "/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d2_transfer/summary.json"
+        }
+      ]
+    },
+    {
+      "slide": 4,
+      "title": "D3：没有出现“关系更好、尺度更差”的预登记现象",
+      "evidence": [
+        {
+          "label": "d3",
+          "path": "/data1/zyl/SpecEmbedding/audits/a31_a32_20260916/d3_scale/summary.json"
+        }
+      ]
+    },
+    {
+      "slide": 5,
+      "title": "A32 新增补测：Mass 前列改善，Formula 与深层仍有取舍",
+      "evidence": [
+        {
+          "label": "a32_test",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/report/metrics.json"
+        },
+        {
+          "label": "a32_pair",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/a12_vs_a32_compare/paired_changes.json"
+        },
+        {
+          "label": "a32_acceptance",
+          "path": "/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json"
+        }
+      ]
+    },
+    {
+      "slide": 6,
+      "title": "A33：换成小型 Graphormer，未缓解本次检索瓶颈",
+      "evidence": [
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a33_mechanism",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/mechanism_02/receipt.json"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        }
+      ]
+    },
+    {
+      "slide": 7,
+      "title": "A34：显式峰对质量差偏置，目标区分间隔反而下降",
+      "evidence": [
+        {
+          "label": "a34_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/completion_validation_01/receipt.json"
+        },
+        {
+          "label": "a34_diag",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/paired_selected_diagnostic_01/summary.json"
+        },
+        {
+          "label": "a34_decision",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/decision.json"
+        }
+      ]
+    },
+    {
+      "slide": 8,
+      "title": "A35：独立 CE 输入已落地，但未改善整体检索",
+      "evidence": [
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        },
+        {
+          "label": "a35_ce_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/ce_sensitivity_cpu_audit_01/audit.json"
+        }
+      ]
+    },
+    {
+      "slide": 9,
+      "title": "三项新机制相对各自 fresh A12 均未通过整体规则",
+      "evidence": [
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a34_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/completion_validation_01/receipt.json"
+        },
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        }
+      ]
+    },
+    {
+      "slide": 10,
+      "title": "A35 完整 test：Top-5 的局部收益未转化为 Top-1 / MRR",
+      "evidence": [
+        {
+          "label": "a35_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A35_02/metrics.json"
+        },
+        {
+          "label": "a35_base_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A12_02/metrics.json"
+        },
+        {
+          "label": "a35_pair",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/compare_A12_to_A35_02/paired_changes.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        }
+      ]
+    },
+    {
+      "slide": 11,
+      "title": "A35 的条件组收益与退步并存，不能只看小组增益",
+      "evidence": [
+        {
+          "label": "a35_pair",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/compare_A12_to_A35_02/paired_changes.json"
+        },
+        {
+          "label": "a35_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A35_02/metrics.json"
+        },
+        {
+          "label": "a35_base_test",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/summary_A12_02/metrics.json"
+        }
+      ]
+    },
+    {
+      "slide": 12,
+      "title": "OOM 后已能受保护完成训练，但 Graphormer 成本仍高",
+      "evidence": [
+        {
+          "label": "a33_cost",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/training_cost_summary_01.json"
+        },
+        {
+          "label": "a34_guard",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/formal_alignment42_guard_03/receipt.json"
+        },
+        {
+          "label": "a35_cost",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/completed_training_resources_01.json"
+        },
+        {
+          "label": "内存保护方案",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/docs/unprivileged_memory_protection_zh.md"
+        },
+        {
+          "label": "A34实际成本",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/attempt_34.md"
+        }
+      ]
+    },
+    {
+      "slide": 13,
+      "title": "下一步先补足训练 / 验证证据，再决定是否新增尝试",
+      "evidence": [
+        {
+          "label": "研究队列",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/analysis/research_queue_20260916.md"
+        },
+        {
+          "label": "跨领域机制筛选",
+          "path": "/home/zyl/MYPROS/SpecEmbedding/analysis/cross_domain_research_20260916.md"
+        },
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        }
+      ]
+    },
+    {
+      "slide": 14,
+      "title": "附录：各次 fresh parent 与同一选中权重的完整验证指标",
+      "evidence": [
+        {
+          "label": "a33_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/validation_decision_01.json"
+        },
+        {
+          "label": "a34_audit",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a34_pairwise_attention_20261014/completion_validation_01/receipt.json"
+        },
+        {
+          "label": "a35_decision",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/validation_decision_01.json"
+        }
+      ]
+    },
+    {
+      "slide": 15,
+      "title": "附录：四组补测均完成，完整表与逐查询工件可追溯",
+      "evidence": [
+        {
+          "label": "a32_acceptance",
+          "path": "/data1/zyl/SpecEmbedding/audits/grouped_a32_20260916/independent_review/acceptance.json"
+        },
+        {
+          "label": "a32_pair",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a32_20260916/a12_vs_a32_compare/paired_changes.json"
+        },
+        {
+          "label": "a33_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a33_formal_20261020/restart_after_pidfd_fix_20261022/final_completion_audit_01.json"
+        },
+        {
+          "label": "a34_decision",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/metadata/decision.json"
+        },
+        {
+          "label": "a34_test",
+          "path": "/data1/zyl/SpecEmbedding/evaluations/grouped_a34_final_20261016/summaries/A34/metrics.json"
+        },
+        {
+          "label": "a35_final",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/grouped_final_evidence_manifest_01.json"
+        },
+        {
+          "label": "a35_pair",
+          "path": "/data1/zyl/SpecEmbedding/audits/optimization_a35_ce_v2_20261024/grouped_test_final/compare_A12_to_A35_02/paired_changes.json"
+        }
+      ]
+    }
+  ]
+}
