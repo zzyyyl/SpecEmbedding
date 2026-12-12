@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "base_coverage_commit": "822f11749038bd7a3e170771111fff431318d48f",
+  "stage": "paired_candidate_context",
+  "entrypoint": "analysis.audit_structure_library_context",
+  "working_directory": "snapshots/v4",
+  "files": [
+    {
+      "path": "snapshots/v4/SpecEmbedding/__init__.py",
+      "sha256": "8c9f4ae6dd5108ad565cfb7f53c3d2c030a53580fd8f5f782dce5282e7f834d1"
+    },
+    {
+      "path": "snapshots/v4/SpecEmbedding/utils/fulltrain.py",
+      "sha256": "4a966858fec164bcd2d9d56d214645df3ea8fff330da62727adbd25cb0963d2e"
+    },
+    {
+      "path": "snapshots/v4/SpecEmbedding/utils/gpu.py",
+      "sha256": "8d92c40afd59aced532215ad6f9f52fb2d771f0406bbabf84480050e00008907"
+    },
+    {
+      "path": "snapshots/v4/SpecEmbedding/utils/massspecgym_v15.py",
+      "sha256": "9fc6eb4b3162bf4383fa72749c7c3f891755f8662ac2b8c1c41b25303ae8ba4d"
+    },
+    {
+      "path": "snapshots/v4/SpecEmbedding/utils/structure_library_candidates.py",
+      "sha256": "1085abf789cbc51f6dae77ef5a903bb01c33616330ff8bea16c3cfce85f6ea27"
+    },
+    {
+      "path": "snapshots/v4/SpecEmbedding/utils/structure_library_validation.py",
+      "sha256": "efd6b7aba914751f531cc95a3580154a9e408a64955a1dd42d404a4c181fb327"
+    },
+    {
+      "path": "snapshots/v4/SpecEmbedding/utils/structure_library_replay_inputs.py",
+      "sha256": "04af8adedc8519d1db432bd2b52a7a91ab95a3b1297c85dfbca1de9ec29be397"
+    },
+    {
+      "path": "snapshots/v4/SpecEmbedding/utils/structure_library_candidate_context.py",
+      "sha256": "7c0e513664e88469fa5c8cdaec129b72c21295b156ebbe91ab924372a47d4b11"
+    },
+    {
+      "path": "snapshots/v4/analysis/audit_structure_library_context.py",
+      "sha256": "201b18ed5e7c8603f535ccaf1038da2fbc2063b26801ac391244cba6792cf60f"
+    },
+    {
+      "path": "snapshots/v4/tests/test_structure_library_candidate_context.py",
+      "sha256": "403510848790b3c4fc92033b23467c3f2f1624f5e61c222e87d9fd1583c41ce3"
+    },
+    {
+      "path": "snapshots/v4/tests/test_structure_library_replay_inputs.py",
+      "sha256": "1c367348eda82062824205a1e939c9e3d764cd2ed8bae1b11a62e6cafe219c35"
+    }
+  ]
+}
