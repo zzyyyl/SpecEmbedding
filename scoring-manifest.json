@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "stage": "frozen_a12_paired_validation",
+  "candidate_context_commit": "4ccc2a03b9205349c5fc27f7c230bb55e15516dc",
+  "candidate_context_manifest_sha256": "9488c8d2cb768ffffad3a72f56716c206dc83ab075b2d79bf40d0edbf3b73c68",
+  "entrypoint": "analysis.run_structure_library_a12",
+  "working_directory": "isolated_compatible_project_checkout",
+  "overlay_order": [
+    "snapshots/v4",
+    "scoring"
+  ],
+  "encoder_spec_sha256": "7270a91fa92ece5ca03b33ca0590cfc6fa0bfe4ceadc46300c97dec16b90a9cb",
+  "files": [
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_a12.py",
+      "sha256": "d4166233a02235f3a26bf2e75a9cf27ba9c7016f894ed5d1344e9aad67d2e030"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_a12_replay.py",
+      "sha256": "f9d795aa5d3d0c29d0d89e674f1ffef274028e6f2ed2d0e377ed3a04807699d5"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_paired_scoring.py",
+      "sha256": "77f4ccaee9b98bdb7dc7f1428de1304c6791fe2278b3d1decf0391986d0ae9c3"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_rank_analysis.py",
+      "sha256": "7dbb4fbb9aa1e712953b008946bff1889ba65ee5c0cb3d341d1040945edf679b"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_rank_receipts.py",
+      "sha256": "1c09581ea94765cfc5c0afad4043ac44b790e16f290d236a1e3ab18612713553"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_rank_report.py",
+      "sha256": "dab16c9aae7ed1c6acc18f7de5bb7f53a9477bd7313dfe6e43d10c050261d6ef"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_shortlist.py",
+      "sha256": "61520b77e361ca6967b87133f67def7e82768f193d77de6e739aec13fb319db3"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_validation_spectra.py",
+      "sha256": "3d087610ed49fda8a5039a6215ee8d32abe3b2d9e5f7b0b6406e1bb3b04f88c6"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_vector_bank.py",
+      "sha256": "ff21ea4969325f9ecbfd003091f5aab44ddc3897ea55387091764d290110debc"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/a12_mass_consistency.py",
+      "sha256": "c0c2550ceb07940a5c2acac0d69dab4b3d32efab22e59a6a9ebba05101df485d"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_a12.py",
+      "sha256": "b6ad0ba441ec728b972ce346eca783017641beb59d6f500f5c7fc7c9da5ada5c"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_a12_replay.py",
+      "sha256": "dd358c19c1bd2fc96d78a377664e3641004b3d03f58db1f52f87119f12406636"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_paired_scoring.py",
+      "sha256": "b87646601f4a1a10ee36161691b1d1abdb6b002fce9c797417d32fb9e189de33"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_rank_analysis.py",
+      "sha256": "f953e8fbc323d71a390906f81efc7db2bb8cd9e0c126ce94b410c56d843aaedc"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_rank_receipts.py",
+      "sha256": "a8ab95908ffdd44eee3cca3b5dd73e95420e6397e2da8e444bf6029b85e53ad0"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_rank_report.py",
+      "sha256": "f77d8f761b80812dabc78f97ec618ee2dc8505e3eb56d9d2a73ee8a465b4f732"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_shortlist.py",
+      "sha256": "2aea1ced68cab834309b44eef80a0bfe4240c91c167436ccf2aa27bf04fab521"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_validation_spectra.py",
+      "sha256": "236b65df69e1f275ff445ecdf8da888721c8bcbb4b8ad90df31f86be7d895695"
+    },
+    {
+      "path": "scoring/tests/test_structure_library_vector_bank.py",
+      "sha256": "d4c6ab7bed27c9dac83eade75e15e30cf408b64675d5acf8db3334ee6e0f3882"
+    },
+    {
+      "path": "scoring/tests/test_a12_mass_consistency.py",
+      "sha256": "b0ca6dc11cc48c2a771efa6b261230948c9b932fb78a1fca09f2221f7f03a246"
+    },
+    {
+      "path": "scoring/analysis/run_structure_library_a12.py",
+      "sha256": "61e176db7cc2e769defa7cfc7a73391b0a14990365ea3c56ee819ec12210153d"
+    },
+    {
+      "path": "scoring/tests/test_run_structure_library_a12.py",
+      "sha256": "d39587c6ea8f8b0c03d673484426ec55e7fede57c98cf1d0061da11904875677"
+    },
+    {
+      "path": "scoring/SpecEmbedding/utils/structure_library_a12_spec.py",
+      "sha256": "14d6f77ea570904113221d5330f0cc0e29af884e12dcc71d9a42b1d441c71f88"
+    }
+  ]
+}
